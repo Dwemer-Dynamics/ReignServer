@@ -498,6 +498,8 @@ class ControlTests(unittest.TestCase):
         # Interactive client requests allow 900 seconds, including provider retries.
         # A shorter proxy deadline substitutes the offline HTML page for a pending JSON response.
         self.assertIn("ProxyPass / http://127.0.0.1:5101/ timeout=900\n", site)
+        portrait_proxy = "ProxyPassMatch ^/portraits/generate$ http://127.0.0.1:5101/portraits/generate timeout=1260"
+        self.assertLess(site.index(portrait_proxy), site.index("ProxyPass / http"))
         with tempfile.TemporaryDirectory(prefix="reign-control-config-") as directory:
             root = Path(directory)
             modules = ["mpm_event", "authz_core", "proxy", "proxy_http", "alias", "cgid", "headers"]
