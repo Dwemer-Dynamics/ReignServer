@@ -189,10 +189,11 @@ WITH day_window AS MATERIALIZED (
  FROM eligible
  ON CONFLICT(campaign_id,timeline_id,day_key,subsystem,chunk_key) DO NOTHING RETURNING chunk_key
 )
-SELECT (SELECT MAX(day_key) FROM day_window) AS last_day,
+SELECT (SELECT MAX(day_key) FROM day_window)::integer AS last_day,
        ((SELECT COUNT(*) FROM activity) + (SELECT COUNT(*) FROM counters))::integer AS inserted;",
                 scope, transaction, commandTimeoutSeconds: 2).Single();
-            return (row["last_day"] is int day ? day : (int?)null, (int)row["inserted"]);
+            // Legacy day_key uses bigint on PostgreSQL. The int caller bounds make this projection exact.
+            return (row["last_day"] is null ? (int?)null : (int)row["last_day"], (int)row["inserted"]);
         }
 
         internal static Dictionary<string, object> ReadPressureRepairOwner(ReignDbConnection connection,

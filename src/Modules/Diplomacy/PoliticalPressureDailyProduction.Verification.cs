@@ -229,7 +229,9 @@ UPDATE political_pressure_incidents SET notice_status='preparing'
                 && ReadString(cursor, "restore_generation", "") == "fixture_pressure_original"
                 && ReadInt(cursor, "last_day", -1) == 22 && ReadInt(cursor, "through_day", -1) == 22
                 && ReadBool(cursor, "completed", false),
-                "An old-epoch or advisory-contended attempt leaves no cursor. The active registered timeline publishes once and an independent connection observes it.");
+                "An old-epoch or advisory-contended attempt leaves no cursor. The active registered timeline publishes once "
+                + $"and an independent connection observes it. Stale committed: {stale.Committed}, contended committed: {contended.Committed}, "
+                + $"cursor absent before repair: {absent}, processed: {processed}, repeat: {repeated}, cursor: {Json.Serialize(cursor)}.");
 
             ReignDatabase.ExecuteSql(observer, @"
 UPDATE political_pressure_incidents SET notice_status='ready'
@@ -302,7 +304,9 @@ UPDATE political_pressure_activity SET actor_ruler_id='conflicting_fixture_ruler
             add("daily_legacy_exact_window_repairs_only_proven_missing_metadata",
                 countBefore == (day, 0) && preparing == (day, 0) && repaired == (day, 3)
                 && repeated == (day, 0) && collision == (day, 0),
-                "An exact completed acknowledged incident repairs all three missing rows once. Preparing and conflicting activity are held.");
+                "An exact completed acknowledged incident repairs all three missing rows once. Preparing and conflicting activity are held. "
+                + $"Window (last day, inserted) before: {countBefore}, preparing: {preparing}, repaired: {repaired}, "
+                + $"repeat: {repeated}, collision: {collision}.");
         }
 #endif
     }
