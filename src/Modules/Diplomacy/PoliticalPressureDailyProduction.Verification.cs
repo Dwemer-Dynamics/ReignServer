@@ -45,6 +45,35 @@ RETURNING day_key;", claim.Terms());
                 if (changed.Count != 1) throw new InvalidOperationException("Fixture no longer owns its exact day.");
             }
 
+            Claim(19, .25, original, out var contendedClaim);
+            if (contendedClaim == null) throw new InvalidOperationException("Contention fixture did not own its day.");
+            PressureDayClaim recoveredSeal;
+            int busyAttempts = 0;
+            using (var blocker = setup.BeginTransaction())
+            {
+                if (!TryEnterPressureMutation(setup, blocker))
+                    throw new InvalidOperationException("Contention fixture could not acquire the independent advisory lock.");
+                try
+                {
+                    ObservePressurePublicationForTests = stage =>
+                    {
+                        if (stage != "seal_busy") return;
+                        if (++busyAttempts == 1) blocker.Rollback();
+                    };
+                    recoveredSeal = SealPressureDay(contendedClaim, PressurePlan(contendedClaim, "no_eligible_kingdoms"));
+                }
+                finally { ObservePressurePublicationForTests = null; }
+            }
+            var recoveredResult = recoveredSeal == null ? null
+                : PublishPressureDay(recoveredSeal, TryParseJsonObject(recoveredSeal.PreparedJson));
+            var recoveredRow = DiplomacyStore.FindPoliticalPressureDailyProducer(setup, null, contendedClaim.Terms());
+            add("daily_seal_retries_transient_advisory_contention_for_same_owner",
+                busyAttempts == 1 && recoveredSeal?.Token == contendedClaim.Token
+                && recoveredSeal.InputSha == contendedClaim.InputSha && ReadBool(recoveredResult, "ok", false)
+                && ReadString(recoveredRow, "claim_id", "") == contendedClaim.Token
+                && ReadString(recoveredRow, "result_sha256", "").Length == 64,
+                "An independent PostgreSQL advisory lock defers the first seal. The same live claim seals and publishes after release.");
+
             var initial = Claim(20, .25, original, out var first);
             var concurrent = Claim(20, .75, successor, out _);
             if (first == null) throw new InvalidOperationException("Initial fixture did not own its day.");
