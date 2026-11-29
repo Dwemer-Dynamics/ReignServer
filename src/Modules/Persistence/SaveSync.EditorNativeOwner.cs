@@ -118,7 +118,19 @@ namespace ReignBetaServer
         private static bool EditorNativeOwnerStillVerified(string campaign, string timeline,
             string point, string session, string restore)
         {
-            using var timelineScope = WorldSimulationService.EnterWorldHistoryTimelineScope(campaign);
+            CampaignWorkLock timelineScope;
+            if (Program.CampaignDataGate.IsWriteLockHeld)
+            {
+                // A timeline owner may need to regain its campaign read lease before it can release
+                // the timeline. Leave the lineage unverified if waiting would block that owner.
+                if (!WorldSimulationService.TryEnterWorldHistoryTimelineScope(campaign, out timelineScope))
+                    return false;
+            }
+            else
+            {
+                timelineScope = WorldSimulationService.EnterWorldHistoryTimelineScope(campaign);
+            }
+            using var ownedTimeline = timelineScope;
             try
             {
                 using var connection = ReignPostgreSqlStorage.TryOpenRegisteredCampaignConnection(campaign,
