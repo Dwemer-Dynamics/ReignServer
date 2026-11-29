@@ -236,7 +236,11 @@ namespace ReignBetaServer
                     var nobles = Enumerable.Range(0, 5).Select(i => TestDict("heroId", "noble_" + i, "name", "Noble " + i,
                         "alive", true, "adult", true, "free", true, "coPresent", true, "isLord", true, "known", false, "nativeRelation", 100)).ToList();
                     foreach (var noble in nobles)
-                        RelationshipsSelfTestStore.InsertRelationshipPairChemistry(c, TestDict("pair", AmbientPairKey(ReadString(noble, "heroId", ""), "player"), "hero", ReadString(noble, "heroId", "")));
+                    {
+                        string nobleId = ReadString(noble, "heroId", "");
+                        RelationshipsSelfTestStore.SeedApproachTestPair(c, TestDict("pair", AmbientPairKey(nobleId, "player"),
+                            "a", nobleId, "b", "player", "ab", 100, "ba", 0));
+                    }
                     foreach (var scope in new[] { (kind: "shared", key: PlayerApproachOptions.JealousyKey), (kind: "keep", key: PlayerApproachOptions.KeepKey), (kind: "patrol", key: PlayerApproachOptions.PatrolKey) })
                     {
                         foreach (string offKey in new[] { scope.key, PlayerApproachOptions.MasterKey })
@@ -299,7 +303,8 @@ namespace ReignBetaServer
                     observation["nativeRelation"] = -99; observation["observedDelta"] = 1;
                     Check("native_observation_immutable", !ReadBool(PlayerApproachDecisionApi(acknowledgment), "ok", true), "A retained native observation cannot be replaced by different before/after values.");
                     var cadenceInput = TestDict("campaignId", campaign, "timelineId", "cadence_test", "playerId", "player", "worldDay", 1d,
-                        "kind", "shared", "candidates", new[] { TestDict("heroId", "observer", "alive", true, "adult", true, "free", true, "coPresent", true, "known", true) });
+                        "kind", "shared", "candidates", new[] { TestDict("heroId", "observer", "alive", true, "adult", true, "free", true,
+                            "coPresent", true, "known", true, "isLord", false, "nativeRelation", 100) });
                     var witnessedAttention = Unit("npc", "witnessed_before_contact", 0);
                     witnessedAttention.Payload["timelineId"] = "cadence_test";
                     RecordAcceptedPlayerAttention(c, witnessedAttention, Sources("npc", "witnessed_before_contact_source"));
@@ -324,13 +329,47 @@ namespace ReignBetaServer
                     var firstConversation = Unit("observer", "cadence_first_contact", 0);
                     firstConversation.Payload["timelineId"] = "cadence_test";
                     RecordAcceptedPlayerAttention(c, firstConversation, Sources("observer", "cadence_contact_source"));
+                    bool SkipsJealousyCadence()
+                    {
+                        var result = PlayerApproachEvaluateApi(cadenceInput);
+                        return ReadBool(result, "ok", false) && ReadDictionaryList(result, "checks").Count == 0
+                            && ReadDictionaryList(result, "requests").Count == 0
+                            && ReadInt(ApproachState(c, "cadence_test", "cadence:player:observer"), "sharedDays", 0) == 0;
+                    }
+                    void SetObserverAffinity(int affinity, int reverseAffinity) =>
+                        RelationshipsSelfTestStore.SeedApproachTestPair(c, TestDict("pair", AmbientPairKey("observer", "player"),
+                            "a", "observer", "b", "player", "ab", affinity, "ba", reverseAffinity));
+                    Check("missing_directional_affinity_blocks_jealousy", SkipsJealousyCadence(),
+                        "Native relation 100 cannot substitute for missing directional affinity after successful contact.");
+                    SetObserverAffinity(14, 100);
+                    Check("affinity_14_blocks_jealousy", SkipsJealousyCadence(),
+                        "A notable at +14 cannot start jealousy cadence even if the reverse affinity and native relation are both 100.");
+                    SetObserverAffinity(15, -100);
                     PlayerApproachEvaluateApi(cadenceInput); PlayerApproachEvaluateApi(cadenceInput);
                     int sameDayCount = ReadInt(ApproachState(c, "cadence_test", "cadence:player:observer"), "sharedDays", 0);
                     cadenceInput["worldDay"] = 8d; PlayerApproachEvaluateApi(cadenceInput);
                     Check("shared_days_pause_and_resume", sameDayCount == 1 && ReadInt(ApproachState(c, "cadence_test", "cadence:player:observer"), "sharedDays", 0) == 2,
-                        "Multiple hourly evaluations count one shared day; six absent days add no cadence credit on return.");
+                        "A notable at exactly +15 qualifies for cadence even with negative reverse affinity. Same-day checks count once and absent days add no credit.");
+                    var savedContact = ApproachState(c, "cadence_test", "contact:player:observer");
+                    Dictionary<string, object> ResolvePendingJealousy(string id, string choice, int savedAffinity)
+                    {
+                        PutApproachState(c, "cadence_test", "request:" + id, TestDict("requestId", id, "playerId", "player",
+                            "kind", "shared", "status", "pending", "heroes", new[] { TestDict("heroId", "observer",
+                                "lastContact", savedContact, "affinity", savedAffinity, "penalty", 8) }));
+                        return ReadDictionary(PlayerApproachDecisionApi(TestDict("campaignId", campaign, "timelineId", "cadence_test",
+                            "playerId", "player", "requestId", id, "choice", choice)), "request");
+                    }
+                    var exactMinimum = ResolvePendingJealousy("exact_minimum", "accept", 15);
+                    var oldLowAffinity = ResolvePendingJealousy("old_low_affinity", "refuse", 14);
+                    SetObserverAffinity(14, 100);
+                    var cooledOff = ResolvePendingJealousy("cooled_off", "accept", 15);
+                    Check("pending_jealousy_rechecks_directional_affinity", ReadString(exactMinimum, "status", "") == "accepted"
+                        && ReadString(oldLowAffinity, "status", "") == "cancelled" && ReadDictionaryList(oldLowAffinity, "receipts").Count == 0
+                        && ReadString(cooledOff, "status", "") == "cancelled" && ReadDictionaryList(cooledOff, "receipts").Count == 0,
+                        "Exact +15 can be accepted. A pending invitation that had or now has too little affinity cancels without an effect.");
+                    SetObserverAffinity(15, -100);
                     var stale = TestDict("requestId", "stale", "playerId", "player", "kind", "shared", "status", "pending",
-                        "heroes", new[] { TestDict("heroId", "observer", "lastContact", TestDict("exchange", "older_contact"), "penalty", 8) });
+                        "heroes", new[] { TestDict("heroId", "observer", "lastContact", TestDict("exchange", "older_contact"), "affinity", 15, "penalty", 8) });
                     PutApproachState(c, "attention_test", "request:stale", stale);
                     var staleDecision = CloneDictionary(decline); staleDecision["requestId"] = "stale";
                     Check("contact_resolves_queued_neglect", ReadString(ReadDictionary(PlayerApproachDecisionApi(staleDecision), "request"), "status", "") == "cancelled",
