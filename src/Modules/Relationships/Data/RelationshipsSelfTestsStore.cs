@@ -162,10 +162,11 @@ VALUES($id,$campaign,$id,$observer,'player',3,10,13,3,1);", parameters, transact
             return ReignDatabase.QuerySql(connection, "SELECT * FROM player_attention_events WHERE observer_id='observer' AND sequence_id>$sequence AND exchange_id<>$exchange;", parameters, transaction);
         }
 
-        internal static void InsertRelationshipPairChemistry(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static void SeedApproachTestPair(ReignDbConnection connection, Dictionary<string, object> parameters, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, @"INSERT INTO relationship_pair_chemistry(pair_key,hero_a_id,hero_b_id,mbti_a,mbti_b,
-affinity_a_to_b,affinity_b_to_a,first_day,last_day,updated_ts) VALUES($pair,$hero,'player','ENFP','INTJ',100,0,1,20,123);", parameters, transaction);
+affinity_a_to_b,affinity_b_to_a,first_day,last_day,updated_ts) VALUES($pair,$a,$b,'ENFP','INTJ',$ab,$ba,1,20,123)
+ON CONFLICT(pair_key) DO UPDATE SET affinity_a_to_b=EXCLUDED.affinity_a_to_b,affinity_b_to_a=EXCLUDED.affinity_b_to_a;", parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectPlayerApproachState(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
