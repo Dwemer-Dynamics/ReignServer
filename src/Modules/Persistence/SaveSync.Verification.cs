@@ -223,6 +223,54 @@ namespace ReignBetaServer
                 CharactersService.VerifyPersistedEditorCommandOriginWithoutCurrentOwner(add,
                     campaign, ledgerPath, retainedEditorOrigin);
                 CharactersService.VerifyEditorBrowserAdmission(add, campaign, registered: false);
+
+                Adopt(clone);
+                string lineageBeforeContention = ActiveLineage();
+                string contendedId = Guid.NewGuid().ToString("N");
+                using (var timelineHeld = new ManualResetEventSlim())
+                using (var saveFinished = new ManualResetEventSlim())
+                {
+                    var timelineReader = Task.Run(() =>
+                    {
+                        var access = Program.EnterCampaignRequestReadAccess();
+                        try
+                        {
+                            using var readerTimeline = WorldSimulationService.EnterWorldHistoryTimelineScope(campaign);
+                            return WithCampaignReadLeaseSuspended(() =>
+                            {
+                                timelineHeld.Set();
+                                bool finished = saveFinished.Wait(TimeSpan.FromSeconds(15));
+                                // Release before reacquiring the read lease if a broken writer is still waiting.
+                                if (!finished) readerTimeline.Dispose();
+                                return finished;
+                            });
+                        }
+                        finally { Program.ExitCampaignRequestAccess(access); }
+                    });
+                    try
+                    {
+                        if (!timelineHeld.Wait(TimeSpan.FromSeconds(5)))
+                            throw new TimeoutException("The contending timeline reader did not enter its wait.");
+                        Register(new Dictionary<string, object>(point)
+                        {
+                            ["savePointId"] = contendedId, ["nativeSaveName"] = "Contended Editor owner " + token,
+                            ["editorNativeOwnerSessionId"] = anchorSession
+                        });
+                    }
+                    finally
+                    {
+                        saveFinished.Set();
+                        if (!timelineReader.Wait(TimeSpan.FromSeconds(5)))
+                            throw new TimeoutException("The contending timeline reader did not finish.");
+                    }
+                    var savedWhileContended = SaveSyncPoint(ReadSaveSyncLedger(campaign), contendedId);
+                    add("native_editor_lineage_contention_does_not_block_save_sync",
+                        timelineReader.Result && ReadString(savedWhileContended, "status", "") == "ready"
+                        && SaveSyncPointSnapshotAvailable(campaign, savedWhileContended)
+                        && ReadDictionary(savedWhileContended, EditorNativePointLineageKey) == null
+                        && IsEditorNativeNonce(lineageBeforeContention) && ActiveLineage() == lineageBeforeContention,
+                        "Register and finalize a usable snapshot while the timeline is held, omitting unverified lineage without retiring the active owner.");
+                }
             }
             finally
             {
