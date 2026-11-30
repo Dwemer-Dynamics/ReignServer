@@ -586,6 +586,12 @@
         </div>
       </div>
       <div class='card'>
+        <h2>Local Model Connection</h2>
+        <p class='hint'>All Local Model profiles share these endpoints. Use loopback URLs reachable from ReignServer. No API key is required.</p>
+        <label>Text generation URL <input id='localModelImageGenerationsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/generations'></label>
+        <label>Reference edits URL <input id='localModelImageEditsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/edits'></label>
+      </div>
+      <div class='card'>
         <h2>Portrait Prompt Library</h2>
 		<p class='hint'>All shared portrait prompting is editable here. Provider and model-required request formatting stays protected. Identity templates may use [CHARACTER NAME], [AGE], [CULTURE], [GENDER], [CLAN TIER], and [SOCIAL STATION].</p>
         <label>Portrait prompt layer <select id='imagePromptSelect' onchange='selectPrompt("image")'></select></label>
@@ -1344,6 +1350,19 @@
     intIds.add('recentRawConversationTurns');
     intIds.add('recentRawConversationCharBudget');
     const floatIds = new Set(['correspondenceFrequencyMultiplier','correspondenceTravelTimeMultiplier','reignXpMultiplier','reignXpConversationMultiplier','reignXpSocialCharmMultiplier','reignXpSocialBonusMultiplier','reignXpPetitionMultiplier','temperature','adultPortraitImageStrength','adultPortraitGuidanceScale','adultSceneryImageStrength','adultSceneryGuidanceScale','portraitImageStrength','portraitGuidanceScale','sceneryImageStrength','sceneryGuidanceScale',]);
+    ids.push('localModelImageGenerationsUrl', 'localModelImageEditsUrl');
+    const localModelImageFields = [
+      ['LocalModelImageModel'], ['LocalModelImageSize'], ['LocalModelSteps', intIds], ['LocalModelCfg', floatIds],
+      ['LocalModelSampler'], ['LocalModelScheduler'], ['LocalModelNegativePrompt'],
+      ['LocalModelReferenceResolution', intIds], ['LocalModelFitReference', boolIds], ['LocalModelSeed']
+    ];
+    for (const profile of imageProfiles) {
+      for (const [suffix, typeIds] of localModelImageFields) {
+        const id = profile + suffix;
+        ids.push(id);
+        typeIds?.add(id);
+      }
+    }
     const promptState = { files:{}, catalog:[], loaded:false, drafts:{}, selected:{}, saving:false, revision:0, loading:0 };
     const promptCategories = ['general','context','action','relationship','image'];
     const nanoPresetHints = {
@@ -1493,9 +1512,7 @@
       await loadGlobalKeys();
       updateLlmProviderUi();
       await loadCodexStatus();
-      updateImagePresetHints();
       updateImageProfileUi();
-      updatePortraitGenerationUi();
       await loadPortraitVisionModels();
       updateReasoningPolicyHint();
       await checkHealth();
@@ -2118,20 +2135,29 @@
       document.getElementById('characterRosterList').innerHTML=rows.map(x=>`<button class='characterRosterItem ${x.heroStringId===characterEditorState.heroId?'active':''}' onclick='loadCharacterEditor("${editorEscape(x.heroStringId)}")'><span class='characterRosterName'>${editorEscape(x.name)}</span><span class='characterRosterMeta'>${editorEscape(x.title||x.occupation||'')}</span><span class='characterRosterMeta'>${editorEscape(x.clanId||'No clan')} | ${editorEscape(x.kingdomId||'No kingdom')}</span>${x.pendingNativeChanges?`<span class='characterRosterMeta'>${x.pendingNativeChanges} pending change(s)</span>`:''}</button>`).join('')||'<div class="hint">No matching characters.</div>';
     }
 
+    function characterEditorResultKind(result){return !result.ok||result.reconciliationStatus==='failed'||result.historyProjectionIssues?.length||result.recordEditIssues?.length?'error':'good';}
     async function loadCharacterEditor(heroId, force=false, saveResult=null) {
       if(characterEditorState.dirty.size&&!force&&!confirm('Discard unsaved character changes?'))return;
       editorStatus('Loading complete character record...'); const campaignId=editorCampaign();
       const j=await (await fetch('/character-editor/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId,heroStringId:heroId})})).json();
       if(!j.ok){editorStatus(j.error||'Character load failed.','error');return;}characterEditorState.heroId=heroId;characterEditorState.data=j;characterEditorState.original=editorClone(j);characterEditorState.dirty.clear();
       document.getElementById('characterEditorEmpty').style.display='none';document.getElementById('characterEditorWorkspace').style.display='block';renderCharacterRoster();renderCharacterEditor();
-      if(saveResult)editorStatus(saveResult.message,saveResult.historyProjectionIssues?.length?'error':'good');
+      if(saveResult)editorStatus(saveResult.message,characterEditorResultKind(saveResult));
       else editorStatus('Character loaded.');
     }
 
     function renderCharacterEditor() {
       const d=characterEditorState.data,p=d?.documents?.profile||{};document.getElementById('characterEditorName').textContent=p.name||characterEditorState.heroId;document.getElementById('characterEditorMeta').textContent=[p.title,p.occupation,p.clanId,p.kingdomId].filter(Boolean).join(' | ');
       document.getElementById('characterEditorPortrait').src=`/character-editor/portrait?campaignId=${encodeURIComponent(editorCampaign())}&heroStringId=${encodeURIComponent(characterEditorState.heroId)}&variant=active&v=${Date.now()}`;
-      const pending=(d.nativeCommands||[]).filter(x=>['pending','claimed','failed'].includes(x.status)).length;document.getElementById('characterEditorPending').textContent=pending?`${pending} native change(s) pending`:'No pending native changes';const sectionSave=document.getElementById('characterEditorSaveSection');if(sectionSave)sectionSave.disabled=['traits','relationships','dynamic'].includes(characterEditorState.section);
+      const commands=d.nativeCommands||[];
+      const pending=commands.filter(x=>['pending','claimed','reconciling'].includes(x.status)).length;
+      const review=commands.filter(x=>['failed','projection_conflict'].includes(x.status)).length;
+      const queueStatus=[];
+      if(pending)queueStatus.push(`${pending} native change(s) pending`);
+      if(review)queueStatus.push(`${review} native change(s) need review`);
+      if(d.nativeEditAdmission==='registered_load_required')queueStatus.push('Load a registered Save Sync save to edit native fields. Server-only edits are available.');
+      document.getElementById('characterEditorPending').textContent=queueStatus.join(' · ')||'No pending native changes';
+      const sectionSave=document.getElementById('characterEditorSaveSection');if(sectionSave)sectionSave.disabled=['traits','relationships','dynamic'].includes(characterEditorState.section);
       document.getElementById('characterEditorTabs').innerHTML=characterEditorSections.map(([id,label])=>`<button class='${id===characterEditorState.section?'active':''}' onclick='selectCharacterEditorSection("${id}")'>${label}${characterEditorState.dirty.has(id)?' *':''}</button>`).join('');renderCharacterEditorPanel();
     }
 
@@ -2185,7 +2211,15 @@
     function renderRecordCollection(name,rows,showHeading=true){return `${showHeading?`<h3>${editorLabel(name)} <small>(${rows.length})</small></h3>`:''}<div class='editorRecordList'>${rows.slice(0,500).map((row,index)=>`<details class='editorRecord'><summary>${editorEscape(row.claim||row.summary||row.description||row.kind||row.memory_type||row.letter_id||row.rumor_id||('Record '+(index+1)))}</summary><div class='editorFields'>${renderRecordFields(name,row,index)}</div></details>`).join('')||'<div class="hint">No records.</div>'}</div>`;}
     function renderKnowledgeCollection(name,rows,open=false){const extra=name==='memories'?['worldEvents','knowledgeReceipts','conversationSessions','conversationTurns','memorySources'].map(key=>renderKnowledgeCollection(key,characterEditorState.data?.records?.[key]||[],false)).join(''):'';return extra+`<details class='knowledgeGroup' ${open?'open':''}><summary>${editorLabel(name)} (${rows.length})</summary><div class='knowledgeGroupBody'>${renderRecordCollection(name,rows,false)}</div></details>`;}
     function setKnowledgeGroups(open){document.querySelectorAll('#characterEditorPanel .knowledgeGroup').forEach(x=>x.open=open);}
-    function renderRecordFields(group,row,index){return Object.keys(row).filter(k=>!k.endsWith('_json')&&!['payload_json','input_json','output_json','evidence_json'].includes(k)).map(k=>{const v=row[k],wide=String(v??'').length>100;return `<div class='editorField ${wide?'wide':''}'><label>${editorLabel(k)}</label>${wide?`<textarea onchange='editorRecordChanged("${group}",${index},"${k}",this.value)'>${editorEscape(v)}</textarea>`:`<input value='${editorEscape(v)}' onchange='editorRecordChanged("${group}",${index},"${k}",this.value)'>`}</div>`;}).join('');}
+    function renderRecordFields(group,row,index){
+      const summaryBasis=characterEditorState.original?.summaryTextEditBasis;
+      return Object.keys(row).filter(k=>!k.endsWith('_json')&&!['payload_json','input_json','output_json','evidence_json'].includes(k)).map(k=>{
+        const v=row[k],wide=String(v??'').length>100;
+        if(group==='summaries'&&k==='summary'&&(!summaryBasis||!Object.prototype.hasOwnProperty.call(summaryBasis,row.summary_id)))
+          return `<div class='editorField wide'><label>${editorLabel(k)}</label><textarea readonly>${editorEscape(v)}</textarea></div>`;
+        return `<div class='editorField ${wide?'wide':''}'><label>${editorLabel(k)}</label>${wide?`<textarea onchange='editorRecordChanged("${group}",${index},"${k}",this.value)'>${editorEscape(v)}</textarea>`:`<input value='${editorEscape(v)}' onchange='editorRecordChanged("${group}",${index},"${k}",this.value)'>`}</div>`;
+      }).join('');
+    }
     function editorRecordChanged(group,index,key,value){characterEditorState.data.records[group][index][key]=value;markCharacterDirty();}
 
     function renderHistory(){const history=characterEditorState.data.history||{};return ['dialogue','events','decisions'].map(group=>`<h3>${editorLabel(group)}</h3><div>${(history[group]||[]).map((row,index)=>{const textKey=['text','content','message','reply','body'].find(k=>row[k]!=null)||'text';return `<div class='editorTimelineRow'><span>${editorEscape(row.worldDay??row.ts??'')}</span><span>${editorEscape(row.speaker||row.role||row.source||'')}</span><textarea onchange='editorHistoryChanged("${group}",${index},"${textKey}",this.value)'>${editorEscape(row[textKey]||'')}</textarea><button title='Delete entry' onclick='deleteEditorHistory("${group}",${index})'>X</button></div>`;}).join('')||'<div class="hint">No entries.</div>'}</div>`).join('');}
@@ -2218,12 +2252,134 @@
     function renderCharacterEditorPanel(){const section=characterEditorState.section,d=characterEditorState.data;if(!d)return;let html='';if(section==='overview')html=renderOverview();else if(section==='personality')html=renderTraits();else if(section==='traits')html=renderCourtVirtues();else if(section==='story')html=d.documents.narrative?.status==='ready'?renderNarrativeStory():renderDocumentGroup(['background','voice','motivations','template']);else if(section==='interests')html=renderNarrativeInterests();else if(section==='dynamic')html=renderDynamicCharacteristics();else if(section==='hidden')html=renderDocumentGroup(['save_quirks','hidden_history','secrets','pressure','state']);else if(section==='family')html=renderRecordCollection('conceptions',d.records.conceptions||[])+renderRecordCollection('parentage',d.records.parentage||[])+`<div class='dangerZone'><strong>Dangerous native family changes</strong><p>Spouse, parents, children, pregnancy, legitimacy, and life state changes are validated and queued for the next savegame load.</p></div>`;else if(section==='relationships')html=renderRelationshipNetwork();else if(section==='social')html=renderCharacterSocialStanding();else if(section==='known')html=renderKnownPeople();else if(section==='knowledge'){const groups=['memories','summaries','beliefs','comprehension','obligations','letters'];html=`<div class='actions'><button onclick='setKnowledgeGroups(true)'>Expand All</button><button onclick='setKnowledgeGroups(false)'>Collapse All</button></div><div class='knowledgeScroll'>${groups.map((k,i)=>renderKnowledgeCollection(k,d.records[k]||[],i===0)).join('')}</div>`;}else if(section==='history')html=renderHistory();else if(section==='portraits')html=renderPortraits();else if(section==='revisions')html=renderRevisions();document.getElementById('characterEditorPanel').innerHTML=html;}
     async function constructCharacterPersonality(){if(!characterEditorState.data)return;editorStatus('Generating the complete character personality...');const j=await (await fetch('/character-editor/construct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,useLlm:true})})).json();if(!j.ok){editorStatus(j.diagnostic||j.error||'Character construction failed.','error');await loadCharacterEditor(characterEditorState.heroId,true);return;}editorStatus('Character personality generated.','good');await loadCharacterEditor(characterEditorState.heroId,true);}
     async function characterProfileAction(action){if(!characterEditorState.data)return;if(action==='reapply_canonical'&&!confirm('Replace automatic personality files with the shipped canonical profile? Character Editor revisions remain available for rollback.'))return;if(action==='reroll_hooks'&&!confirm('Select a new campaign-stable set of private hooks for this character?'))return;editorStatus('Updating the character foundation...');const j=await (await fetch('/characters/profile-library/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,action})})).json();editorStatus(j.ok?'Character foundation updated.':(j.error||'Profile update failed.'),j.ok?'good':'error');if(j.ok)await loadCharacterEditor(characterEditorState.heroId,true);}
-    function nativeProfileChanges(){const now=characterEditorState.data?.documents?.profile||{},before=characterEditorState.original?.documents?.profile||{},changes={};Object.keys(now).forEach(k=>{if(['campaignId','heroStringId','characterObjectId','createdUtc','updatedUtc'].includes(k))return;if(JSON.stringify(now[k])!==JSON.stringify(before[k]))changes[k]=now[k];});const wealthNow=characterEditorState.data?.documents?.wealth||{},wealthBefore=characterEditorState.original?.documents?.wealth||{};if(JSON.stringify(wealthNow)!==JSON.stringify(wealthBefore))changes.wealth=wealthNow;return changes;}
-    async function saveCharacterSection(all=false){if(!characterEditorState.data)return;const section=all?'all':characterEditorState.section,nativeChanges=nativeProfileChanges(),dangerKeys=['isAlive','isPregnant','spouseId','fatherId','motherId','clanId','kingdomId'];const dangerous=Object.keys(nativeChanges).some(k=>dangerKeys.includes(k));let confirmation='';if(dangerous){const name=characterEditorState.data.documents.profile?.name||characterEditorState.heroId;if(!confirm('These changes affect family, political, pregnancy, or life-state data. Review dependencies before continuing.'))return;confirmation=prompt(`Type ${name} to confirm dangerous native changes.`)||'';if(confirmation!==name){editorStatus('Confirmation did not match. Nothing was saved.','error');return;}}
-      editorStatus('Saving and rebuilding character projections...');const payload={campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,revisionToken:characterEditorState.data.revisionToken,section,description:`Character Editor ${section} save`,documents:characterEditorState.data.documents,history:characterEditorState.data.history,records:characterEditorState.data.records,nativeChanges,dangerous,confirmation};const j=await (await fetch('/character-editor/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})).json();if(j.conflict){editorStatus(j.error,'error');return;}if(!j.ok){editorStatus(j.error||'Save failed.','error');return;}editorStatus(j.message,'good');characterEditorState.data.revisionToken=j.revisionToken;characterEditorState.dirty.clear();await loadCharacterEditor(characterEditorState.heroId,true,j);}
+    function editorProfileChanges(){
+      const now=characterEditorState.data?.documents?.profile||{},before=characterEditorState.original?.documents?.profile||{},changes=Object.create(null);
+      const managed=['campaignid','herostringid','heroid','characterobjectid','createdutc','updatedutc'];
+      for(const key of Object.keys(now)){
+        if(!managed.includes(key.toLowerCase())&&JSON.stringify(now[key])!==JSON.stringify(before[key]))changes[key]=now[key];
+      }
+      return changes;
+    }
+    function nativeProfileChanges(profileChanges){const changes={...profileChanges};const wealthNow=characterEditorState.data?.documents?.wealth||{},wealthBefore=characterEditorState.original?.documents?.wealth||{};if(JSON.stringify(wealthNow)!==JSON.stringify(wealthBefore))changes.wealth=wealthNow;return changes;}
+    function editorHistoryEdits(original,draft){
+      const edits=[];
+      const index=rows=>{
+        const groups=new Map();
+        for(const row of rows){
+          if(!groups.has(row.id))groups.set(row.id,[]);
+          groups.get(row.id).push(row);
+        }
+        return groups;
+      };
+      for(const group of ['dialogue','events','decisions']){
+        const before=index(original.history?.[group]||[]),after=index(draft.history?.[group]||[]);
+        const tokens=original.historyEditBasis[group]||{};
+        for(const id of new Set([...before.keys(),...after.keys()])){
+          const old=before.get(id)||[],next=after.get(id)||[];
+          if(JSON.stringify(old)===JSON.stringify(next))continue;
+          if(typeof id!=='string'||old.length!==1||next.length>1||!Object.prototype.hasOwnProperty.call(tokens,id))
+            throw new Error('This history entry cannot be changed safely. Reload the Character Editor.');
+          const basis=tokens[id];
+          if(next.length===0)edits.push({group,id,basis,delete:true});
+          else{
+            const key=['text','content','message','reply','body'].find(k=>old[0][k]!=null)||'text';
+            if(typeof next[0][key]!=='string')throw new Error('Enter replacement text for this history entry.');
+            edits.push({group,id,basis,text:next[0][key]});
+          }
+        }
+      }
+      return edits;
+    }
+    function editorRecordChanges(original,draft){
+      const keys={worldEvents:'event_id',knowledgeReceipts:'receipt_id',conversationSessions:'session_id',
+        conversationTurns:'turn_id',beliefs:'belief_id',comprehension:'comprehension_id',obligations:'obligation_id',
+        summaries:'summary_id',memories:'memory_id',letters:'letter_id',conceptions:'conception_id',parentage:'child_id'};
+      const records=Object.create(null),letterStatusEdits=[],summaryTextEdits=[];
+      const statusBasis=original?.letterStatusEditBasis,summaryBasis=original?.summaryTextEditBasis;
+      function uniqueById(rows,key){
+        const index=new Map();
+        for(const row of rows){
+          const id=row[key];
+          index.set(id,index.has(id)?null:row);
+        }
+        return index;
+      }
+      for(const [group,key] of Object.entries(keys)){
+        const previous=uniqueById(original?.records?.[group]||[],key);
+        const latest=uniqueById(draft?.records?.[group]||[],key);
+        for(const [id,row] of latest){
+          const before=previous.get(id);
+          if(!row||!before||id==null||id==='')continue;
+          const changes=Object.create(null);
+          changes[key]=id;
+          for(const column of Object.keys(row)){
+            if(column===key||!Object.prototype.hasOwnProperty.call(before,column)
+                ||JSON.stringify(row[column])===JSON.stringify(before[column]))continue;
+            if(group==='letters'&&column==='status'&&statusBasis){
+              if(!Object.prototype.hasOwnProperty.call(statusBasis,id)||typeof before.status!=='string'||typeof row.status!=='string')
+                throw new Error('This letter status cannot be edited safely. Reload the Character Editor.');
+              letterStatusEdits.push({id,expected:before.status,value:row.status,basis:statusBasis[id]});
+            }else if(group==='summaries'&&column==='summary'){
+              if(!summaryBasis||!Object.prototype.hasOwnProperty.call(summaryBasis,id)||typeof before.summary!=='string'||typeof row.summary!=='string')
+                throw new Error('This summary text cannot be edited safely. Reload the Character Editor.');
+              summaryTextEdits.push({id,expected:before.summary,value:row.summary,basis:summaryBasis[id]});
+            }else changes[column]=row[column];
+          }
+          if(Object.keys(changes).length>1)(records[group]??=[]).push(changes);
+        }
+      }
+      return {records,letterStatusEdits,summaryTextEdits};
+    }
+    async function saveCharacterSection(all=false){if(!characterEditorState.data)return;const section=all?'all':characterEditorState.section,profileChanges=editorProfileChanges(),nativeChanges=nativeProfileChanges(profileChanges),dangerKeys=['isalive','ispregnant','spouseid','fatherid','motherid','clanid','kingdomid'];
+      if(Object.keys(nativeChanges).length&&characterEditorState.original?.nativeEditAdmission==='registered_load_required'){
+        editorStatus('Load a registered Save Sync save and reload the Character Editor to edit native fields.','error');return;
+      }
+      const dangerous=Object.keys(nativeChanges).some(k=>dangerKeys.includes(k.toLowerCase()));let confirmation='';if(dangerous){const name=characterEditorState.data.documents.profile?.name||characterEditorState.heroId;if(!confirm('These changes affect family, political, pregnancy, or life-state data. Review dependencies before continuing.'))return;confirmation=prompt(`Type ${name} to confirm dangerous native changes.`)||'';if(confirmation!==name){editorStatus('Confirmation did not match. Nothing was saved.','error');return;}}
+      const {data,original,dirty,heroId}=characterEditorState;
+      const documents={...data.documents},narrative=documents.narrative,loadedNarrative=original?.documents?.narrative;
+      delete documents.narrative;
+      if(original?.nativeEditAdmission){
+        delete documents.profile;
+        if(!Object.prototype.hasOwnProperty.call(nativeChanges,'wealth'))delete documents.wealth;
+      }
+      const narrativeChanges={};
+      for(const group of ['life','voice']){
+        const changed=Object.fromEntries(Object.entries(narrative?.[group]||{}).filter(([key,value])=>
+          JSON.stringify(value)!==JSON.stringify(loadedNarrative?.[group]?.[key])));
+        if(Object.keys(changed).length)narrativeChanges[group]=changed;
+      }
+      if(narrative?.items&&JSON.stringify(narrative.items)!==JSON.stringify(loadedNarrative?.items))
+        narrativeChanges.items=narrative.items;
+      if(Object.keys(narrativeChanges).length)documents.narrative=narrativeChanges;
+      const payload={campaignId:editorCampaign(),heroStringId:heroId,revisionToken:data.revisionToken,section,description:`Character Editor ${section} save`,documents,nativeChanges,dangerous,confirmation};
+      if(documents.narrative)payload.narrativeEditBasis=original?.narrativeEditBasis;
+      if(original?.nativeEditAdmission==='ready'&&Object.keys(nativeChanges).length)
+        payload.nativeRevisionBasis=original.nativeRevisionBasis;
+      const basis=original?.profileEditBasis;
+      if(basis)payload.profileEdit={basis,fields:profileChanges};
+      try{
+        const recordChanges=editorRecordChanges(original,data);
+        if(Object.keys(recordChanges.records).length)payload.records=recordChanges.records;
+        if(recordChanges.letterStatusEdits.length)payload.letterStatusEdits=recordChanges.letterStatusEdits;
+        if(recordChanges.summaryTextEdits.length)payload.summaryTextEdits=recordChanges.summaryTextEdits;
+        if(original?.historyEditBasis)payload.historyEdits=dirty.has('history')?editorHistoryEdits(original,data):[];
+        else if(dirty.has('history'))payload.history=data.history;
+      }catch(error){editorStatus(error.message,'error');return;}
+      editorStatus('Saving and rebuilding character projections...');
+      const j=await (await fetch('/character-editor/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})).json();
+      if(j.conflict||!j.ok){editorStatus(j.error||'Save failed.','error');return;}
+      editorStatus(j.message,characterEditorResultKind(j));
+      data.revisionToken=j.revisionToken;dirty.clear();await loadCharacterEditor(heroId,true,j);}
     function saveAllCharacterSections(){return saveCharacterSection(true);}
     function revertCharacterDraft(){if(!characterEditorState.original)return;characterEditorState.data=editorClone(characterEditorState.original);characterEditorState.dirty.clear();renderCharacterEditor();editorStatus('Unsaved changes reverted.');}
-    async function rollbackCharacterRevision(revisionId){if(!confirm('Restore this revision? A new rollback revision will preserve the current state.'))return;const j=await (await fetch('/character-editor/rollback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,revisionId})})).json();editorStatus(j.message||j.error,j.ok?'good':'error');if(j.ok)await loadCharacterEditor(characterEditorState.heroId,true,j);}
+    async function rollbackCharacterRevision(revisionId){
+      if(!confirm('Restore this revision? A new rollback revision will preserve the current state.'))return;
+      const payload={campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,revisionId};
+      if(characterEditorState.original?.nativeEditAdmission==='ready')
+        payload.nativeRevisionBasis=characterEditorState.original.nativeRevisionBasis;
+      const j=await (await fetch('/character-editor/rollback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})).json();
+      editorStatus(j.message||j.error,characterEditorResultKind(j));if(j.ok)await loadCharacterEditor(characterEditorState.heroId,true,j);
+    }
 
     async function uploadCharacterPortrait(file){if(!file)return;const reader=new FileReader();reader.onload=async()=>{editorStatus('Uploading portrait...');const j=await (await fetch('/character-editor/portrait/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,fileName:file.name,dataUrl:reader.result})})).json();if(j.ok){characterEditorState.data.portraits=j.portraits;renderCharacterEditorPanel();editorStatus('Portrait uploaded. Select it to make it active.','good');}else editorStatus(j.error,'error');};reader.readAsDataURL(file);}
     async function selectCharacterPortrait(variant){const j=await (await fetch('/character-editor/portrait/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,variant})})).json();if(j.ok){editorStatus('Active portrait updated. The game cache will refresh on the next savegame load.','good');await loadCharacterEditor(characterEditorState.heroId,true);}else editorStatus(j.error,'error');}
@@ -2256,31 +2412,44 @@
     }
 
     function updateImageProfileUi() {
+      const localText = document.getElementById('portraitGenerationMethod')?.value === 'local_text';
       imageProfiles.forEach(profile => {
-        const provider = document.getElementById(profile + 'Provider')?.value || 'NanoGPT';
+        const configuredProvider = document.getElementById(profile + 'Provider')?.value || 'NanoGPT';
+        const provider = localText && profile === 'portrait' ? 'LocalModel' : configuredProvider;
         const nano = document.getElementById(profile + 'NanoGptProfileSettings');
         const atlas = document.getElementById(profile + 'AtlasProfileSettings');
         const openrouter = document.getElementById(profile + 'OpenRouterProfileSettings');
         if (openrouter) openrouter.style.display = provider === 'OpenRouter' ? '' : 'none';
         const codex = document.getElementById(profile + 'CodexProfileSettings');
+        const local = document.getElementById(profile + 'LocalModelProfileSettings');
         const request = document.getElementById(profile + 'RequestParameters');
         if (nano) nano.style.display = provider === 'NanoGPT' ? '' : 'none';
         if (atlas) atlas.style.display = provider === 'AtlasCloud' ? '' : 'none';
         if (codex) codex.style.display = provider === 'Codex' ? '' : 'none';
+        if (local) local.style.display = provider === 'LocalModel' ? '' : 'none';
         if (request) request.style.display = provider === 'NanoGPT' ? '' : 'none';
       });
       updateImagePresetHints();
+      updatePortraitGenerationUi();
     }
 
     function updatePortraitGenerationUi() {
+      const method = document.getElementById('portraitGenerationMethod')?.value;
+      const local = document.getElementById('portraitProvider')?.value === 'LocalModel';
       const box = document.getElementById('portraitVisionSettings');
-      if (box) box.style.display = document.getElementById('portraitGenerationMethod').value === 'text' ? '' : 'none';
+      const localHint = document.getElementById('portraitLocalModelReferenceHint');
+      const localTextHint = document.getElementById('portraitLocalTextHint');
+      if (box) box.style.display = !local && method === 'text' ? '' : 'none';
+      if (localHint) localHint.style.display = local && method !== 'local_text' ? '' : 'none';
+      if (localTextHint) localTextHint.hidden = method !== 'local_text';
       const nano = document.getElementById('portraitVisionProvider')?.value === 'NanoGPT';
       document.getElementById('portraitCodexVisionModelLabel').style.display = nano ? 'none' : '';
       document.getElementById('portraitNanoVisionModelLabel').style.display = nano ? '' : 'none';
     }
 
     async function loadPortraitVisionModels() {
+      if (document.getElementById('portraitGenerationMethod')?.value !== 'text'
+          || document.getElementById('portraitProvider')?.value === 'LocalModel') return;
       const provider = document.getElementById('portraitVisionProvider')?.value || 'Codex';
       const select = document.getElementById(provider === 'NanoGPT' ? 'portraitVisionNanoGptModel' : 'portraitVisionModel');
       const status = document.getElementById('portraitVisionCatalogStatus');
@@ -2630,6 +2799,7 @@
     }
 
     document.addEventListener('change', (event) => {
+      if (event.target?.id === 'portraitProvider') loadPortraitVisionModels();
       if (event.target && imageProfiles.some(prefix => [prefix + 'NanoGptImageModel', prefix + 'AtlasImageModel'].includes(event.target.id))) {
         updateImagePresetHints();
       }

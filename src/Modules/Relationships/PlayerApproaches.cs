@@ -8,6 +8,8 @@ namespace ReignBetaServer
 {
     internal static partial class RelationshipsService
     {
+        private const int MinimumJealousyAffinity = 15;
+
         internal const string JealousyApproachPrompt = @"You requested this meeting because the player has neglected you while giving particular other people attention. You speak FIRST; the player has accepted an invitation, not uttered a greeting or apology. In your first spoken reply, explain that you feel overlooked and NAME the primary rival in the authoritative brief, connecting their repeated attention to your own unmet wish for time. Use the supplied intensity: slight means a gentle request; moderate means clear disappointment; strong means pointed hurt or irritation; huge means deep resentment, still governed by your patience, pride, tact and existing relationship. Use only the individually witnessed days supplied for each rival. Never pool everyone into one rival, invent an affair, romance, promise, private conversation or motive. Do not read numerical scores aloud. Subsequent replies respond to the player without repeating the opening accusation. Return approachOpeningEvidence containing primaryRivalId, severityLevel and rivalDays (a map of any mentioned rival IDs to their exact witnessed day counts).";
 
         // Owned by campaign migration 2. Callers keep this guard for connections
@@ -29,6 +31,13 @@ namespace ReignBetaServer
 
         private static bool HasRecordedApproachContact(Dictionary<string, object> contact) =>
             !string.IsNullOrWhiteSpace(ReadString(contact, "exchange", ""));
+
+        private static int? DirectionalApproachAffinity(ReignDbConnection c, string npc, string player)
+        {
+            var pair = RelationshipsStore.SelectRelationshipPairChemistry18(c, TestDict("pair", AmbientPairKey(npc, player))).FirstOrDefault();
+            if (pair == null) return null;
+            return ReadInt(pair, ReadString(pair, "hero_a_id", "") == npc ? "affinity_a_to_b" : "affinity_b_to_a", 0);
+        }
 
         private static void PutApproachState(ReignDbConnection c, string timeline, string key, Dictionary<string, object> value) =>
             RelationshipsStore.UpsertPlayerApproachState(c, TestDict("timeline", timeline, "key", key, "value", Json.Serialize(value)));
@@ -123,13 +132,13 @@ namespace ReignBetaServer
                         var contact = ApproachState(c, timeline, "contact:" + player + ":" + hero);
                         // Native familiarity alone does not establish contact with this NPC.
                         if (kind == "shared" && !HasRecordedApproachContact(contact)) continue;
+                        int? directionalAffinity = DirectionalApproachAffinity(c, hero, player);
+                        if (kind == "shared" && directionalAffinity.GetValueOrDefault() < MinimumJealousyAffinity) continue;
+                        int affinity = directionalAffinity ?? ReadInt(candidate, "nativeRelation", 0);
                         var traits = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, hero, "traits.json"));
                         if (traits == null || traits.Count == 0) traits = CharactersService.BuildTraitDocument(ReadDictionary(candidate, "profile"));
                         double jealousy = RelationshipTraitPercent(traits, "jealousy"), patience = RelationshipTraitPercent(traits, "patience");
                         double boldness = RelationshipTraitPercent(traits, "boldness"), pride = RelationshipTraitPercent(traits, "pride"), irritability = RelationshipTraitPercent(traits, "irritability");
-                        var pair = RelationshipsStore.SelectRelationshipPairChemistry18(c, TestDict("pair", AmbientPairKey(hero, player))).FirstOrDefault();
-                        int affinity = pair == null ? ReadInt(candidate, "nativeRelation", 0)
-                            : ReadInt(pair, ReadString(pair, "hero_a_id", "") == hero ? "affinity_a_to_b" : "affinity_b_to_a", 0);
                         var rivals = RelationshipsStore.SelectPlayerAttentionEvents2(c, TestDict("timeline", timeline, "player", player, "hero", hero,
                             "sequence", ReadLong(contact, "sequence", 0), "exchange", ReadString(contact, "exchange", "")))
                             .Select(r => TestDict("heroId", ReadString(r, "target_id", ""), "name", ReadString(r, "target_name", ""), "days", ReadInt(r, "days", 0),
@@ -252,9 +261,11 @@ namespace ReignBetaServer
                     if (ReadString(request, "kind", "") == "shared" && ReadDictionaryList(request, "heroes").Any(h =>
                     {
                         var lastContact = ReadDictionary(h, "lastContact");
+                        string player = ReadString(request, "playerId", ""), npc = ReadString(h, "heroId", "");
                         return !HasRecordedApproachContact(lastContact)
-                            || CanonicalJson(ApproachState(c, timeline, "contact:" + ReadString(request, "playerId", "") + ":" + ReadString(h, "heroId", "")))
-                                != CanonicalJson(lastContact);
+                            || CanonicalJson(ApproachState(c, timeline, "contact:" + player + ":" + npc)) != CanonicalJson(lastContact)
+                            || ReadInt(h, "affinity", 0) < MinimumJealousyAffinity
+                            || DirectionalApproachAffinity(c, npc, player).GetValueOrDefault() < MinimumJealousyAffinity;
                     })) choice = "cancel";
                     var receipts = new List<Dictionary<string, object>>();
                     if (choice == "refuse") foreach (var hero in ReadDictionaryList(request, "heroes"))

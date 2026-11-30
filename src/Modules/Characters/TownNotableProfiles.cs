@@ -116,6 +116,10 @@ namespace ReignBetaServer
             => generation == Interlocked.Read(ref PersistenceService.CampaignReplacementGeneration);
 
         internal static Dictionary<string, object> PrewarmTownNotableProfiles(Dictionary<string, object> payload)
+            => PrewarmTownNotableProfiles(payload, Program.ProviderTestGuard);
+
+        private static Dictionary<string, object> PrewarmTownNotableProfiles(Dictionary<string, object> payload,
+            NativeProviderTestGuard providerGuard)
         {
             string campaign = ReadString(payload, "campaignId", "");
             if (string.IsNullOrWhiteSpace(campaign)) return TestDict("ok", false, "error", "campaignId is required.");
@@ -130,6 +134,10 @@ namespace ReignBetaServer
             var heroes = ReadDictionaryList(payload, "heroes");
             if (string.IsNullOrWhiteSpace(town) || ReadString(payload, "settlementType", "") != "town" || heroes.Count > 128)
                 return TestDict("ok", false, "error", "One town and at most 128 notable profiles are required.");
+            // Startup can enter a town before the disposable checkpoint is armed.
+            // Defer optional prewarming for the operator-enrolled campaign.
+            if (providerGuard.ShouldDeferTownNotablePrewarm(campaign))
+                return TestDict("ok", true, "result", "provider_free_deferred", "queued", 0);
             var settings = SettingsService.LoadSettings();
             if (!ReadBool(settings, "constructCharactersWithLlm", true))
                 return TestDict("ok", true, "result", "construction_disabled", "queued", 0);
@@ -167,8 +175,12 @@ namespace ReignBetaServer
                 : CharactersService.ConstructCharacterFiles(campaign, heroId, hero, true, true, TownNotableProfileSource));
 
         private static bool RunTownProfileWorkCore(TownProfileWork work,
-            Func<string, string, Dictionary<string, object>, Dictionary<string, object>> construct)
+            Func<string, string, Dictionary<string, object>, Dictionary<string, object>> construct,
+            NativeProviderTestGuard providerGuard = null)
         {
+            if ((providerGuard ?? Program.ProviderTestGuard).ShouldDeferTownNotablePrewarm(work.Campaign))
+                return true; // Release this optional job without imposing a failure cooldown.
+
             // The body stays synchronous on this worker. HTTP-equivalent leases
             // release around provider/hero-lock waits and fence every publication
             // after restore, import or deletion, including authoring checkpoints.
@@ -190,7 +202,7 @@ namespace ReignBetaServer
                     if (TownNotableProfileComplete(work.Campaign, work.HeroId, hero)) return true;
                     lock (NarrativeStateLock)
                     {
-                        if (CharacterHasEditorCorrections(work.Campaign, work.HeroId)) return true;
+                        if (!TownProfilePublicationAllowed(work.Campaign, work.HeroId, ReadBool(hero, "isNotable", false))) return true;
                         CharactersService.UpsertCharacterProfile(work.Campaign, hero);
                     }
                     bool ok = RunSpeculativeTownProfile(work.Campaign, work.HeroId, () => construct(work.Campaign, work.HeroId, hero),
@@ -198,7 +210,7 @@ namespace ReignBetaServer
                     if (ok)
                         lock (NarrativeStateLock)
                         {
-                            if (CharacterHasEditorCorrections(work.Campaign, work.HeroId)) return true;
+                            if (!TownProfilePublicationAllowed(work.Campaign, work.HeroId)) return true;
                             var enrichment = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(work.Campaign, work.HeroId, "enrichment.json"));
                             enrichment["version"] = 2; enrichment["status"] = "completed_on_town_entry";
                             enrichment["source"] = TownNotableProfileSource; enrichment["campaignId"] = work.Campaign;
@@ -227,9 +239,20 @@ namespace ReignBetaServer
                 : ReadBool(status, "llmUsed", false));
         }
 
-        internal static bool TownProfilePublicationAllowed(string campaign, string hero)
+        internal static bool TownProfilePublicationAllowed(string campaign, string hero, bool requestsNotable = false)
             => !CharacterHasEditorCorrections(campaign, hero)
-                && ReadBool(CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, hero, "profile.json")), "isAlive", true);
+                && ReadBool(CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, hero, "profile.json")), "isAlive", true)
+                && !RelationshipsService.RetainedNotableDeliveryMustHold(campaign, hero, requestsNotable);
+
+#if !REIGN_EXCLUDE_VERIFICATION
+        internal static bool VerifyTownNotableStartupPrewarm(TownProfileWork work,
+            Func<string, string, Dictionary<string, object>, Dictionary<string, object>> construct)
+        {
+            if (!ReignPostgreSqlStorage.Options.IsValidation || !CampaignFileService.IsInternalCampaignId(work.Campaign))
+                throw new InvalidOperationException("The town startup prewarm fixture requires a disposable validation campaign.");
+            return RunTownProfileWorkCore(work, construct, new NativeProviderTestGuard(CampaignFileService.CampaignDirectory(work.Campaign)));
+        }
+#endif
 
         private static bool RunSpeculativeTownProfile(string campaign, string hero, Func<Dictionary<string, object>> construct, Func<bool> complete = null)
         {

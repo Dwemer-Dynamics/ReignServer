@@ -112,16 +112,25 @@ namespace ReignBetaServer
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "eventId is required." };
             }
 
-            List<Dictionary<string, object>> all = Program.ReadJsonLinesFromPath(SocialEventTranscriptFile(campaignId, eventId));
-            all = DialogueService.ReadOriginalConversationHistory(campaignId, payload, "", "social_event_" + DialogueService.SafeMemoryKey(eventId), limit, all);
-            int start = Math.Max(0, all.Count - limit);
+            List<Dictionary<string, object>> lines = ReadEventConversationHistory(
+                campaignId, payload, "social_event_" + SafeMemoryKey(eventId), limit,
+                SocialEventTranscriptFile(campaignId, eventId));
             return new Dictionary<string, object>
             {
                 ["ok"] = true,
                 ["campaignId"] = campaignId,
                 ["eventId"] = eventId,
-                ["lines"] = all.Skip(start).ToList()
+                ["lines"] = lines
             };
+        }
+
+        private static List<Dictionary<string, object>> ReadEventConversationHistory(string campaignId,
+            Dictionary<string, object> payload, string sessionId, int limit, string transcriptPath)
+        {
+            if (ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId").Length == 0)
+                return Program.ReadDialogueHistoryTail(transcriptPath, limit);
+
+            return ReadOriginalConversationHistoryFromFile(campaignId, payload, "", sessionId, limit, transcriptPath);
         }
 
         internal static Dictionary<string, object> PartyChatHistory(Dictionary<string, object> payload)
@@ -139,11 +148,8 @@ namespace ReignBetaServer
                 };
             }
 
-            List<Dictionary<string, object>> all = Program.ReadJsonLinesFromPath(
-                PartyChatSessionTranscriptFile(campaignId, payload));
-            all = DialogueService.ReadOriginalConversationHistory(campaignId, payload, "", sessionId, limit, all);
-            int start = Math.Max(0, all.Count - limit);
-            List<Dictionary<string, object>> lines = all.Skip(start).ToList();
+            List<Dictionary<string, object>> lines = ReadEventConversationHistory(
+                campaignId, payload, sessionId, limit, PartyChatSessionTranscriptFile(campaignId, payload));
             for (int index = 0; index < lines.Count; index++)
             {
                 Dictionary<string, object> line = lines[index];
@@ -166,11 +172,20 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> SocialEventRespond(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
-            DialogueService.BeginSinglePassConversation(payload);
-            return DialogueService.RunPlayerActionTurn(payload, () => LlmProviderService.RunCodexConversationScope(payload, () => SocialEventRespondCore(payload)));
+            WorldSimulationService.TakePartyAgencySendClaim(payload);
+            return SocialEventRespond(payload, null);
         }
 
-        private static Dictionary<string, object> SocialEventRespondCore(Dictionary<string, object> payload)
+        private static Dictionary<string, object> SocialEventRespond(Dictionary<string, object> payload,
+            WorldSimulationService.PartyAgencySendOrigin sendOrigin)
+        {
+            DialogueService.BeginSinglePassConversation(payload);
+            return DialogueService.RunPlayerActionTurn(payload, () => LlmProviderService.RunCodexConversationScope(payload,
+                () => SocialEventRespondCore(payload, sendOrigin)));
+        }
+
+        private static Dictionary<string, object> SocialEventRespondCore(Dictionary<string, object> payload,
+            WorldSimulationService.PartyAgencySendOrigin sendOrigin)
         {
             Stopwatch totalTimer = Stopwatch.StartNew();
             Stopwatch phaseTimer = new Stopwatch();
@@ -290,9 +305,8 @@ namespace ReignBetaServer
             int canonicalTranscriptLimit = Math.Max(2, Math.Min(100, ReadInt(settings, "recentRawConversationTurns", 30)));
             List<Dictionary<string, object>> eventLines = partyChatRequest
                 ? BuildPartyChatPromptTranscript(payload, playerText)
-                : BuildSocialEventPromptTranscript(
-                    Program.ReadJsonLinesFromPath(SocialEventTranscriptFile(campaignId, eventId)),
-                    canonicalTranscriptLimit);
+                : Program.ReadIndexedSocialEventPromptTranscript(
+                    SocialEventTranscriptFile(campaignId, eventId), canonicalTranscriptLimit);
             eventLines = CanonicalizePromptTranscript(eventLines, canonicalTranscriptLimit);
             Dictionary<string, object> identityView = CharactersService.ResolvePromptIdentity(payload, heroId, auditMode, eventId, eventLines);
             string promptPlayerName = ReadString(identityView, "usableName", "the stranger");
@@ -386,7 +400,8 @@ namespace ReignBetaServer
                 ReadFirstString(payload, "conversationSessionId", "sessionId", "conversationId"), identityView, profile, state, relationships, summary,
                 conversationSceneState, null, contextBundles, eventLines, promptTurnText);
             DialogueService.AttachStructuredActionResponseContract(eventLlmRequest, payload);
-            Dictionary<string, object> llm = DialogueService.GenerateSinglePassConversation(eventLlmRequest, payload, auditMode, out bool delimitedSpeechOnly, allowQuiet: true);
+            Dictionary<string, object> llm = DialogueService.GenerateSinglePassConversation(eventLlmRequest, payload, auditMode, sendOrigin,
+                out bool delimitedSpeechOnly, out var servingAttempt, allowQuiet: true);
             if (ReadBool(ReadDictionary(llm, "conversationAgency"), "replayed", false)) return DialogueService.ConversationAgencyReplayResponse(llm, heroId);
             DialogueService.PreserveConversationVerification(payload, llm);
             LlmProviderService.RecordCodexFinalRepairEvidence(llm);
@@ -648,6 +663,8 @@ namespace ReignBetaServer
                 PublishIntroductions = !agencyVisibleFailure && participation != "quiet",
                 SceneMode = ReadString(payload, "mode", "social_event"),
                 GroupConversation = partyChatTurn, PrivateWhisper = privatePlayerInputForSpeaker,
+                PartyAgencySend = partyChatTurn ? sendOrigin : null,
+                PartyAgencyServingAttempt = partyChatTurn ? servingAttempt : null,
                 CollectGroupHistoryObservation = !approachOpening && !recallOnlyTurn };
             Dictionary<string, object> conversationExchange = DialogueService.PublishAcceptedConversationUnit(acceptedUnit,
                 accept => partyChatTurn
@@ -913,6 +930,7 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> PartyChatRespond(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
+            var claim = WorldSimulationService.TakePartyAgencySendClaim(payload);
             var floorResult = DialogueService.ApplyGroupConversationFloorToSpeaker(payload);
             if (floorResult != null) return floorResult;
             bool familyChambers = ReadBool(payload, "familyChambers", false);
@@ -983,7 +1001,9 @@ namespace ReignBetaServer
                     ReadString(payload, "campaignId", "default"), ReadString(payload, "speakerHeroStringId", ""), partyVisitorContext);
             ApplyCastleChatMode(payload, castlePrompt);
 
-            Dictionary<string, object> response = SocialEventRespond(payload);
+            var sendOrigin = string.IsNullOrWhiteSpace(castlePrompt)
+                ? WorldSimulationService.AdmitPartyAgencySendOrigin(payload, "party_chat", claim) : null;
+            Dictionary<string, object> response = SocialEventRespond(payload, sendOrigin);
             response["mode"] = string.IsNullOrWhiteSpace(castlePrompt) ? "party_chat" : "castle_chat";
             if (familyChambers && ReadBool(response, "ok", false)) CourtService.ProcessFamilyReconciliationReply(payload, response);
             return response;

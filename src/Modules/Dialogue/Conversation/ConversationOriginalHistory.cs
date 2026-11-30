@@ -12,14 +12,38 @@ namespace ReignBetaServer
             List<Dictionary<string, object>> legacy)
         {
             string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
-            string timeline = ContinuityTimeline(payload);
             if (player.Length == 0) return legacy;
+            return MergeOriginalConversationHistory(campaign, payload, npc, session, limit, player, legacy);
+        }
+
+        internal static List<Dictionary<string, object>> ReadOriginalConversationHistoryFromFile(string campaign,
+            Dictionary<string, object> payload, string npc, string session, int limit, string path,
+            Func<Dictionary<string, object>, bool> legacyFilter = null)
+        {
+            var legacy = Program.EnumerateJsonLinesFromPath(path);
+            if (legacyFilter != null) legacy = legacy.Where(legacyFilter);
+            string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
+            if (player.Length == 0) return legacy.ToList();
+
+            bool schemaMayNeedInitialization;
+            lock (Program.CampaignSchemaLock)
+                schemaMayNeedInitialization = !Program.CampaignSchemaReady.Contains(ReignPostgreSqlStorage.CampaignSchemaName(campaign));
+            // Before a cold SQL open can initialize campaign state, validate the
+            // saved legacy stream as the original path did. Keep no row payloads
+            // from this pass, and release the writer lock before opening SQL.
+            if (schemaMayNeedInitialization) _ = legacy.LongCount();
+            string strictPath = legacyFilter == null && !CampaignFileService.IsDialogueHistoryPath(path) ? path : null;
+            return MergeOriginalConversationHistory(campaign, payload, npc, session, limit, player, legacy, strictPath);
+        }
+
+        private static List<Dictionary<string, object>> ReadAuthoritativeConversationHistory(string campaign,
+            Dictionary<string, object> payload, string npc, string session, int limit, string player,
+            KnowledgeAccessContext historyAccess)
+        {
             using var connection = ReignDatabase.OpenCampaignConnection(campaign);
             var rows = DialogueStore.SelectConversationTurns26(connection, TestDict("player", player, "session", session, "npc", npc, "limit", Math.Max(1000, Math.Min(10000, limit * 8))));
             bool official = ReadString(payload, "conversationMode", "") == "ambassador_official";
             string posting = ReadString(payload, "postingId", "");
-            var historyAccess = new DialogueService.KnowledgeAccessContext { NpcId = player, TimelineId = timeline,
-                WorldDay = ReadDouble(payload, "worldDay", double.MaxValue), AsOfAcceptedSequence = long.MaxValue, AsOfTimestamp = long.MaxValue };
             rows = rows.Where(row => {
                 var meta = TryParseJsonObject(ReadString(row, "payload_json", "{}"));
                 var sessionMeta = TryParseJsonObject(ReadString(row, "session_payload", "{}"));
@@ -101,19 +125,96 @@ namespace ReignBetaServer
                     "worldDay", ReadDouble(source, "world_day", 0d), "sessionId", ReadString(source, "session_id", ""),
                     "exchangeId", ReadString(source, "exchange_id", ""), "contributionId", ReadString(source, "event_id", ""),
                     "inputSourceId", ReadString(source, "turn_id", ""), "sourceIntegrity", OriginalConversationSourceIntegrity(source), "deliveryStatus", "submitted"));
-            // Preserve historical display records that predate canonical persistence.
-            // They remain explicitly unverified and are never an NPC retrieval source.
-            foreach (var old in legacy ?? new List<Dictionary<string, object>>())
+            return lines;
+        }
+
+        private static List<Dictionary<string, object>> MergeOriginalConversationHistory(string campaign,
+            Dictionary<string, object> payload, string npc, string session, int limit, string player,
+            IEnumerable<Dictionary<string, object>> legacy, string strictPath = null)
+        {
+            string timeline = ContinuityTimeline(payload);
+            var access = new KnowledgeAccessContext { NpcId = player, TimelineId = timeline,
+                WorldDay = ReadDouble(payload, "worldDay", double.MaxValue), AsOfAcceptedSequence = long.MaxValue, AsOfTimestamp = long.MaxValue };
+            var authoritative = ReadAuthoritativeConversationHistory(campaign, payload, npc, session, limit, player, access);
+            if (strictPath != null && StrictJsonlHistoryIndex.TryReadAuthenticatedWindow(
+                strictPath, timeline, access.WorldDay, limit, authoritative, out var indexed))
+                return indexed;
+
+            var selection = new OriginalHistorySelection<Dictionary<string, object>>(timeline, access.WorldDay, limit);
+            for (int index = 0; index < authoritative.Count; index++)
+                selection.AddAuthoritative(OriginalHistorySeed.FromRow(authoritative[index]), index);
+            foreach (var old in legacy ?? Enumerable.Empty<Dictionary<string, object>>())
+                selection.AddLegacy(old, old);
+            return selection.Complete().Select(slot => slot.IsLegacy
+                ? MarkLegacyOriginal(slot.Legacy) : authoritative[slot.AuthoritativeIndex]).ToList();
+        }
+
+        internal readonly record struct OriginalHistorySeed(string Role, string Text, string Exchange, long Timestamp)
+        {
+            internal static OriginalHistorySeed FromRow(Dictionary<string, object> row) => new(
+                ReadString(row, "role", ""), ReadString(row, "text", ""), ReadString(row, "exchangeId", ""), ReadLong(row, "ts", 0));
+        }
+
+        internal readonly record struct OriginalHistorySlot<T>(int AuthoritativeIndex, T Legacy)
+        {
+            internal bool IsLegacy => AuthoritativeIndex < 0;
+        }
+
+        internal sealed class OriginalHistorySelection<T>
+        {
+            private readonly string timeline;
+            private readonly double worldDay;
+            private readonly int limit;
+            private readonly PriorityQueue<OriginalHistorySlot<T>, (long Timestamp, long Ordinal)> selected = new();
+            private readonly HashSet<(string Role, string Text)> textKeys = new();
+            private readonly HashSet<(string Role, string Exchange)> exchangeKeys = new();
+            private long ordinal;
+
+            internal OriginalHistorySelection(string timeline, double worldDay, int limit)
             {
-                if (ReadString(old, "timelineId", timeline) != timeline) continue;
-                string exchange = ReadFirstString(old, "exchangeId", "turnId", "eventId"), role = ReadString(old, "role", "");
-                if (lines.Any(line => ReadString(line, "role", "") == role &&
-                    (exchange.Length > 0 && ReadString(line, "exchangeId", "") == exchange
-                    || ReadString(line, "text", "") == ReadString(old, "text", "")))) continue;
-                if (ReadDouble(old, "worldDay", 0d) > historyAccess.WorldDay) continue;
-                var retained = CloneDictionary(old); retained["sourceIntegrity"] = "legacy_original_unverified"; lines.Add(retained);
+                this.timeline = timeline;
+                this.worldDay = worldDay;
+                this.limit = limit;
             }
-            return lines.OrderBy(line => ReadLong(line, "ts", 0)).TakeLast(limit).ToList();
+
+            internal void AddAuthoritative(OriginalHistorySeed seed, int slot)
+                => Select(seed, new OriginalHistorySlot<T>(slot, default));
+
+            internal void AddLegacy(Dictionary<string, object> old, T position)
+            {
+                if (ReadString(old, "timelineId", timeline) != timeline) return;
+                string exchange = ReadFirstString(old, "exchangeId", "turnId", "eventId"), role = ReadString(old, "role", "");
+                if (exchange.Length > 0 && exchangeKeys.Contains((role, exchange))) return;
+                string text = ReadString(old, "text", "");
+                if (textKeys.Contains((role, text)) || ReadDouble(old, "worldDay", 0d) > worldDay) return;
+                // Remember only the stored exchangeId. A fallback alias is an
+                // incoming lookup and does not own a key for later rows.
+                Select(new OriginalHistorySeed(role, text, ReadString(old, "exchangeId", ""), ReadLong(old, "ts", 0)),
+                    new OriginalHistorySlot<T>(-1, position));
+            }
+
+            private void Select(OriginalHistorySeed seed, OriginalHistorySlot<T> slot)
+            {
+                // All accepted rows own exact keys, including rows outside the window.
+                textKeys.Add((seed.Role, seed.Text));
+                if (seed.Exchange.Length > 0) exchangeKeys.Add((seed.Role, seed.Exchange));
+                // Later entries win a tied cutoff, matching stable OrderBy(...).TakeLast(limit).
+                var priority = (seed.Timestamp, ordinal++);
+                if (selected.Count < limit) selected.Enqueue(slot, priority);
+                else if (limit > 0) selected.EnqueueDequeue(slot, priority);
+            }
+
+            internal IEnumerable<OriginalHistorySlot<T>> Complete()
+            {
+                while (selected.TryDequeue(out var slot, out _)) yield return slot;
+            }
+        }
+
+        internal static Dictionary<string, object> MarkLegacyOriginal(Dictionary<string, object> row)
+        {
+            var retained = CloneDictionary(row);
+            retained["sourceIntegrity"] = "legacy_original_unverified";
+            return retained;
         }
 
         internal static string OriginalConversationSourceIntegrity(Dictionary<string, object> source)

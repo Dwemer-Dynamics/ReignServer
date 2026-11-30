@@ -190,7 +190,8 @@ WHERE table_schema=current_schema() AND table_name IN (
                     .FirstOrDefault(), "value", ""), "complete", StringComparison.OrdinalIgnoreCase);
                 bool precision = string.Equals(ReadString(QuerySql(connection,
                     "SELECT value FROM schema_meta WHERE key='memory_precision_v1';").FirstOrDefault(), "value", ""), "complete", StringComparison.Ordinal);
-                return requiredTables == 10 && compactTurnPayloads && precision;
+                return requiredTables == 10 && compactTurnPayloads && precision
+                    && PersistenceService.IsNativeEditorOwnershipSchemaReady(connection);
             }
             catch
             {
@@ -408,7 +409,8 @@ WHERE table_schema=current_schema()
             ReignDbConnection connection,
             string sql,
             Dictionary<string, object> parameters = null,
-            ReignDbTransaction transaction = null)
+            ReignDbTransaction transaction = null,
+            bool skipSaveSyncDirtyIfNoRowsAffected = false)
         {
             PersistenceService.ThrowIfCampaignRequestReplaced();
             PersistenceService.RequireSaveSyncConnectionAvailable(connection);
@@ -448,6 +450,7 @@ WHERE table_schema=current_schema()
                     }
                     string normalizedSql =
                         ReignPostgreSqlDialect.Normalize(connection, sql);
+                    int affectedRows;
                     using (ReignDbCommand command = connection.CreateCommand())
                     {
                         command.CommandText = normalizedSql;
@@ -459,7 +462,7 @@ WHERE table_schema=current_schema()
                         if (commandTransaction != null)
                             command.Transaction = commandTransaction;
                         AddSqlParameters(command, parameters);
-                        command.ExecuteNonQuery();
+                        affectedRows = command.ExecuteNonQuery();
                     }
                     RelationshipsService.InvalidateRelationshipPairCacheForMutation(
                         connection, sql, parameters);
@@ -471,7 +474,10 @@ WHERE table_schema=current_schema()
                     {
                         AcquirePostgreSqlTransactionMutationLock(connection);
                     }
-                    if (ReignPostgreSqlDialect.IsPostgreSql(connection))
+                    // Only opted-in DML can treat a known zero as a no-op. Negative or
+                    // unknown counts retain the conservative marking used by all other SQL.
+                    if (ReignPostgreSqlDialect.IsPostgreSql(connection)
+                        && (!skipSaveSyncDirtyIfNoRowsAffected || affectedRows != 0))
                     {
                         string campaignId =
                             ReignPostgreSqlStorage.CampaignIdForConnection(connection);
@@ -569,7 +575,8 @@ WHERE table_schema=current_schema()
             ReignDbConnection connection,
             string sql,
             Dictionary<string, object> parameters = null,
-            ReignDbTransaction transaction = null)
+            ReignDbTransaction transaction = null,
+            int commandTimeoutSeconds = 60)
         {
             PersistenceService.ThrowIfCampaignRequestReplaced();
             PersistenceService.RequireSaveSyncConnectionAvailable(connection);
@@ -583,7 +590,7 @@ WHERE table_schema=current_schema()
                     using (ReignDbCommand command = connection.CreateCommand())
                     {
                         command.CommandText = ReignPostgreSqlDialect.Normalize(connection, sql);
-                        command.CommandTimeout = 60;
+                        command.CommandTimeout = commandTimeoutSeconds;
                         if (transaction != null) command.Transaction = transaction;
                         AddSqlParameters(command, parameters);
                         long executeStarted = timing == null ? 0 : Stopwatch.GetTimestamp();

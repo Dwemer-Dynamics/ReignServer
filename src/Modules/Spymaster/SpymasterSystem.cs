@@ -12,8 +12,6 @@ namespace ReignBetaServer
         {
             SpymasterSchema.CreateSpymasterMissionMemory(connection);
             SpymasterSchema.CreateIndexSpymasterMemoryOwner(connection);
-            SpymasterSchema.CreateForeignAgentAssignments(connection);
-            SpymasterSchema.CreateIndexForeignAgentsSponsor(connection);
         }
 
         internal static void AppendSpymasterRelevantMemoryBundle(
@@ -350,7 +348,15 @@ namespace ReignBetaServer
             }
         }
 
-        internal static Dictionary<string, object> SpymasterAgentsTickApi(Dictionary<string, object> payload)
+        internal static Dictionary<string, object> SpymasterAgentsTickForClientApi(Dictionary<string, object> payload)
+            => payload?.TryGetValue("restoreGeneration", out object generation) == true && generation is string
+                ? SpymasterAgentsTickApi(payload)
+                : RejectLegacyForeignAgentMutation(payload);
+
+        internal static Dictionary<string, object> RejectLegacyForeignAgentMutation(Dictionary<string, object> _)
+            => ForeignAgentAssignmentError("paired_spymaster_update_required");
+
+        private static Dictionary<string, object> SpymasterAgentsTickApi(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
             string campaignId = ReadString(payload, "campaignId", "default");
@@ -358,22 +364,31 @@ namespace ReignBetaServer
             string playerKingdom = ReadString(payload, "playerKingdomId", "");
             string playerRuler = ReadString(payload, "playerRulerId", "");
             double day = ReadDouble(payload, "worldDay", 0d);
+            if (!double.IsFinite(day) || !float.IsFinite((float)day))
+                return ForeignAgentAssignmentError("invalid_world_day");
             List<Dictionary<string, object>> candidates = ReadDictionaryList(payload, "candidates");
             List<Dictionary<string, object>> enemies = ReadDictionaryList(payload, "enemyKingdoms");
             List<Dictionary<string, object>> actions = new List<Dictionary<string, object>>();
+            bool supportsDisruptionReplay = ReadString(payload, "disruptionReplay", "") == ForeignAgentDisruptionReplaySchema;
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 EnsureSpymasterSchema(connection);
+                using var transaction = connection.BeginTransaction();
+                // Serialize assignment selection, transitions, actions and exposure.
+                AcquirePostgreSqlTransactionMutationLock(connection, transaction);
+                if (!ForeignAgentScopeIsCurrent(connection, transaction, payload, campaignId, timelineId, out string generation))
+                    return ForeignAgentAssignmentError("assignment_scope_changed");
                 bool hasRelationshipTable = WorldSimulationService.TableExists(connection, "relationships");
                 foreach (Dictionary<string, object> enemy in enemies)
                 {
                     string sponsor = ReadString(enemy, "kingdomId", "");
                     string sponsorRuler = ReadString(enemy, "rulerId", "");
-                    if (string.IsNullOrWhiteSpace(sponsor) || sponsor == playerKingdom) continue;
-                    bool already = SpymasterStore.SelectForeignAgentAssignments2(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId, ["sponsor"] = sponsor }).Any();
+                    if (string.IsNullOrWhiteSpace(sponsor) || sponsor == playerKingdom
+                        || (supportsDisruptionReplay && !ReadBool(enemy, "isAtWar", false))) continue;
+                    bool already = SpymasterStore.SelectForeignAgentAssignments2(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId, ["sponsor"] = sponsor }, transaction).Any();
                     if (!already)
                     {
-                        HashSet<string> assigned = new HashSet<string>(SpymasterStore.SelectForeignAgentAssignments3(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId })
+                        HashSet<string> assigned = new HashSet<string>(SpymasterStore.SelectForeignAgentAssignments3(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId }, transaction)
                             .Select(x => ReadString(x, "agent_hero_id", "")), StringComparer.OrdinalIgnoreCase);
                         List<Dictionary<string, object>> eligible = candidates.Where(x => !assigned.Contains(ReadString(x, "heroId", ""))
                                 && string.IsNullOrWhiteSpace(ForeignAgentCandidateExclusionReason(x, playerRuler)))
@@ -401,14 +416,15 @@ namespace ReignBetaServer
                                     ["ruler"] = sponsorRuler, ["settlement"] = ReadString(candidate, "settlementId", ""),
                                     ["notable"] = ReadBool(candidate, "isNotable", false) ? 1 : 0, ["day"] = day,
                                     ["next"] = day + 1d + Math.Floor(RelationshipsService.StableUnit(heroId + "|first_action") * 20d),
+                                    ["assignment"] = Guid.NewGuid().ToString("N"),
                                     ["payload"] = Json.Serialize(new Dictionary<string, object> { ["hiddenAffiliation"] = sponsor, ["loyaltyAtRecruitment"] = loyalty }),
                                     ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                                });
+                                }, transaction);
                             break;
                         }
                     }
 
-                    Dictionary<string, object> agent = SpymasterStore.SelectForeignAgentAssignments4(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId, ["sponsor"] = sponsor }).FirstOrDefault();
+                    Dictionary<string, object> agent = SpymasterStore.SelectForeignAgentAssignments4(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId, ["sponsor"] = sponsor }, transaction).FirstOrDefault();
                     if (agent == null) continue;
                     Dictionary<string, object> outlook = ForeignAgentSponsorOutlook(connection,
                         sponsorRuler, playerRuler);
@@ -419,16 +435,17 @@ namespace ReignBetaServer
                     if (canDisrupt && agentStatus == "dormant")
                     {
                         SpymasterStore.UpdateForeignAgentAssignments(connection, new Dictionary<string, object>
-                        { ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = ReadString(agent, "agent_hero_id", "") });
+                        { ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = ReadString(agent, "agent_hero_id", "") }, transaction);
                         agent["status"] = "active";
                     }
                     else if (!canDisrupt && agentStatus == "active")
                     {
                         SpymasterStore.UpdateForeignAgentAssignments2(connection, new Dictionary<string, object>
-                        { ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = ReadString(agent, "agent_hero_id", "") });
+                        { ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = ReadString(agent, "agent_hero_id", "") }, transaction);
                         agent["status"] = "dormant";
                     }
-                    if (ReadString(agent, "status", "") != "active" || ReadDouble(agent, "next_action_day", day + 1d) > day) continue;
+                    double scheduledDueDay = ReadDouble(agent, "next_action_day", day + 1d);
+                    if (ReadString(agent, "status", "") != "active" || !(scheduledDueDay <= day)) continue;
                     string agentId = ReadString(agent, "agent_hero_id", "");
                     double productionActionRoll = RelationshipsService.StableUnit(string.Join("|", campaignId, agentId, Math.Floor(day), "action"));
                     Dictionary<string, object> controlledAction = payload.TryGetValue("controlledAgentAction", out object controlledValue)
@@ -445,28 +462,44 @@ namespace ReignBetaServer
                         string[] types = { "food", "construction", "security", "loyalty" };
                         int index = Math.Min(types.Length - 1, (int)Math.Floor(RelationshipsService.StableUnit(agentId + "|" + day.ToString(CultureInfo.InvariantCulture) + "|type") * types.Length));
                         string effect = types[index];
-                        string actionId = "foreign-agent-" + agentId + "-" + Math.Floor(day).ToString("0", CultureInfo.InvariantCulture) + "-" + effect;
+                        string actionKey = "foreign-agent-" + agentId + "-" + Math.Floor(day).ToString("0", CultureInfo.InvariantCulture) + "-" + effect;
+                        string storedAssignmentId = ReadString(agent, "assignment_id", "");
+                        string actionId = string.IsNullOrEmpty(storedAssignmentId) ? actionKey : actionKey + "-" + storedAssignmentId;
                         createdActionId = actionId;
-                        double detectRoll = RelationshipsService.StableUnit(actionId + "|detect");
+                        double detectRoll = RelationshipsService.StableUnit(actionKey + "|detect");
                         bool detected = detectRoll < 0.25d;
-                        bool attributed = detected && RelationshipsService.StableUnit(actionId + "|attribute") < 0.35d;
-                        actions.Add(new Dictionary<string, object>
+                        bool attributed = detected && RelationshipsService.StableUnit(actionKey + "|attribute") < 0.35d;
+                        string assignmentId = ForeignAgentOccurrenceId(campaignId, timelineId, agent);
+                        double duration = effect == "construction" ? 14d : 10d;
+                        var action = new Dictionary<string, object>
                         {
                             ["actionId"] = actionId,
+                            ["assignmentId"] = assignmentId,
+                            ["exposureRevision"] = 0,
                             ["agentHeroStringId"] = agentId, ["sponsorKingdomStringId"] = sponsor,
                             ["settlementStringId"] = ReadString(agent, "settlement_id", ""), ["effectType"] = effect,
-                            ["durationDays"] = effect == "construction" ? 14d : 10d,
+                            ["durationDays"] = duration,
                             ["magnitude"] = effect == "food" ? -0.20d : effect == "construction" ? -0.30d : -1d,
                             ["detected"] = detected, ["sponsorAttributed"] = attributed,
                             ["summary"] = detected
                                 ? attributed ? "The settlement detected a foreign disruption and identified its sponsoring kingdom."
                                 : "The settlement detected covert disruption, but the sponsor remained unknown."
                                 : "A hidden foreign agent disrupted the settlement without detection."
-                        });
+                        };
+                        // A committed receipt records issuance. The client can still lose the reply
+                        // or load a save that never persisted the native effect.
+                        SpymasterStore.InsertForeignAgentDisruptionReceipt(connection, new Dictionary<string, object>
+                        {
+                            ["campaign"] = campaignId, ["timeline"] = timelineId, ["generation"] = generation,
+                            ["action"] = actionId, ["assignment"] = assignmentId, ["due"] = scheduledDueDay,
+                            ["issued"] = day, ["expires"] = (double)((float)day + (float)duration),
+                            ["payload"] = Json.Serialize(action)
+                        }, transaction);
+                        if (!supportsDisruptionReplay) actions.Add(action);
                     }
                     double next = day + 1d + Math.Floor(RelationshipsService.StableUnit(agentId + "|" + day.ToString(CultureInfo.InvariantCulture) + "|next") * 20d);
                     SpymasterStore.UpdateForeignAgentAssignments3(connection, new Dictionary<string, object>
-                    { ["day"] = day, ["next"] = next, ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = agentId });
+                    { ["day"] = day, ["next"] = next, ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = agentId }, transaction);
                     if (controlled)
                     {
                         payload["_controlledAgentActionReceipt"] = new Dictionary<string, object>
@@ -483,23 +516,63 @@ namespace ReignBetaServer
                     }
                 }
 
-                List<Dictionary<string, object>> agents = SpymasterStore.SelectForeignAgentAssignments5(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId });
-                return new Dictionary<string, object>
+                var assignments = SpymasterStore.SelectForeignAgentAssignments5(connection,
+                    new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId }, transaction);
+                if (supportsDisruptionReplay)
+                    actions = ReadUnexpiredForeignAgentDisruptions(connection, transaction, campaignId, timelineId, generation,
+                        day, assignments, enemies, playerKingdom);
+                transaction.Commit();
+                var response = new Dictionary<string, object>
                 {
-                    ["ok"] = true,
-                    ["agents"] = agents.Select(x => new Dictionary<string, object>
-                    {
-                        ["agentHeroStringId"] = ReadString(x, "agent_hero_id", ""),
-                        ["sponsorKingdomStringId"] = ReadString(x, "sponsor_kingdom_id", ""),
-                        ["settlementStringId"] = ReadString(x, "settlement_id", ""), ["isNotable"] = ReadInt(x, "is_notable", 0) != 0,
-                        ["activated"] = ReadString(x, "status", "") == "active", ["recruitedDay"] = ReadDouble(x, "recruited_day", 0d),
-                        ["nextActionDay"] = ReadDouble(x, "next_action_day", 0d)
-                    }).ToList(),
+                    ["ok"] = true, ["schema"] = ForeignAgentAssignmentSchema,
+                    ["campaignId"] = campaignId, ["timelineId"] = timelineId, ["restoreGeneration"] = generation,
+                    ["agents"] = assignments.Where(x => ReadString(x, "status", "") is "active" or "dormant")
+                        .Select(x => ForeignAgentSnapshot(campaignId, timelineId, x)).ToList(),
+                    ["exposedAgents"] = assignments.Where(x => ReadString(x, "status", "") == "exposed")
+                        .Select(x => ForeignAgentSnapshot(campaignId, timelineId, x)).ToList(),
                     ["actions"] = actions,
                     ["controlledAgentAction"] = payload.TryGetValue("_controlledAgentActionReceipt", out object controlledReceipt)
                         ? controlledReceipt : null
                 };
+                if (supportsDisruptionReplay) response["disruptionReplay"] = ForeignAgentDisruptionReplaySchema;
+                return response;
             }
+        }
+
+        private static List<Dictionary<string, object>> ReadUnexpiredForeignAgentDisruptions(ReignDbConnection connection,
+            ReignDbTransaction transaction, string campaign, string timeline, string generation, double day,
+            List<Dictionary<string, object>> assignments, List<Dictionary<string, object>> enemies, string playerKingdom)
+        {
+            var sponsors = new HashSet<string>(enemies.Where(row => ReadBool(row, "isAtWar", false))
+                .Select(row => ReadString(row, "kingdomId", "")).Where(id => id.Length != 0 && id != playerKingdom),
+                StringComparer.Ordinal);
+            var active = assignments.Where(row => ReadString(row, "status", "") == "active"
+                    && sponsors.Contains(ReadString(row, "sponsor_kingdom_id", "")))
+                .GroupBy(row => ForeignAgentOccurrenceId(campaign, timeline, row), StringComparer.Ordinal)
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var actions = new List<Dictionary<string, object>>();
+            if (active.Count == 0) return actions;
+            foreach (var receipt in SpymasterStore.ReadForeignAgentDisruptionReceipts(connection,
+                new Dictionary<string, object> { ["campaign"] = campaign, ["timeline"] = timeline, ["generation"] = generation,
+                    ["day"] = day }, transaction))
+            {
+                string assignmentId = ReadString(receipt, "assignment_id", "");
+                if (!active.TryGetValue(assignmentId, out var owner)) continue;
+                Dictionary<string, object> action;
+                try { action = Json.Deserialize<Dictionary<string, object>>(ReadString(receipt, "action_json", "")); }
+                catch (System.Text.Json.JsonException) { continue; }
+                string actionId = ReadString(receipt, "action_id", "");
+                if (actionId.Length == 0 || ReadString(action, "actionId", "") != actionId
+                    || ReadString(action, "assignmentId", "") != assignmentId
+                    || ReadString(action, "agentHeroStringId", "") != ReadString(owner, "agent_hero_id", "")
+                    || ReadString(action, "sponsorKingdomStringId", "") != ReadString(owner, "sponsor_kingdom_id", ""))
+                    continue;
+                action["issuedDay"] = ReadDouble(receipt, "issued_day", -1d);
+                action["expiresDay"] = ReadDouble(receipt, "expires_day", -1d);
+                actions.Add(action);
+            }
+            return actions;
         }
 
         private static string ForeignAgentCandidateExclusionReason(Dictionary<string, object> candidate, string playerRulerId)
@@ -564,22 +637,110 @@ namespace ReignBetaServer
             return result;
         }
 
+        private const string ForeignAgentAssignmentSchema = "reign-spymaster-foreign-agent-v1";
+        private const string ForeignAgentDisruptionReplaySchema = "reign-spymaster-disruption-replay-v1";
+
+        private static bool ForeignAgentScopeIsCurrent(ReignDbConnection connection, ReignDbTransaction transaction,
+            Dictionary<string, object> payload, string campaignId, string timelineId, out string generation)
+        {
+            // Direct provider-free fixtures can use a campaign without a transport generation.
+            generation = "";
+            if (!payload.TryGetValue("restoreGeneration", out object requested))
+                return true;
+            generation = ReadString(DialogueService.ReadMemoryPrecisionState(connection), "restore_generation", "");
+            if (requested is not string expected || expected != generation)
+                return false;
+            var scope = new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId };
+            var timelines = SpymasterStore.LockMitigationTimelines(connection, scope, transaction);
+            return timelines.Count == 0 ? timelineId == "main"
+                : timelines.Count == 1 && ReadString(timelines[0], "timeline_id", "") == timelineId
+                    && ReadInt(timelines[0], "is_active", 0) == 1;
+        }
+
+        private static string ForeignAgentOccurrenceId(string campaignId, string timelineId, Dictionary<string, object> row)
+        {
+            string stored = ReadString(row, "assignment_id", "");
+            string hero = ReadString(row, "agent_hero_id", "");
+            if (!string.IsNullOrEmpty(stored))
+                return Sha256Hex(Json.Serialize(new[] { "assigned", campaignId, timelineId, hero, stored }));
+
+            // Exposed heroes are never recycled on a timeline. Old rows have no stored UUID,
+            // so use the immutable recruitment record, independent of ticks and exposure.
+            string sponsor = ReadString(row, "sponsor_kingdom_id", "");
+            string recruited = ReadDouble(row, "recruited_day", 0d).ToString("R", CultureInfo.InvariantCulture);
+            return Sha256Hex(Json.Serialize(new[] { "legacy", campaignId, timelineId, hero, sponsor, recruited }));
+        }
+
+        private static Dictionary<string, object> ForeignAgentSnapshot(string campaignId, string timelineId, Dictionary<string, object> row)
+        {
+            string status = ReadString(row, "status", "");
+            var snapshot = new Dictionary<string, object>
+            {
+                ["assignmentId"] = ForeignAgentOccurrenceId(campaignId, timelineId, row),
+                ["legacyOccurrence"] = string.IsNullOrEmpty(ReadString(row, "assignment_id", "")),
+                ["exposureRevision"] = status == "exposed" ? 1 : 0,
+                ["agentHeroStringId"] = ReadString(row, "agent_hero_id", ""),
+                ["sponsorKingdomStringId"] = ReadString(row, "sponsor_kingdom_id", ""),
+                ["settlementStringId"] = ReadString(row, "settlement_id", ""),
+                ["isNotable"] = ReadInt(row, "is_notable", 0) != 0,
+                ["activated"] = status == "active",
+                ["recruitedDay"] = ReadDouble(row, "recruited_day", 0d),
+                ["nextActionDay"] = ReadDouble(row, "next_action_day", 0d)
+            };
+            if (status == "exposed")
+            {
+                var details = TryParseJsonObject(ReadString(row, "payload_json", "{}"));
+                snapshot["exposedDay"] = details == null ? -1d : ReadDouble(details, "exposedDay", -1d);
+            }
+            return snapshot;
+        }
+
+        private static Dictionary<string, object> ForeignAgentAssignmentError(string error)
+            => new Dictionary<string, object> { ["ok"] = false, ["schema"] = ForeignAgentAssignmentSchema, ["error"] = error };
+
         internal static Dictionary<string, object> SpymasterAgentExposeApi(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
-            string campaignId = ReadString(payload, "campaignId", "default");
-            string timelineId = ReadString(payload, "timelineId", "main");
+            string campaignId = ReadString(payload, "campaignId", "");
+            string timelineId = ReadString(payload, "timelineId", "");
             string agentId = ReadString(payload, "agentHeroId", "");
-            using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
+            string assignmentId = ReadString(payload, "assignmentId", "");
+            if (string.IsNullOrWhiteSpace(campaignId) || string.IsNullOrWhiteSpace(timelineId)
+                || string.IsNullOrWhiteSpace(agentId) || string.IsNullOrWhiteSpace(assignmentId)
+                || !payload.ContainsKey("restoreGeneration")
+                || !payload.TryGetValue("exposureRevision", out object revision) || revision is not 0)
+                return ForeignAgentAssignmentError("invalid_assignment_exposure");
+
+            using var connection = ReignDatabase.OpenCampaignConnection(campaignId);
+            EnsureSpymasterSchema(connection);
+            using var transaction = connection.BeginTransaction();
+            AcquirePostgreSqlTransactionMutationLock(connection, transaction);
+            if (!ForeignAgentScopeIsCurrent(connection, transaction, payload, campaignId, timelineId, out string generation))
+                return ForeignAgentAssignmentError("assignment_scope_changed");
+            var parameters = new Dictionary<string, object>
             {
-                EnsureSpymasterSchema(connection);
-                SpymasterStore.UpdateForeignAgentAssignments4(connection, new Dictionary<string, object>
-                {
-                    ["payload"] = Json.Serialize(new Dictionary<string, object> { ["exposureReason"] = ReadString(payload, "reason", "exposed") }),
-                    ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = agentId
-                });
+                ["campaign"] = campaignId, ["timeline"] = timelineId, ["agent"] = agentId
+            };
+            var assignment = SpymasterStore.ReadForeignAgentAssignment(connection, parameters, transaction);
+            if (assignment == null || ForeignAgentOccurrenceId(campaignId, timelineId, assignment) != assignmentId)
+                return ForeignAgentAssignmentError("assignment_not_found");
+            if (ReadString(assignment, "status", "") != "exposed")
+            {
+                var details = TryParseJsonObject(ReadString(assignment, "payload_json", "{}")) ?? new Dictionary<string, object>();
+                details["exposureReason"] = ReadString(payload, "reason", "exposed");
+                details["exposedDay"] = ReadDouble(payload, "worldDay", -1d);
+                parameters["payload"] = Json.Serialize(details);
+                parameters["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (!SpymasterStore.ExposeForeignAgentAssignment(connection, parameters, transaction))
+                    return ForeignAgentAssignmentError("assignment_exposure_not_applied");
             }
-            return new Dictionary<string, object> { ["ok"] = true, ["agentHeroId"] = agentId, ["status"] = "exposed" };
+            transaction.Commit();
+            return new Dictionary<string, object>
+            {
+                ["ok"] = true, ["schema"] = ForeignAgentAssignmentSchema, ["status"] = "exposed",
+                ["campaignId"] = campaignId, ["timelineId"] = timelineId, ["restoreGeneration"] = generation,
+                ["agentHeroId"] = agentId, ["assignmentId"] = assignmentId, ["exposureRevision"] = 1
+            };
         }
     }
 }

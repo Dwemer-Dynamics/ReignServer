@@ -19,10 +19,87 @@ namespace ReignBetaServer
 
         // Acquire before relationship ownership, database transactions or FileLock.
         // Save Sync takes the campaign data write gate outside these scopes.
-        internal static PersistenceService.CampaignWorkLock EnterWorldHistoryTimelineScope(string campaignId)
+        internal static PersistenceService.CampaignWorkLock EnterWorldHistoryTimelineScope(string campaignId) =>
+            PersistenceService.EnterCampaignWorkLock(WorldHistoryTimelineLocks.GetOrAdd(WorldHistoryTimelineScopeKey(campaignId), _ => new object()));
+
+        internal static bool TryEnterWorldHistoryTimelineScope(string campaignId,
+            out PersistenceService.CampaignWorkLock scope)
         {
-            string key = string.IsNullOrWhiteSpace(campaignId) ? "default" : campaignId.Trim();
-            return PersistenceService.EnterCampaignWorkLock(WorldHistoryTimelineLocks.GetOrAdd(key, _ => new object()));
+            scope = null;
+            object gate = WorldHistoryTimelineLocks.GetOrAdd(WorldHistoryTimelineScopeKey(campaignId), _ => new object());
+            if (!System.Threading.Monitor.TryEnter(gate)) return false;
+            try
+            {
+                scope = new PersistenceService.CampaignWorkLock(gate, nameof(TryEnterWorldHistoryTimelineScope),
+                    0, "none", "none");
+                return true;
+            }
+            catch
+            {
+                System.Threading.Monitor.Exit(gate);
+                throw;
+            }
+        }
+
+        internal static bool OwnsWorldHistoryTimelineScope(string campaignId) =>
+            WorldHistoryTimelineLocks.TryGetValue(WorldHistoryTimelineScopeKey(campaignId), out object gate)
+            && System.Threading.Monitor.IsEntered(gate);
+
+        private static string WorldHistoryTimelineScopeKey(string campaignId) =>
+            string.IsNullOrWhiteSpace(campaignId) ? "default" : campaignId.Trim();
+
+        // Callers hold the timeline scope and use an exact registered campaign connection.
+        internal static bool NoticeAcknowledgementOwnerMatches(ReignDbConnection connection,
+            ReignDbTransaction transaction, Dictionary<string, object> payload, string campaignId, string timelineId)
+        {
+            if (payload?.TryGetValue("sharedActivityGeneration", out object expected) != true)
+                return true; // Legacy wire still requires the exact incident row in the caller.
+            if (!payload.TryGetValue("campaignId", out object campaign) || campaign is not string explicitCampaign
+                || explicitCampaign != campaignId || !payload.TryGetValue("timelineId", out object requestedTimeline)
+                || requestedTimeline is not string explicitTimeline || explicitTimeline != timelineId
+                || !DialogueService.ExactSharedActivityGenerationMatches(connection, expected)
+                || !TableExists(connection, "world_history_timelines"))
+                return false;
+
+            var timeline = WorldSimulationStore.SelectWorldHistoryTimelines(connection,
+                new Dictionary<string, object> { ["id"] = timelineId }, transaction).SingleOrDefault();
+            return ReadString(timeline, "campaign_id", "") == campaignId
+                && ReadInt(timeline, "is_active", 0) == 1
+                && string.Equals(ActiveWorldHistoryTimeline(connection), timelineId, StringComparison.Ordinal);
+        }
+
+        internal static Dictionary<string, object> ReadOwnedNoticeSnapshot(Dictionary<string, string> query,
+            Func<ReignDbConnection, ReignDbTransaction, string, string, Dictionary<string, object>> read) =>
+            ReadOwnedWorldHistorySnapshot(query, read) ?? new Dictionary<string, object>
+            {
+                ["ok"] = false, ["error"] = "The requested notice scope is no longer current."
+            };
+
+        private static Dictionary<string, object> ReadOwnedWorldHistorySnapshot(Dictionary<string, string> query,
+            Func<ReignDbConnection, ReignDbTransaction, string, string, Dictionary<string, object>> read,
+            bool initializeInfrastructure = true)
+        {
+            if (!query.TryGetValue("campaignId", out string campaignId) || string.IsNullOrWhiteSpace(campaignId)
+                || !query.TryGetValue("timelineId", out string timelineId) || string.IsNullOrWhiteSpace(timelineId)
+                || !query.TryGetValue("sharedActivityGeneration", out string generation) || generation == null)
+                return null;
+            var ownership = new Dictionary<string, object>
+            {
+                ["campaignId"] = campaignId, ["timelineId"] = timelineId, ["sharedActivityGeneration"] = generation
+            };
+            using var timelineScope = EnterWorldHistoryTimelineScope(campaignId);
+            using var connection = ReignPostgreSqlStorage.TryOpenRegisteredCampaignConnection(campaignId,
+                trackCampaignMutations: true, initializeInfrastructure: initializeInfrastructure);
+            if (connection == null) return null;
+            using var transaction = connection.BeginTransaction();
+            AcquirePostgreSqlTransactionMutationLock(connection, transaction);
+            if (!NoticeAcknowledgementOwnerMatches(connection, transaction, ownership, campaignId, timelineId))
+                return null;
+            var result = read(connection, transaction, campaignId, timelineId);
+            if (result == null) return null;
+            result["ownership"] = ownership;
+            transaction.Commit();
+            return result;
         }
         internal static readonly Dictionary<string, Dictionary<string, object>> WorldHistoryClaimCache =
             new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
@@ -243,6 +320,11 @@ namespace ReignBetaServer
                         errors.Add("An event was rejected because eventId was empty.");
                         continue;
                     }
+                    if (IsReservedOwnedJusticeEventId(eventId))
+                    {
+                        errors.Add("An owned justice event requires its exact append route.");
+                        continue;
+                    }
                     if (!seenEventIds.Add(eventId))
                     {
                         duplicates++;
@@ -410,6 +492,8 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> WorldHistoryOpenTimelineApi(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
+            if (payload.ContainsKey("verifiedForkLoad"))
+                return WorldHistoryOpenVerifiedFork(payload);
             string campaignId = ReadString(payload, "campaignId", "default");
             string requested = FirstNonEmpty(ReadFirstString(payload, "timelineId", "timeline_id"), "main");
             long savedSequence = ReadLong(payload, "savedSequence", ReadLong(payload, "sequence", 0));
@@ -619,6 +703,11 @@ namespace ReignBetaServer
 
         internal static Dictionary<string, object> WorldHistoryEventApi(Dictionary<string, string> query, string eventId)
         {
+            if (query?.TryGetValue("eventProofVersion", out string version) == true)
+                return version == "1" && !string.IsNullOrWhiteSpace(eventId)
+                    ? ReadOwnedWorldHistoryEventProof(query, eventId)
+                    : WorldHistoryEventProofFailure("invalid_request", "An exact event ID and proof version 1 are required.");
+
             string campaignId = query != null && query.ContainsKey("campaignId") ? query["campaignId"] : SettingsService.LatestCampaignId();
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
@@ -630,6 +719,77 @@ namespace ReignBetaServer
                 return new Dictionary<string, object> { ["ok"] = true, ["event"] = row };
             }
         }
+
+        internal static Dictionary<string, object> WorldHistoryHeadApi(Dictionary<string, string> query)
+        {
+            if (query == null || !query.TryGetValue("headProofVersion", out string version) || version != "1")
+                return WorldHistoryHeadProofFailure("invalid_request");
+
+            return ReadOwnedWorldHistorySnapshot(query, (connection, transaction, campaign, timeline) =>
+            {
+                var key = TestDict("campaign", campaign, "timeline", timeline,
+                    "generation", query["sharedActivityGeneration"]);
+                var head = WorldSimulationStore.SelectOwnedWorldHistoryHead(connection, key, transaction);
+                if (head == null) return null;
+
+                long sequence = ReadLong(head, "head_sequence", -1);
+                string eventId = ReadString(head, "head_event_id", "");
+                if (sequence < 0 || (sequence == 0 ? eventId.Length != 0 : string.IsNullOrWhiteSpace(eventId)))
+                    return WorldHistoryHeadProofFailure("head_unavailable");
+
+                return TestDict("ok", true, "headProofVersion", 1, "result", "observed",
+                    "headSequence", sequence, "headEventId", eventId,
+                    "nativeLoadSessionId", ReadOwnedHistoryLoadSession(connection, transaction, query["sharedActivityGeneration"]));
+            }, initializeInfrastructure: false) ?? WorldHistoryHeadProofFailure("owner_mismatch");
+        }
+
+        private static Dictionary<string, object> WorldHistoryHeadProofFailure(string result) =>
+            TestDict("ok", false, "headProofVersion", 1, "result", result);
+
+        private static Dictionary<string, object> ReadOwnedWorldHistoryEventProof(
+            Dictionary<string, string> query, string eventId)
+        {
+            bool requireAdmission = query.TryGetValue("ownedAdmissionProofVersion", out string admissionVersion);
+            if (requireAdmission && (admissionVersion != "1" || !query.ContainsKey("nativeLoadSessionId")))
+                return WorldHistoryEventProofFailure("invalid_request", "Owned justice proof requires an exact active load session.");
+            return ReadOwnedWorldHistorySnapshot(query, (connection, transaction, campaign, timeline) =>
+            {
+                if (!TableExists(connection, "world_history_events") || !TableExists(connection, "world_history_entities"))
+                    return WorldHistoryEventProofFailure("unavailable", "Persisted event proof is unavailable for this timeline.");
+
+                // Read Committed sees the owner after any predecessor holding the advisory lock.
+                // Recheck it with the complete projection in one statement, including the children compaction can remove.
+                var key = TestDict("id", eventId, "campaign", campaign, "timeline", timeline,
+                    "generation", query["sharedActivityGeneration"]);
+                var row = WorldSimulationStore.SelectOwnedWorldHistoryEventProof(connection, key, transaction);
+                if (row == null) return null;
+                if (ReadString(row, "event_id", "") != eventId || ReadString(row, "campaign_id", "") != campaign
+                    || ReadString(row, "timeline_id", "") != timeline)
+                    return WorldHistoryEventProofFailure("not_found", "The complete justice event is absent from the current timeline.");
+
+                var result = TestDict("ok", true, "eventProofVersion", 1, "result", "observed", "event", row);
+                if (requireAdmission)
+                {
+                    string loadSession = ReadOwnedHistoryLoadSession(connection, transaction, query["sharedActivityGeneration"]);
+                    if (loadSession == null || loadSession != query["nativeLoadSessionId"]) return null;
+                    if (!PersistenceService.IsCampaignMigrationReady(connection, PersistenceService.ArrestLateEvidenceReceiptMigrationVersion)
+                        || WorldSimulationStore.SelectOwnedJusticeAdmission(connection, key, transaction) == null)
+                        return WorldHistoryEventProofFailure("not_found", "The event has no owned justice admission.");
+                    result["ownedAdmissionProofVersion"] = 1;
+                    result["nativeLoadSessionId"] = loadSession;
+                }
+
+                row["entities"] = Json.DeserializeObject(ReadString(row, "entities_json", "[]"));
+                row.Remove("entities_json");
+                return result;
+            }, initializeInfrastructure: false) ?? WorldHistoryEventProofFailure("owner_mismatch", "The requested event scope is no longer current.");
+        }
+
+        private static Dictionary<string, object> WorldHistoryEventProofFailure(string result, string error) =>
+            new Dictionary<string, object>
+            {
+                ["ok"] = false, ["eventProofVersion"] = 1, ["result"] = result, ["error"] = error
+            };
 
         internal static Dictionary<string, object> WorldHistoryCorrelationApi(Dictionary<string, string> query, string correlationId)
         {

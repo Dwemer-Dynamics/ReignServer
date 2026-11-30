@@ -4,13 +4,1026 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ReignBetaServer
 {
     internal static partial class WorldSimulationService
     {
 #if !REIGN_EXCLUDE_VERIFICATION
+        private static void VerifyNotableStartupObservationContract(Action<string, bool, string> add)
+        {
+            var step = TestDict("operation", NotableStartupObservationMode);
+            var plan = TestDict("mode", NotableStartupObservationMode, "effects", "observed",
+                "presentation", "headless", "autoCompleteWhenIdle", true, "steps", new[] { step });
+            bool singlePlan = NotableStartupObservationPlanAllowed(plan, true)
+                && !NotableStartupObservationPlanAllowed(plan, false);
+            plan["steps"] = new[] { step, TestDict("operation", "save_checkpoint") };
+            bool refusesExtra = !NotableStartupObservationPlanAllowed(plan, true);
+            plan["steps"] = new[] { TestDict("operation", NotableStartupObservationMode, "notableStartupObservationVerified", true) };
+            add("notable_startup_observation_plan_is_single_read",
+                singlePlan && refusesExtra && !NotableStartupObservationPlanAllowed(plan, true),
+                "The narrow mode refuses mixed commands and caller-supplied evidence.");
+
+            const string lease = "98d30000000000000000000000000001";
+            const string process = "98d30000000000000000000000000002";
+            var issued = TestDict("leaseId", lease, "clientProcessInstanceId", process, "executionRetryGeneration", 1);
+            var execution = TestDict("status", "pending_artifact_review", "executionObservation", issued);
+            var command = TestDict("notableStartupAcceptedExecution", PartyAgencySendAck(issued));
+            bool acceptsOriginal = MatchesNotableObservationExecution(command, execution);
+            issued["executionRetryGeneration"] = 2;
+            bool refusesOldRetry = !MatchesNotableObservationExecution(command, execution);
+            issued["executionRetryGeneration"] = 1;
+            issued["leaseId"] = process;
+            bool refusesWrongLease = !MatchesNotableObservationExecution(command, execution);
+            add("notable_startup_observation_requires_original_accepted_lease",
+                acceptsOriginal && refusesOldRetry && refusesWrongLease
+                    && !MatchesNotableObservationExecution(TestDict(), execution),
+                "A completion cannot replace the originally accepted command, lease or retry.");
+
+            var owner = new PersistenceService.RegisteredEditorNativeOwner("campaign", "timeline", "point", lease, "new_gen", process);
+            var response = TestDict("ok", true, "campaignId", "campaign", "savePointId", "point", "loadSessionId", lease,
+                "restoreGeneration", "new_gen", "outcome", "committed", "result", "rolled_back", "databaseRestored", true);
+            response["savePoint"] = TestDict("savePointId", "point", "nativeSaveName", "ReignTest_Fixture_Current",
+                "savePointKind", "native_save", "timelineId", "timeline");
+            var receipt = TestDict("savePointId", "point", "loadSessionId", lease, "response", response);
+            bool acceptsRollback = PersistenceService.RegisteredEditorNativeRollbackMatches(owner, "ReignTest_Fixture_Current", receipt);
+            response["result"] = "no_op";
+            bool refusesNoOp = !PersistenceService.RegisteredEditorNativeRollbackMatches(owner, "ReignTest_Fixture_Current", receipt);
+            response["result"] = "rolled_back";
+            receipt["savePointId"] = "foreign";
+            add("notable_startup_observation_requires_exact_committed_rollback",
+                acceptsRollback && refusesNoOp && !PersistenceService.RegisteredEditorNativeRollbackMatches(owner, "ReignTest_Fixture_Current", receipt),
+                "The retained load receipt must be the committed database rollback for the exact registered point and session.");
+
+            var scope = TestDict("heroId", "notable", "gameInstanceId", "owned-instance", "clientProcessInstanceId", process,
+                "savePointId", "point", "loadSessionSha256", NotableObservationDigest(lease),
+                "restoreGenerationSha256", NotableObservationDigest("new_gen"), "coordinatorGeneration", 3,
+                "origin", "http://127.0.0.1:5101");
+            var readback = CloneDictionary(scope);
+            var traits = TestDict("valor", -1, "generosity", 2, "honor", 1, "mercy", 0, "calculating", -2);
+            string expected = CanonicalJson(traits);
+            readback["loadResult"] = "rolled_back";
+            readback["timeMode"] = "Stop";
+            readback["traits"] = traits;
+            bool acceptsComplete = MatchesNotableStartupNativeReadback(scope, readback, expected);
+            readback["heroId"] = "wrong";
+            bool refusesWrongHero = !MatchesNotableStartupNativeReadback(scope, readback, expected);
+            readback["heroId"] = "notable";
+            traits["honor"] = "1";
+            bool refusesCoercion = !MatchesNotableStartupNativeReadback(scope, readback, expected);
+            traits.Remove("honor");
+            add("notable_startup_observation_requires_complete_current_native_vector",
+                acceptsComplete && refusesWrongHero && refusesCoercion && !MatchesNotableStartupNativeReadback(scope, readback, expected),
+                "Only all five exact current trait values for the enrolled hero and rollback can establish a match.");
+        }
+
+        // Uses the real start, poll, ACK and result endpoints on the isolated verification
+        // store. Only the external rollback/template read is injected.
+        private static void VerifyNotableStartupObservationSequence(Action<string, bool, string> add)
+        {
+            if (!ReignPostgreSqlStorage.Options.IsValidation) return;
+            string campaign = "__notable_observation_sequence_" + Guid.NewGuid().ToString("N");
+            string campaignRoot = PersistenceService.StrictCampaignDirectory(campaign);
+            string runtimePath = LiveTestRuntimePath(campaign);
+            if (Directory.Exists(campaignRoot) || File.Exists(runtimePath))
+                throw new InvalidOperationException("The disposable notable sequence fixture already exists.");
+
+            const string instance = "notable-observation-native";
+            const string save = "ReignTest_Notable_Current";
+            const string timeline = "notable_timeline";
+            const string hero = "notable_under_observation";
+            const string origin = "http://127.0.0.1:5101";
+            string point = Guid.NewGuid().ToString("N");
+            string process = Guid.NewGuid().ToString("N");
+            string sessionHash = NotableObservationDigest("verified_session");
+            string restoreHash = NotableObservationDigest("verified_restore");
+            var traits = TestDict("valor", -1, "generosity", 0, "honor", 1, "mercy", 2, "calculating", -2);
+            var basis = new NotableStartupObservationBasis(NotableObservationDigest("fixture_basis"),
+                CanonicalJson(traits), sessionHash, restoreHash);
+            var scope = TestDict("source", NotableStartupObservationSource, "campaignId", campaign,
+                "campaignTestRunId", "disposable_notable_run", "timelineId", timeline,
+                "disposableSaveName", save, "protectedBaselineSaveName", "Protected", "savePointId", point,
+                "checkpointSha256", NotableObservationDigest("native_file"), "heroId", hero,
+                "gameInstanceId", instance, "clientProcessInstanceId", process, "origin", origin);
+            Dictionary<string, object> Plan(string id) => TestDict("campaignId", campaign, "gameInstanceId", instance,
+                "runId", id, "mode", NotableStartupObservationMode, "effects", "observed", "presentation", "headless",
+                "autoCompleteWhenIdle", true, "enrollment", scope,
+                "steps", new[] { TestDict("operation", NotableStartupObservationMode) });
+            Dictionary<string, object> Poll() =>
+                LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", instance));
+            Dictionary<string, object> Command(string id) => ReadDictionaryList(LoadLiveTestRun(campaign, id), "commands").Single();
+            Dictionary<string, object> Report(Dictionary<string, object> delivery, string originalLease, string status) =>
+                TestDict("campaignId", campaign, "gameInstanceId", instance, "runId", ReadString(delivery, "runId", ""),
+                    "commandId", ReadString(delivery, "commandId", ""), "leaseId", ReadString(delivery, "leaseId", ""),
+                    "status", status, "executionObservation", TestDict("schemaVersion", LiveTestExecutionObservationVersion,
+                        "campaignId", campaign, "gameInstanceId", instance, "runId", ReadString(delivery, "runId", ""),
+                        "commandId", ReadString(delivery, "commandId", ""), "executionLeaseId", originalLease,
+                        "clientProcessInstanceId", process));
+            Dictionary<string, object> Readback() =>
+                TestDict("heroId", hero, "traits", traits, "timeMode", "Stop", "loadResult", "rolled_back",
+                    "gameInstanceId", instance, "clientProcessInstanceId", process, "savePointId", point,
+                    "coordinatorGeneration", 3, "loadSessionSha256", sessionHash, "restoreGenerationSha256", restoreHash,
+                    "origin", origin);
+            bool Ok(Dictionary<string, object> response) => ReadBool(response, "ok", false);
+            bool WithBusyTimeline(Func<bool> observe)
+            {
+                var gate = WorldHistoryTimelineLocks.GetOrAdd(WorldHistoryTimelineScopeKey(campaign), _ => new object());
+                using var entered = new ManualResetEventSlim();
+                using var release = new ManualResetEventSlim();
+                var owner = Task.Run(() =>
+                {
+                    lock (gate)
+                    {
+                        entered.Set();
+                        release.Wait(TimeSpan.FromSeconds(10));
+                    }
+                });
+                try { return entered.Wait(TimeSpan.FromSeconds(5)) && observe(); }
+                finally
+                {
+                    release.Set();
+                    owner.GetAwaiter().GetResult();
+                }
+            }
+
+            bool ownsCampaignGate = !(Program.CampaignDataGate.IsReadLockHeld || Program.CampaignDataGate.IsWriteLockHeld);
+            if (ownsCampaignGate) Program.CampaignDataGate.EnterReadLock();
+            try
+            {
+                lock (LiveTestLock)
+                {
+                    string armPath = LiveTestArmPath();
+                    byte[] priorArm = File.Exists(armPath) ? File.ReadAllBytes(armPath) : null;
+                    bool haveBasis = true;
+                    try
+                    {
+                        NotableStartupBasisForTests = observed => observed == campaign && haveBasis ? basis : null;
+                        CampaignFileService.WriteJsonObject(armPath, TestDict("expiresUtc", DateTimeOffset.UtcNow.AddMinutes(1).ToString("o")));
+                        CampaignFileService.WriteJsonObject(runtimePath, TestDict("campaignId", campaign,
+                            "gameInstanceId", instance, "activeSaveName", save, "receivedUtc", DateTimeOffset.UtcNow.ToString("o"),
+                            "saveSync", TestDict("ready", true, "alignmentPending", false, "timelineId", timeline),
+                            "characterInitialization", TestDict("notableBackgroundReady", false),
+                            "executionIdentity", TestDict("schemaVersion", LiveTestExecutionObservationVersion,
+                                "clientProcessInstanceId", process,
+                                "moduleIds", TestDict("ReignBeta", Guid.NewGuid().ToString("D")))));
+
+                        bool blocksOrdinary = !Ok(LiveTestRunStartApi(TestDict("campaignId", campaign,
+                            "gameInstanceId", instance, "mode", "passive_world",
+                            "steps", new[] { TestDict("operation", "world_snapshot") })));
+                        var gauntlet = Plan("notable-unrelated");
+                        gauntlet["gauntletRunId"] = "external";
+                        gauntlet["caseInstanceId"] = "case";
+                        gauntlet["correlationId"] = "correlation";
+                        bool rejectsMetadata = !Ok(LiveTestRunStartApi(gauntlet))
+                            && LoadLiveTestRun(campaign, "notable-unrelated").Count == 0;
+                        const string firstRun = "notable-original-execution";
+                        bool startsHeld = Ok(LiveTestRunStartApi(Plan(firstRun)));
+                        var first = ReadDictionary(Poll(), "command");
+                        string original = ReadString(first, "leaseId", "");
+                        bool guardedMode = startsHeld && ReadString(first, "effects", "") == "observed"
+                            && ReadString(first, "presentation", "") == "headless"
+                            && ReadString(ReadDictionary(first, "notableStartupScope"), "loadSessionSha256", "") == sessionHash;
+                        add("notable_startup_observation_start_while_unready_is_narrow",
+                            blocksOrdinary && rejectsMetadata && guardedMode,
+                            "Production start permits only the checked read while notable initialization is pending and rejects gauntlet metadata.");
+
+                        bool wrongAck = !Ok(LiveTestGameAckApi(Report(first, Guid.NewGuid().ToString("N"), "accepted")));
+                        bool firstAccepted = Ok(LiveTestGameAckApi(Report(first, original, "accepted")));
+                        var persisted = LoadLiveTestRun(campaign, firstRun);
+                        ReadDictionaryList(persisted, "commands").Single()["leaseExpiresUtc"] =
+                            DateTimeOffset.UtcNow.AddSeconds(-1).ToString("o");
+                        SaveLiveTestRun(persisted);
+                        var replacement = ReadDictionary(Poll(), "command");
+                        string transport = ReadString(replacement, "leaseId", "");
+                        bool rejectsReplacement = !Ok(LiveTestGameAckApi(Report(replacement, transport, "accepted")))
+                            && ReadString(ReadDictionary(Command(firstRun), "notableStartupAcceptedExecution"), "leaseId", "") == original;
+                        var completed = Report(replacement, original, "completed");
+                        completed["result"] = Readback();
+                        bool originalCompletes = Ok(LiveTestGameResultApi(completed))
+                            && ReadString(Command(firstRun), "status", "") == "completed"
+                            && ReadString(ReadDictionary(Command(firstRun), "result"), "disposition", "") == "current_traits_match";
+                        bool rejectsTerminalAck = !Ok(LiveTestGameAckApi(Report(replacement, original, "accepted")));
+                        add("notable_startup_observation_poll_ack_result_keeps_first_acceptance",
+                            wrongAck && firstAccepted && transport.Length > 0 && transport != original && rejectsReplacement
+                                && originalCompletes && rejectsTerminalAck,
+                            "Through the production endpoints, original accepted evidence can complete on a replacement transport, but no replacement or terminal ACK can rewrite it.");
+
+                        const string noAckRun = "notable-unaccepted-execution";
+                        bool startsUnaccepted = Ok(LiveTestRunStartApi(Plan(noAckRun)));
+                        var unaccepted = ReadDictionary(Poll(), "command");
+                        var forged = Report(unaccepted, ReadString(unaccepted, "leaseId", ""), "completed");
+                        forged["result"] = Readback();
+                        bool failedClosed = Ok(LiveTestGameResultApi(forged))
+                            && ReadString(Command(noAckRun), "status", "") == "failed"
+                            && ReadString(ReadDictionary(Command(noAckRun), "result"), "disposition", "") == "unverified";
+                        add("notable_startup_observation_result_without_ack_fails_closed", startsUnaccepted && failedClosed,
+                            "A complete matching vector from an issued but unaccepted command cannot verify the diagnostic.");
+
+                        const string busy = "notable-busy-timeline";
+                        bool startsBeforeBusy = Ok(LiveTestRunStartApi(Plan(busy)));
+                        bool busyDefersLease = WithBusyTimeline(() => !ReadBool(Poll(), "found", true)
+                            && ReadString(LoadLiveTestRun(campaign, busy), "status", "") == "running"
+                            && ReadString(Command(busy), "leaseId", "").Length == 0);
+                        var issued = ReadDictionary(Poll(), "command");
+                        string lease = ReadString(issued, "leaseId", "");
+                        bool acceptedAfterBusy = Ok(LiveTestGameAckApi(Report(issued, lease, "accepted")));
+                        var settled = Report(issued, lease, "completed");
+                        settled["result"] = Readback();
+                        bool rejectsNonterminal = !Ok(LiveTestGameResultApi(Report(issued, lease, "running")))
+                            && ReadString(Command(busy), "status", "") == "accepted";
+                        bool busyDefersResult = WithBusyTimeline(() => !Ok(LiveTestGameResultApi(settled))
+                            && ReadString(Command(busy), "status", "") == "accepted");
+                        bool sameResultCompletes = Ok(LiveTestGameResultApi(settled))
+                            && ReadString(ReadDictionary(Command(busy), "result"), "disposition", "") == "current_traits_match";
+                        add("notable_startup_observation_waits_for_busy_timeline", startsBeforeBusy && busyDefersLease
+                            && acceptedAfterBusy && rejectsNonterminal && busyDefersResult && sameResultCompletes,
+                            "A held timeline defers lease and terminal evidence without retiring the original accepted execution.");
+
+                        const string lost = "notable-lost-basis";
+                        bool startsBeforeLoss = Ok(LiveTestRunStartApi(Plan(lost)));
+                        haveBasis = false;
+                        bool foreignCannotClose = !Ok(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", "foreign-instance")))
+                            && ReadString(LoadLiveTestRun(campaign, lost), "status", "") == "running";
+                        bool endsWithoutLease = !ReadBool(Poll(), "found", true)
+                            && ReadString(LoadLiveTestRun(campaign, lost), "status", "") == "interrupted"
+                            && ReadString(Command(lost), "leaseId", "").Length == 0
+                            && FindActiveLiveTestRun(campaign) == null;
+                        haveBasis = true;
+                        bool nextCanStart = Ok(LiveTestRunStartApi(Plan("notable-after-loss")));
+                        add("notable_startup_observation_lost_basis_releases_run", startsBeforeLoss && foreignCannotClose && endsWithoutLease && nextCanStart,
+                            "A permanently lost pre-issuance proof records interruption and releases the exact active test slot.");
+                    }
+                    finally
+                    {
+                        NotableStartupBasisForTests = null;
+                        if (priorArm == null) File.Delete(armPath);
+                        else File.WriteAllBytes(armPath, priorArm);
+                        File.Delete(runtimePath);
+                        PersistenceService.TryDeleteDirectory(campaignRoot);
+                    }
+                }
+            }
+            finally { if (ownsCampaignGate) Program.CampaignDataGate.ExitReadLock(); }
+        }
+
+        private static void AddLiveTestExecutionObservationChecks(Action<string, bool, string> add)
+        {
+            VerifyNotableStartupObservationContract(add);
+            VerifyNotableStartupObservationSequence(add);
+            var scope = TestDict("campaignId", "execution-fixture", "gameInstanceId", "native-game",
+                "runId", "execution-run", "commandId", "observe");
+            var start = CloneDictionary(scope);
+            start.Remove("commandId");
+            var run = new Dictionary<string, object>(start)
+            {
+                ["mode"] = "party_agency",
+                ["enrollment"] = TestDict("campaignId", "execution-fixture", "campaignTestRunId", "owned-run",
+                    "certificationRunId", "certification"),
+                ["executionObservationVersion"] = LiveTestExecutionObservationVersion,
+                ["executionStartIdentity"] = start
+            };
+            const string process = "f0c845c1a0134b49baa0218998fa6998";
+            var issued = new Dictionary<string, object>(scope)
+            {
+                ["leaseId"] = "execution-lease",
+                ["clientProcessInstanceId"] = process,
+                ["clientModuleIds"] = TestDict("ReignBeta", "103843aa-4a34-41fb-a155-6fd7188293db"),
+                ["executionRetryGeneration"] = 0
+            };
+            var command = TestDict("commandId", "observe", "leaseId", "execution-lease",
+                "issuedExecutionObservations", new List<Dictionary<string, object>> { issued });
+            var observation = new Dictionary<string, object>(scope)
+            {
+                ["schemaVersion"] = LiveTestExecutionObservationVersion,
+                ["executionLeaseId"] = "execution-lease",
+                ["clientProcessInstanceId"] = process
+            };
+            var report = new Dictionary<string, object>(scope)
+            {
+                ["leaseId"] = "execution-lease", ["executionObservation"] = observation
+            };
+
+            var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var storedRun = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(run));
+            var storedCommand = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(command));
+            var decodedReport = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(report));
+            var evidence = BindLiveTestExecutionObservation(storedRun, storedCommand, decodedReport);
+            var issuedEvidence = ReadDictionary(evidence, "executionObservation");
+            add("execution_observation_json_binding",
+                IsLiveTestExecutionEvidenceRun(storedRun) && MatchesLiveTestCommandTransport(storedRun, storedCommand, decodedReport)
+                && ReadString(evidence, "status", "") == "pending_artifact_review"
+                && ReadString(ReadDictionary(issuedEvidence, "clientModuleIds"), "ReignBeta", "")
+                    == "103843aa-4a34-41fb-a155-6fd7188293db",
+                "Persisted native observations preserve the exact issued module and scope for later artifact review.");
+
+            command["leaseId"] = "replacement-lease";
+            bool oldTransportRejected = !MatchesLiveTestCommandTransport(run, command, report)
+                && ReadString(BindLiveTestExecutionObservation(run, command, report), "status", "") == "stale_transport";
+            report["leaseId"] = "replacement-lease";
+            var resumed = BindLiveTestExecutionObservation(run, command, report);
+            add("execution_observation_transport_replacement",
+                oldTransportRejected && MatchesLiveTestCommandTransport(run, command, report)
+                && ReadString(resumed, "status", "") == "pending_artifact_review"
+                && ReadString(ReadDictionary(resumed, "executionObservation"), "leaseId", "") == "execution-lease"
+                && ReadString(resumed, "transportLeaseId", "") == "replacement-lease",
+                "An expired transport lease cannot report, and its same-generation replacement retains the original execution lease.");
+
+            var wrongScope = new Dictionary<string, object>(observation) { ["gameInstanceId"] = "previous-game" };
+            var wrongProcess = new Dictionary<string, object>(observation) { ["clientProcessInstanceId"] = "previous-process" };
+            var unknownLease = new Dictionary<string, object>(observation) { ["executionLeaseId"] = "unknown-lease" };
+            string StatusWith(Dictionary<string, object> candidate) =>
+                ReadString(BindLiveTestExecutionObservation(run, command,
+                    new Dictionary<string, object>(report) { ["executionObservation"] = candidate }), "status", "");
+            add("execution_observation_rejects_wrong_identity",
+                StatusWith(wrongScope) == "scope_mismatch" && StatusWith(wrongProcess) == "process_mismatch"
+                && StatusWith(unknownLease) == "unknown_original_lease" && StatusWith(null) == "missing",
+                "An unrelated game, process, unknown lease or missing observation cannot establish an execution identity.");
+
+            AdvanceLiveTestExecutionRetry(command);
+            add("execution_observation_explicit_retry_excludes_prior_result",
+                MatchesLiveTestCommandTransport(run, command, report)
+                && ReadString(BindLiveTestExecutionObservation(run, command, report), "status", "") == "stale_execution_retry",
+                "An explicit infrastructure retry supersedes earlier observations even on the current transport lease.");
+
+            var full = LiveTestRunSummary(storedRun, true);
+            var poll = LiveTestRunSummary(storedRun, false);
+            run.Remove("executionObservationVersion");
+            var legacy = LiveTestRunSummary(run, true);
+            add("execution_observation_report_scope",
+                ReadInt(full, "executionObservationVersion", 0) == LiveTestExecutionObservationVersion
+                && ReadString(ReadDictionary(full, "executionStartIdentity"), "gameInstanceId", "") == "native-game"
+                && !poll.ContainsKey("executionStartIdentity") && !poll.ContainsKey("executionObservationVersion")
+                && !legacy.ContainsKey("executionStartIdentity") && !legacy.ContainsKey("executionObservationVersion"),
+                "Only a full report for a guarded enrollment exposes the server-recorded start identity.");
+        }
+
+        private static void AddPartyAgencySendAuthorityChecks(Action<string, bool, string> add)
+        {
+            const string process = "f0c845c1a0134b49baa0218998fa6998";
+            const string lease = "66fe555aa9d47bf95ccfa0211b237357";
+            const string campaign = "send-campaign";
+            const string runId = "send-run";
+            const string game = "send-game";
+            const string speaker = "fixture-npc";
+            var wire = TestDict("schemaVersion", 1, "runId", runId, "commandId", "send-command",
+                "gameInstanceId", game, "clientProcessInstanceId", process, "executionLeaseId", lease,
+                "retryGeneration", 0);
+            var payload = TestDict("campaignId", campaign, "heroStringId", speaker,
+                "dialogueAuditRunId", runId, "correlationId", "live-send-command",
+                "playerText", "Original turn", PartyAgencySendOriginField, wire);
+            var claim = TakePartyAgencySendClaim(payload);
+            var duplicate = TestDict(PartyAgencySendOriginField, wire, "PARTYAGENCYSENDORIGIN", wire);
+            bool clearedDuplicates = TakePartyAgencySendClaim(duplicate) == null && duplicate.Count == 0;
+            var coercion = TestDict(PartyAgencySendOriginField, new Dictionary<string, object>(wire) { ["retryGeneration"] = "0" });
+            add("party_agency_send_claim_is_strict_and_removed", claim != null
+                && !payload.ContainsKey(PartyAgencySendOriginField) && clearedDuplicates
+                && TakePartyAgencySendClaim(coercion) == null && coercion.Count == 0,
+                "Only a versioned typed claim survives parsing, and no raw claim reaches dialogue processing.");
+            if (claim == null) return;
+
+            var observed = TestDict("campaignId", campaign, "gameInstanceId", game, "runId", runId,
+                "commandId", "send-command", "leaseId", lease, "clientProcessInstanceId", process,
+                "executionRetryGeneration", 0);
+            var openObservation = new Dictionary<string, object>(observed) { ["commandId"] = "open-command" };
+            var openResult = TestDict("runId", runId, "mode", "individual_chat", "targets", new[] { TestDict("heroId", speaker) });
+            var open = TestDict("commandId", "open-command", "operation", "open", "mode", "individual_chat",
+                "status", "completed", "executionEvidence", TestDict("status", "pending_artifact_review",
+                    "executionObservation", openObservation), "result", openResult);
+            var send = TestDict("campaignId", campaign, "runId", runId, "gameInstanceId", game,
+                "commandId", "send-command", "operation", "send", "mode", "individual_chat", "leaseId", lease,
+                "status", "accepted", "text", "Original turn", "issuedExecutionObservations", new[] { observed },
+                "partyAgencyAcceptedSendExecution", PartyAgencySendAck(observed));
+            var run = TestDict("campaignId", campaign, "runId", runId, "gameInstanceId", game, "status", "running",
+                "mode", "party_agency", "executionObservationVersion", 1,
+                "enrollment", TestDict("campaignId", campaign, "campaignTestRunId", "owned-campaign-test",
+                    "certificationRunId", "party-agency-test"), "commands", new[] { open, send });
+            var original = BindPartyAgencySendOrigin(run, payload, "individual_chat", claim);
+            var exported = original?.AcceptedReceipt("accepted-turn", "final-response-hash");
+            add("party_agency_send_binds_accepted_scope", original != null && original.SpeakerId == speaker
+                && ReadString(exported, "status", "") == "execution_observed"
+                && ReadString(exported, "acceptedResponseHash", "") == "final-response-hash"
+                && !Json.Serialize(exported).Contains("Original turn"),
+                "The receipt binds only the original send identity and accepted response digest.");
+
+            bool Reject(PartyAgencySendClaim attempt) =>
+                BindPartyAgencySendOrigin(run, payload, "individual_chat", attempt) == null;
+            var ack = send["partyAgencyAcceptedSendExecution"];
+            send.Remove("partyAgencyAcceptedSendExecution");
+            bool needsAck = Reject(claim);
+            send["partyAgencyAcceptedSendExecution"] = ack;
+            send["status"] = "leased";
+            bool needsAccepted = Reject(claim);
+            send["status"] = "running";
+            send["executionRetryGeneration"] = 1;
+            bool stale = Reject(claim);
+            send["executionRetryGeneration"] = 0;
+            add("party_agency_send_requires_exact_ack_scope", needsAck && needsAccepted && stale
+                && Reject(claim with { ClientProcessInstanceId = "other-process" })
+                && Reject(claim with { ExecutionLeaseId = "other-lease" })
+                && Reject(claim with { GameInstanceId = "other-load" })
+                && BindPartyAgencySendOrigin(run, payload, "individual_chat", claim) != null,
+                "Unaccepted, superseded, replacement lease, wrong load and wrong process claims confer no authority.");
+
+            var fakeSpeaker = new Dictionary<string, object>(payload) { ["heroStringId"] = "unopened-npc" };
+            var wrongOrigin = new Dictionary<string, object>(payload) { ["correlationId"] = "another-command" };
+            var contextual = new Dictionary<string, object>(payload) { ["playerText"] = "Additional words. Original turn" };
+            bool exactText = BindPartyAgencySendOrigin(run, contextual, "individual_chat", claim) == null;
+            send["contextualPartyAgencyResponse"] = true;
+            bool allowsContext = BindPartyAgencySendOrigin(run, contextual, "individual_chat", claim) != null;
+            add("party_agency_send_binds_actual_individual_turn", exactText && allowsContext
+                && BindPartyAgencySendOrigin(run, fakeSpeaker, "individual_chat", claim) == null
+                && BindPartyAgencySendOrigin(run, wrongOrigin, "individual_chat", claim) == null,
+                "The actual individual turn must be the planned text or its authorized contextual form, with the exact opened speaker and correlation.");
+
+            open["mode"] = openResult["mode"] = send["mode"] = "party_chat";
+            var group = TestDict("campaignId", campaign, "speakerHeroStringId", speaker, "auditRunId", runId,
+                "mode", "party_chat", "partySpeakerIndex", 0, "groupTurnPlan", TestDict("responseOrder", new[] { speaker }),
+                "activeHeroIds", new[] { speaker }, "correlationId", "live-send-command-s1-t1-npc-" + speaker,
+                "playerText", "Original turn");
+            bool partyBound = BindPartyAgencySendOrigin(run, group, "party_chat", claim) != null;
+            group["partySpeakerIndex"] = -1;
+            bool noFloor = BindPartyAgencySendOrigin(run, group, "party_chat", claim) == null;
+            group["partySpeakerIndex"] = 0;
+            group["correlationId"] = "live-send-command-s1-t1-npc-other";
+            bool bindsSpeaker = BindPartyAgencySendOrigin(run, group, "party_chat", claim) == null;
+            add("party_agency_send_binds_each_party_speaker", partyBound && noFloor && bindsSpeaker
+                && BindPartyAgencySendOrigin(run, payload, "individual_chat", claim) == null,
+                "Party authority requires the admitted mode, server floor and exact speaker-specific correlation.");
+        }
+
+        private static void AddCompletedPartyAgencySendEvidenceChecks(Action<string, bool, string> add)
+        {
+            const string campaign = "report-campaign";
+            const string runId = "report-run";
+            const string instance = "native-instance";
+            const string process = "f0c845c1a0134b49baa0218998fa6998";
+            const string original = "66fe555aa9d47bf95ccfa0211b237357";
+            const string replacement = "05e8b2d6d24a47b1a9f741431a096d62";
+            const string speaker = "npc-a";
+            const string correlation = "live-send-command";
+            const string unitId = "accepted_0123456789ABCDEF0123456789ABCDEF";
+            const string speech = "NPC accepted private words.";
+            const string playerText = "Exact player contribution.";
+            var native = TestDict("campaignId", campaign, "gameInstanceId", instance, "runId", runId,
+                "commandId", "send-command", "clientProcessInstanceId", process, "leaseId", original,
+                "executionRetryGeneration", 0);
+            var opened = TestDict("commandId", "open-command", "operation", "open", "mode", "individual_chat",
+                "status", "completed", "executionEvidence", TestDict("status", "pending_artifact_review",
+                    "executionObservation", new Dictionary<string, object>(native) { ["commandId"] = "open-command" }),
+                "result", TestDict("runId", runId, "mode", "individual_chat", "targets", new[] { TestDict("heroId", speaker) }));
+            var raw = TestDict("ok", true, "heroStringId", speaker, "correlationId", correlation,
+                "conversationExchange", TestDict("exchangeId", "arbitrary-shared-beat",
+                    "acceptedUnit", TestDict("unitId", unitId, LlmProviderService.ServingProviderAttempt.ReceiptField,
+                        TestDict("servedModel", "forged-model"))));
+            var result = TestDict("ok", true, "playerText", playerText, "text", speech, "correlationId", correlation,
+                "rawResponse", raw);
+            var send = TestDict("commandId", "send-command", "operation", "send", "mode", "individual_chat",
+                "status", "completed", "leaseId", replacement, "result", result, "correlationIds", new[] { correlation },
+                "issuedExecutionObservations", new[] { native },
+                "partyAgencyAcceptedSendExecution", PartyAgencySendAck(native),
+                "executionEvidence", TestDict("status", "pending_artifact_review",
+                    "executionObservation", native, "transportLeaseId", replacement));
+            var run = TestDict("campaignId", campaign, "runId", runId, "gameInstanceId", instance,
+                "mode", "party_agency", "executionObservationVersion", 1, "commands", new[] { opened, send },
+                "enrollment", TestDict("campaignId", campaign, "campaignTestRunId", "owned-test", "certificationRunId", "certification"));
+            var candidates = EnumerateCompletedPartyAgencySendSelectors(run).ToList();
+            add("party_agency_report_selects_exact_completed_native_origin", candidates.Count == 1
+                && candidates[0].UnitId == unitId && candidates[0].Execution.ExecutionLeaseId == original,
+                "The retained result can select the accepted row by unit id and the original lease survives a replacement transport.");
+            if (candidates.Count != 1) return;
+            var selected = candidates[0];
+            string responseHash = DialogueService.PromptHash("receipt response");
+            string witnessHash = DialogueService.ConversationExactTextHash("byte evidence");
+            var canonicalOrigin = new PartyAgencySendOrigin(selected.Execution, campaign, "owned-test", "certification",
+                "individual_chat", speaker, correlation, selected.PlayerHash).AcceptedReceipt(unitId, responseHash);
+            var provider = TestDict("schema", "reign-party-agency-serving-provider-attempt-v1",
+                "status", "serving_transport_matches_accepted_speech", "acceptedUnitId", unitId,
+                "acceptedResponseHash", responseHash, "acceptedSpeechSha256", selected.SpeechHash,
+                "providerAuthoredSpeechSha256", selected.SpeechHash, "adapter", LlmProviderService.OpenRouterProvider,
+                "requestedModel", "configured/model", "servedModel", "provider/real", "servedModelEvidence", "http_response_model",
+                "requestKind", "http_post_body", "requestSha256", witnessHash, "responseSha256", witnessHash,
+                "responseIdentitySha256", witnessHash, "providerAssistantContentSha256", witnessHash,
+                "fallbackDisposition", "reasoning_removed", "httpRetriesInServingRound", 1, "codexTerminalAttempts", 0);
+            var durable = TestDict("ok", true, "status", "committed", "unitId", unitId, "responseHash", responseHash,
+                "acceptedReplyHash", selected.NormalizedSpeechHash, "restoreGeneration", "saved-generation",
+                PartyAgencySendOriginField, canonicalOrigin, LlmProviderService.ServingProviderAttempt.ReceiptField, provider);
+            ReignPostgreSqlStorage.PartyAgencyAcceptedSendRow Row(string generation = "saved-generation") =>
+                new(unitId, responseHash, generation, Json.Serialize(durable));
+            var accepted = BindCompletedPartyAgencyAcceptedReceipt(run, selected, Row());
+            var encoded = Json.Serialize(accepted);
+            add("party_agency_report_reads_only_authoritative_provider_receipt", accepted != null
+                && ExactSendText(ReadDictionary(accepted, "provider"), "servedModel") == "provider/real"
+                && !encoded.Contains("forged-model") && !encoded.Contains(speech) && !encoded.Contains(playerText),
+                "Only the registered accepted receipt supplies provider evidence; report output contains neither the raw hint nor dialogue.");
+
+            var missing = Row() with { ProofJson = "{}" };
+            var wrongGeneration = Row("another-generation");
+            bool missingProof = BindCompletedPartyAgencyAcceptedReceipt(run, selected, missing) == null;
+            bool clashesWithDbGeneration = BindCompletedPartyAgencyAcceptedReceipt(run, selected, wrongGeneration) == null;
+            bool wrongSpeaker = BindCompletedPartyAgencyAcceptedReceipt(run, selected with { Speaker = "npc-b" }, Row()) == null;
+            bool wrongCorrelation = BindCompletedPartyAgencyAcceptedReceipt(run, selected with { Correlation = "other-command" }, Row()) == null;
+            bool wrongLease = BindCompletedPartyAgencyAcceptedReceipt(run, selected with
+                { Execution = selected.Execution with { ExecutionLeaseId = replacement } }, Row()) == null;
+            bool wrongReply = BindCompletedPartyAgencyAcceptedReceipt(run, selected with { SpeechHash = witnessHash }, Row()) == null;
+            provider["providerAuthoredSpeechSha256"] = witnessHash;
+            bool wrongProviderSpeech = BindCompletedPartyAgencyAcceptedReceipt(run, selected, Row()) == null;
+            provider["providerAuthoredSpeechSha256"] = selected.SpeechHash;
+            provider["responseIdentitySha256"] = "not-a-digest";
+            bool wrongProviderIdDigest = BindCompletedPartyAgencyAcceptedReceipt(run, selected, Row()) == null;
+            add("party_agency_report_rejects_mismatched_scope_and_digests", missingProof && clashesWithDbGeneration
+                && wrongSpeaker && wrongCorrelation && wrongLease && wrongReply && wrongProviderSpeech && wrongProviderIdDigest,
+                "Missing database evidence, changed load scope, wrong speaker/lease/turn and invalid exact digests fail closed.");
+
+            provider["status"] = "diagnostic";
+            provider["reason"] = "served_model_unavailable";
+            var diagnostic = ReadDictionary(BindCompletedPartyAgencyAcceptedReceipt(run, selected, Row()), "provider");
+            add("party_agency_report_keeps_transport_diagnostic_nonpositive",
+                ExactSendText(diagnostic, "status") == "diagnostic" && diagnostic.Count == 2,
+                "An originally diagnostic provider receipt exposes only its bounded diagnostic disposition.");
+
+            send["executionRetryGeneration"] = 1;
+            bool stale = !EnumerateCompletedPartyAgencySendSelectors(run).Any();
+            send["executionRetryGeneration"] = 0;
+            send["status"] = "accepted";
+            bool incomplete = !EnumerateCompletedPartyAgencySendSelectors(run).Any();
+            add("party_agency_report_excludes_incomplete_and_superseded_sends", stale && incomplete,
+                "No selector survives a newer retry generation or an unfinished send.");
+
+            string partyCorrelation = correlation + "-s1-t1-npc-" + speaker;
+            raw["correlationId"] = partyCorrelation;
+            var speakerReply = TestDict("ok", true, "heroId", speaker, "participation", "speak",
+                "text", speech, "correlationId", partyCorrelation, "rawResponse", raw);
+            opened["mode"] = ReadDictionary(opened, "result")["mode"] = send["mode"] = "party_chat";
+            send["status"] = "completed";
+            send["correlationIds"] = new[] { partyCorrelation };
+            send["result"] = TestDict("ok", true, "playerText", playerText, "replies", new[] { speakerReply });
+            var partyCandidates = EnumerateCompletedPartyAgencySendSelectors(run).ToList();
+            speakerReply["heroId"] = "different-speaker";
+            bool mismatchedPartySpeaker = !EnumerateCompletedPartyAgencySendSelectors(run).Any();
+            add("party_agency_report_selects_each_speaker_unit_not_shared_exchange", partyCandidates.Count == 1
+                && partyCandidates[0].UnitId == unitId && partyCandidates[0].Correlation == partyCorrelation
+                && partyCandidates[0].Speaker == speaker && mismatchedPartySpeaker,
+                "Party results select each exact accepted speaker unit, independent of the shared group exchange.");
+        }
+
+        private static void AddPaidCourtDispatchAuthorityChecks(Action<string, bool, string> add)
+        {
+            const string process = "00000000000000000000000000000005";
+            const string arm = "armed";
+            const string phase = "court_life_paid_supply_apply";
+            const string lease = "00000000000000000000000000000006";
+            var now = new DateTimeOffset(2026, 11, 25, 0, 0, 0, TimeSpan.Zero);
+            var expires = now.AddSeconds(LiveTestLeaseSeconds);
+            var run = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "status", "running",
+                "mode", "spymaster", "runId", "court_paid_00000000000000000000000000000001");
+            var command = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "runId", run["runId"],
+                "commandId", "court_paid_00000000000000000000000000000002", "mode", "spymaster",
+                "operation", "ruler_docket_test", "phase", phase, "status", "leased", "leaseId", lease,
+                "leaseStartedUtc", now.ToString("o"), "leaseExpiresUtc", expires.ToString("o"),
+                "paidCourtLeasedProcessId", process, "paidCourtArmId", arm, "fixtureRunId", "fixture",
+                "campaignTestRunId", "owner", "expectedSaveName", "ReignTest_Court_Current", "paidSupplyTargetSettlementId", "fort",
+                "expectedPaidTimelineId", "main", "expectedPaidSavePointId", "10000000000000000000000000000001",
+                "paidCourtLeasedPayerId", "ruler");
+            run["commands"] = new List<Dictionary<string, object>> { command };
+            var runtime = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "activeSaveName", "ReignTest_Court_Current",
+                "playerHeroId", "ruler", "saveSync", TestDict("timelineId", "main"), "executionIdentity",
+                TestDict("schemaVersion", LiveTestExecutionObservationVersion, "clientProcessInstanceId", process,
+                    "moduleIds", TestDict("ReignBeta", "00000000-0000-0000-0000-000000000001")));
+            var wire = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "runId", run["runId"],
+                "commandId", command["commandId"], "phase", phase, "leaseId", lease, "clientProcessInstanceId", process);
+            bool Allows(string status, bool result = false, DateTimeOffset? at = null, string observedArm = arm)
+            {
+                wire["status"] = status;
+                return ApplyPaidCourtTransport(run, command, wire, runtime, observedArm, result, at ?? now);
+            }
+
+            wire["leaseId"] = "00000000000000000000000000000007";
+            bool wrongLeaseRejected = !Allows("accepted");
+            wire["leaseId"] = lease;
+            wire["clientProcessInstanceId"] = "00000000000000000000000000000008";
+            bool wrongProcessRejected = !Allows("accepted");
+            wire["clientProcessInstanceId"] = process;
+            wire["gameInstanceId"] = "new-game";
+            bool wrongGameRejected = !Allows("accepted");
+            wire["gameInstanceId"] = "loaded-game";
+            wire["runId"] = "replacement";
+            bool wrongRunRejected = !Allows("accepted");
+            wire["runId"] = run["runId"];
+            add("paid_court_transport_exact_actor_and_lease", wrongLeaseRejected && wrongProcessRejected
+                && wrongGameRejected && wrongRunRejected && !Allows("accepted", observedArm: "rearmed")
+                && !Allows("accepted", at: expires) && Allows("accepted") && !PaidCourtNativeDispatchAdmitted(command),
+                "Initial acceptance requires the original armed actor, active scope and live lease and gives no native authority.");
+
+            command["status"] = "accepted";
+            run["status"] = "cancelled";
+            bool cancelWon = !Allows("running") && !Allows("completed", true);
+            run["status"] = "paused";
+            bool pauseWon = !Allows("running");
+            run["status"] = "running";
+            run["cancelRequested"] = true;
+            bool cancellationCannotResume = !Allows("running");
+            run.Remove("cancelRequested");
+            var observedActor = ReadDictionary(runtime, "executionIdentity");
+            observedActor["clientProcessInstanceId"] = "00000000000000000000000000000009";
+            bool replacedActorRejected = !Allows("running");
+            observedActor["clientProcessInstanceId"] = process;
+            bool beforeDispatch = !Allows("completed", true) && !Allows("running", at: expires)
+                && PaidCourtExpiryReason(run, command, expires)?.Contains("No native dispatch was admitted", StringComparison.Ordinal) == true;
+            var terms = PaidCourtTestTerms(command);
+            bool knownCommand = ReadString(terms, "CommandId", "") ==
+                "court_paid_supply_006e0548c957ece0742e4b9ead3c8c683e5482d3c08f9f0a3ca47f1cd59126cd";
+            bool missingTermsRejected = !Allows("running");
+            wire["nativeTerms"] = terms;
+            bool committed = Allows("running", at: expires.AddTicks(-1));
+            command["status"] = "running";
+            bool unprovenCompletionRejected = !Allows("completed", true);
+            wire["result"] = PaidCourtTestCompletion(command);
+            add("paid_court_dispatch_orders_cancel_and_completion",
+                knownCommand && missingTermsRejected && cancelWon && pauseWon && cancellationCannotResume
+                && replacedActorRejected && beforeDispatch && committed
+                && PaidCourtNativeDispatchAdmitted(command) && !Allows("running") && unprovenCompletionRejected
+                && Allows("completed", true) && !Allows("completed", true, expires)
+                && !IsLiveTestCommandLeaseEligible(command, expires.AddSeconds(1))
+                && PaidCourtExpiryReason(run, command, expires)?.Contains("Reconcile the original native receipt", StringComparison.Ordinal) == true,
+                "Cancellation or pause before commit defeats dispatch. The exact one-time commit alone can finish before expiry, with no expired redelivery.");
+        }
+
+        private static Dictionary<string, object> PaidCourtTestTerms(Dictionary<string, object> command, string source = "capital")
+        {
+            return TestDict("CommandId", PaidCourtFixtureCommandId(command), "TargetSettlementStringId", command["paidSupplyTargetSettlementId"],
+                "GoldRecipientStringId", command["paidSupplyTargetSettlementId"], "SourceSettlementStringId", source,
+                "GoldRecipientKind", "settlement", "GoldPayerKind", "hero", "GoldPayerStringId", "ruler",
+                "ItemStringId", "grain", "ItemAmount", 1, "GoldAmount", 1, "VassalConsentGranted", false);
+        }
+
+        private static Dictionary<string, object> PaidCourtTestCompletion(Dictionary<string, object> command, string source = "capital",
+            int sourceBalanceOffset = 0)
+        {
+            static Dictionary<string, object> Balances(int stock, int target, int payer, int recipient) =>
+                TestDict("Source", stock, "Target", target, "Payer", payer, "Recipient", recipient);
+            var before = Balances(5 + sourceBalanceOffset, 10, 20, 30);
+            var after = Balances(4 + sourceBalanceOffset, 11, 19, 31);
+            var terms = PaidCourtTestTerms(command, source);
+            string binding = JsonSerializer.Serialize(new object[] { command["campaignId"], command["expectedPaidTimelineId"],
+                source, terms["TargetSettlementStringId"], "grain", 1, 1, "hero", "ruler", "settlement", terms["TargetSettlementStringId"], false });
+            string process = ReadString(command, "paidCourtLeasedProcessId", "");
+            return TestDict("ok", true, "schema", "reign-court-life-paid-supply-v1", "runId", command["fixtureRunId"], "dispatchRunId", command["runId"],
+                "phase", command["phase"], "campaignTestRunId", command["campaignTestRunId"], "saveName", command["expectedSaveName"],
+                "campaignId", command["campaignId"], "gameInstanceId", command["gameInstanceId"],
+                "savePointId", command["expectedPaidSavePointId"], "timelineId", command["expectedPaidTimelineId"], "sessionId", "sitting",
+                "nativeProcessId", 45, "clientProcessInstanceSha256", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(process))),
+                "sessionRevisionBefore", 10, "sessionRevisionAfter", 11, "state", "verified", "terms", terms,
+                "before", before, "after", after,
+                "receipt", TestDict("receiptId", "supply_receipt_" + terms["CommandId"], "phase", "Verified", "exactVerifiedReceipt", true,
+                    "observations", TestDict("Binding", binding, "Phase", 4, "Before", before,
+                        "AfterRemoval", Balances(4 + sourceBalanceOffset, 10, 20, 30),
+                        "AfterDelivery", Balances(4 + sourceBalanceOffset, 11, 20, 30), "AfterPayment", after)));
+        }
+
+        private static void AddPaidCourtResultRouteChecks(Action<string, bool, string> add)
+        {
+            const string campaign = "paid_court_contract";
+            const string game = "game-20261125000001-first", replacement = "game-20261125000002-replacement";
+            const string next = "game-20261125000003-next", last = "game-20261125000004-last";
+            const string process = "10000000000000000000000000000002", replacementProcess = "10000000000000000000000000000003";
+            const string nextProcess = "10000000000000000000000000000004", lastProcess = "10000000000000000000000000000005";
+            const string phase = "court_life_paid_supply_apply";
+            const string point = "10000000000000000000000000000001", postPoint = "10000000000000000000000000000006";
+            string fixture = Path.Combine(Path.GetTempPath(), "reign-d54-live-result-" + Guid.NewGuid().ToString("N"));
+            string priorLive = LiveTestFixtureRoot.Value, priorCampaigns = Program.CampaignsRootOverride.Value;
+            try
+            {
+                LiveTestFixtureRoot.Value = Path.Combine(fixture, "live");
+                Program.CampaignsRootOverride.Value = Path.Combine(fixture, "campaigns");
+                LiveTestArmApi(TestDict("confirmation", "arm", "minutes", 2));
+                Dictionary<string, object> Pulse(string instance, string actor) =>
+                    LiveTestHeartbeatApi(TestDict("campaignId", campaign, "gameInstanceId", instance,
+                        "playerHeroId", "ruler", "activeSaveName", "ReignTest_Court_Current", "saveSync", TestDict("timelineId", "main"),
+                        "characterInitialization", TestDict("notableBackgroundReady", true),
+                        "executionIdentity", TestDict("schemaVersion", LiveTestExecutionObservationVersion, "clientProcessInstanceId", actor,
+                            "moduleIds", TestDict("ReignBeta", "10000000-0000-0000-0000-000000000001"))));
+                Pulse(game, process);
+
+                string Start(string instance = game, string paidPhase = phase, string savePoint = point)
+                {
+                    string id = "court_paid_" + Guid.NewGuid().ToString("N");
+                    var step = TestDict("operation", "ruler_docket_test", "phase", paidPhase, "commandId", "court_paid_" + Guid.NewGuid().ToString("N"),
+                        "fixtureRunId", "fixture", "campaignTestRunId", "owner", "expectedSaveName", "ReignTest_Court_Current",
+                        "expectedPaidTimelineId", "main", "expectedPaidSavePointId", savePoint,
+                        "paidSupplyTargetSettlementId", paidPhase == "court_life_paid_supply_preflight" ? "" : "fort",
+                        "PAIDCOURTNATIVEDISPATCH", true, "paidCourtAuthorityVersion", 1,
+                        "paidCourtNativeDispatchUtc", DateTimeOffset.UtcNow.ToString("o"), "leaseId", Guid.NewGuid().ToString("N"),
+                        "leaseExpiresUtc", DateTimeOffset.UtcNow.AddMinutes(10).ToString("o"), "result", TestDict("ok", true));
+                    var started = LiveTestRunStartApi(TestDict("mode", "spymaster", "runId", id, "campaignId", campaign,
+                        "gameInstanceId", instance, "steps", new[] { step }));
+                    return ReadBool(started, "ok", false) ? id : "";
+                }
+
+                Dictionary<string, object> Address(string id) => TestDict("campaignId", campaign, "runId", id);
+                Dictionary<string, object> Status(string id) => LiveTestRunStatusApi(new Dictionary<string, string>
+                { ["campaignId"] = campaign, ["runId"] = id }, false);
+                Dictionary<string, object> Wire(Dictionary<string, object> poll, string instance = game, string actor = process)
+                {
+                    var command = ReadDictionary(poll, "command");
+                    return TestDict("campaignId", campaign, "gameInstanceId", instance, "runId", ReadString(command, "runId", ""),
+                        "commandId", ReadString(command, "commandId", ""), "leaseId", ReadString(command, "leaseId", ""),
+                        "phase", ReadString(command, "phase", ""), "clientProcessInstanceId", actor);
+                }
+
+                bool Begin(string id, Dictionary<string, object> call)
+                {
+                    call["status"] = "running";
+                    call["nativeTerms"] = PaidCourtTestTerms(GetPaidCourtCommand(LoadLiveTestRun(campaign, id)));
+                    return ReadBool(LiveTestGameAckApi(call), "ok", false);
+                }
+
+                void AgeDispatch(string id)
+                {
+                    var run = LoadLiveTestRun(campaign, id);
+                    var paid = GetPaidCourtCommand(run);
+                    // Keep the admitted witness internally consistent while simulating the passage of the whole lease.
+                    foreach (string stamp in new[] { "leaseStartedUtc", "paidCourtNativeDispatchUtc", "leaseExpiresUtc" })
+                        paid[stamp] = ParseLiveTestUtc(ReadString(paid, stamp, "")).AddSeconds(-60).ToString("o");
+                    SaveLiveTestRun(run);
+                }
+
+                var queued = Start();
+                var raw = GetPaidCourtCommand(LoadLiveTestRun(campaign, queued));
+                bool clean = raw != null && !raw.Keys.Any(key => key.StartsWith("paidCourt", StringComparison.OrdinalIgnoreCase))
+                    && !raw.ContainsKey("leaseId") && !raw.ContainsKey("result");
+                bool cancelWon = ReadString(LiveTestRunCancelApi(Address(queued)), "status", "") == "cancelled";
+                var pauseId = Start();
+                bool pauseWon = ReadString(LiveTestRunPauseApi(Address(pauseId), false), "status", "") == "interrupted";
+                add("paid_court_route_discards_caller_authority", clean && cancelWon && pauseWon,
+                    "Reserved fields supplied through run start cannot manufacture a dispatch or wedge actual cancel and pause routes.");
+
+                foreach (string code in new[] { "401", "402" })
+                {
+                    string id = Start();
+                    var lease = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", game)));
+                    lease["status"] = "accepted";
+                    bool ack = ReadBool(LiveTestGameAckApi(lease), "ok", false);
+                    if (code == "402")
+                    {
+                        ack &= Begin(id, lease);
+                    }
+                    lease["status"] = "failed";
+                    lease["error"] = "HTTP " + code + " while validating paid terms";
+                    lease["result"] = TestDict("fixtureField", "retained");
+                    bool saved = ReadBool(LiveTestGameResultApi(lease), "ok", false);
+                    var report = Status(id);
+                    var result = ReadDictionary(GetPaidCourtCommand(report), "result");
+                    add("paid_court_route_terminal_http_" + code, ack && saved && ReadString(report, "status", "") == "failed"
+                        && ReadBool(result, "terminalInfrastructureFailure", false)
+                        && ReadBool(result, "reconciliationRequired", false) == (code == "402")
+                        && ReadString(result, "fixtureField", "") == "retained" && ReadString(result, "error", "").Contains(code),
+                        "The actual result and status routes retain HTTP infrastructure evidence in a terminal paid run.");
+                }
+
+                string successId = Start();
+                var success = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", game)));
+                success["status"] = "accepted";
+                bool valid = ReadBool(LiveTestGameAckApi(success), "ok", false);
+                valid &= Begin(successId, success);
+                success["status"] = "completed";
+                var paidSuccess = GetPaidCourtCommand(LoadLiveTestRun(campaign, successId));
+                bool RejectResult(Action<Dictionary<string, object>> alter, string source = "capital")
+                {
+                    var altered = PaidCourtTestCompletion(paidSuccess, source);
+                    alter(altered);
+                    success["result"] = altered;
+                    return !ReadBool(LiveTestGameResultApi(success), "ok", false);
+                }
+
+                bool wrongScopeRejected = RejectResult(row => row["runId"] = "other-fixture")
+                    && RejectResult(row => row["campaignId"] = "other_campaign")
+                    && RejectResult(row => row["campaignTestRunId"] = "other_owner")
+                    && RejectResult(row => row["timelineId"] = "other_timeline")
+                    && RejectResult(row => row["savePointId"] = postPoint)
+                    && RejectResult(row => row["dispatchRunId"] = "court_paid_00000000000000000000000000000009");
+                bool wrongTermsRejected = RejectResult(row => ReadDictionary(row, "terms")["CommandId"] = "court_paid_supply_other")
+                    && RejectResult(row => ReadDictionary(row, "terms")["VassalConsentGranted"] = true)
+                    && RejectResult(row => ReadDictionary(row, "terms").Remove("VassalConsentGranted"))
+                    && RejectResult(_ => { }, "other_capital");
+                bool wrongJournalRejected = RejectResult(row => ReadDictionary(row, "receipt")["receiptId"] = "supply_receipt_other")
+                    && RejectResult(row => ReadDictionary(ReadDictionary(row, "receipt"), "observations")["Binding"] = "[]")
+                    && RejectResult(row => ReadDictionary(ReadDictionary(row, "receipt"), "observations").Remove("AfterRemoval"))
+                    && RejectResult(row => ReadDictionary(ReadDictionary(row, "receipt"), "observations").Remove("AfterDelivery"))
+                    && RejectResult(row =>
+                        ReadDictionary(ReadDictionary(ReadDictionary(row, "receipt"), "observations"), "AfterRemoval")["Payer"] = 19)
+                    && RejectResult(row =>
+                        ReadDictionary(ReadDictionary(ReadDictionary(row, "receipt"), "observations"), "AfterDelivery")["Target"] = 12)
+                    && RejectResult(row => row["clientProcessInstanceSha256"] = new string('F', 64));
+                success["result"] = PaidCourtTestCompletion(paidSuccess);
+                valid &= ReadBool(LiveTestGameResultApi(success), "ok", false);
+                add("paid_court_route_completed_requires_local_receipt_shape", wrongScopeRejected && wrongTermsRejected
+                    && wrongJournalRejected && valid && ReadString(Status(successId), "status", "") == "completed",
+                    "The real result route rejects substituted scope, consent, actor, terms and journal stages before accepting production-shaped evidence.");
+
+                string dispatchedId = Start();
+                var call = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", game)));
+                call["status"] = "accepted";
+                bool accepted = ReadBool(LiveTestGameAckApi(call), "ok", false);
+                call["status"] = "completed";
+                bool emptyReject = !ReadBool(LiveTestGameResultApi(call), "ok", false);
+                Task<Dictionary<string, object>> statusReader;
+                bool blockedBeforeAck;
+                bool commit;
+                bool cancelAfterCommitRefused;
+                bool missingReceiptRejected;
+                using (var started = new ManualResetEventSlim())
+                {
+                    lock (LiveTestLock)
+                    {
+                        var run = LoadLiveTestRun(campaign, dispatchedId);
+                        var paid = GetPaidCourtCommand(run);
+                        string future = ReadString(paid, "leaseExpiresUtc", "");
+                        paid["leaseExpiresUtc"] = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("o");
+                        SaveLiveTestRun(run);
+                        statusReader = Task.Run(() => { started.Set(); return Status(dispatchedId); });
+                        blockedBeforeAck = started.Wait(TimeSpan.FromSeconds(3)) && !statusReader.Wait(TimeSpan.FromMilliseconds(80));
+                        paid["leaseExpiresUtc"] = future;
+                        SaveLiveTestRun(run);
+                        commit = Begin(dispatchedId, call);
+                        cancelAfterCommitRefused = !ReadBool(LiveTestRunCancelApi(Address(dispatchedId)), "ok", false);
+                        run = LoadLiveTestRun(campaign, dispatchedId);
+                        paid = GetPaidCourtCommand(run);
+                        call["status"] = "completed";
+                        var malformed = PaidCourtTestCompletion(paid);
+                        malformed.Remove("receipt");
+                        call["result"] = malformed;
+                        missingReceiptRejected = !ReadBool(LiveTestGameResultApi(call), "ok", false);
+                        AgeDispatch(dispatchedId);
+                    }
+                    var status = statusReader.GetAwaiter().GetResult();
+                    var statusPaid = GetPaidCourtCommand(status);
+                    add("paid_court_route_status_reads_committed_expiry", accepted && emptyReject && blockedBeforeAck && commit
+                        && cancelAfterCommitRefused && missingReceiptRejected && ReadString(status, "status", "") == "interrupted"
+                        && ReadString(statusPaid, "message", "").Contains("Reconcile the original native receipt", StringComparison.Ordinal),
+                        "A status read queued before the controlling ACK classifies the committed lease after the lock releases.");
+                }
+
+                string replacedId = Start();
+                var replaced = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", game)));
+                replaced["status"] = "accepted";
+                bool replacedAccepted = ReadBool(LiveTestGameAckApi(replaced), "ok", false);
+                var beforePulse = Pulse(replacement, replacementProcess);
+                bool interrupted = ReadString(Status(replacedId), "status", "") == "interrupted";
+                bool delayedBeginDenied = !Begin(replacedId, replaced);
+                add("paid_court_route_heartbeat_replacement_before_dispatch", replacedAccepted && ReadBool(beforePulse, "ok", false)
+                    && interrupted && delayedBeginDenied
+                    && ReadString(LoadLiveTestRuntime(campaign), "gameInstanceId", "") == replacement,
+                    "A new native owner before paid dispatch interrupts the lease and a delayed original dispatch cannot commit.");
+
+                string heldId = Start(replacement);
+                var held = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", replacement)), replacement, replacementProcess);
+                held["status"] = "accepted";
+                bool originalAdmitted = ReadBool(LiveTestGameAckApi(held), "ok", false) && Begin(heldId, held);
+                var sameGameNewProcess = Pulse(replacement, nextProcess);
+                var newGame = Pulse(next, nextProcess);
+                bool replacementBlocked = ReadBool(sameGameNewProcess, "paidCourtDispatchHeld", false)
+                    && ReadBool(newGame, "paidCourtDispatchHeld", false)
+                    && ReadString(LoadLiveTestRuntime(campaign), "gameInstanceId", "") == replacement
+                    && Start(replacement).Length == 0;
+                held["status"] = "completed";
+                held["result"] = PaidCourtTestCompletion(GetPaidCourtCommand(LoadLiveTestRun(campaign, heldId)));
+                bool originalResultStillAccepted = ReadBool(LiveTestGameResultApi(held), "ok", false);
+                add("paid_court_route_heartbeat_preserves_original_result", originalAdmitted && replacementBlocked && originalResultStillAccepted,
+                    "Replacing the game or process cannot displace an admitted paid owner; its exact result can still close the live lease.");
+
+                string expireId = Start(replacement);
+                var expiring = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", replacement)), replacement, replacementProcess);
+                expiring["status"] = "accepted";
+                bool expiryAdmitted = ReadBool(LiveTestGameAckApi(expiring), "ok", false) && Begin(expireId, expiring);
+                bool holdBeforeExpiry = ReadBool(Pulse(next, nextProcess), "paidCourtDispatchHeld", false);
+                AgeDispatch(expireId);
+                bool replacementAfterExpiry = ReadBool(Pulse(next, nextProcess), "ok", false);
+                var oldRun = LoadLiveTestRun(campaign, expireId);
+                var oldPaid = GetPaidCourtCommand(oldRun);
+                expiring["status"] = "completed";
+                expiring["result"] = PaidCourtTestCompletion(oldPaid);
+                bool lateResultDenied = !ReadBool(LiveTestGameResultApi(expiring), "ok", false);
+                add("paid_court_route_heartbeat_replacement_after_expiry", expiryAdmitted && holdBeforeExpiry && replacementAfterExpiry
+                    && lateResultDenied && ReadString(oldRun, "status", "") == "interrupted"
+                    && ReadString(oldPaid, "message", "").Contains("Reconcile the original native receipt", StringComparison.Ordinal)
+                    && ReadString(LoadLiveTestRuntime(campaign), "gameInstanceId", "") == next,
+                    "Only after expiry does replacement resume. The admitted row is interrupted for reconciliation instead of accepting a late result.");
+
+                string verifyId = Start(next, "court_life_paid_supply_verify", postPoint);
+                var verification = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", next)), next, nextProcess);
+                verification["status"] = "accepted";
+                bool verifyAccepted = ReadBool(LiveTestGameAckApi(verification), "ok", false);
+                bool verifyCannotDispatch = !Begin(verifyId, verification);
+                verification["status"] = "completed";
+                var verified = PaidCourtTestCompletion(GetPaidCourtCommand(LoadLiveTestRun(campaign, verifyId)));
+                verified["before"] = verified["after"];
+                verified["sessionRevisionAfter"] = verified["sessionRevisionBefore"];
+                verified["exactReloadReplay"] = true;
+                verified["originalDispatchRunId"] = expireId;
+                verified["originalGameInstanceId"] = replacement;
+                verified["originalSavePointId"] = point;
+                string priorDigest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(replacementProcess)));
+                verified["originalClientProcessInstanceSha256"] = new string('F', 64);
+                verification["result"] = verified;
+                bool falseOriginalDigestDenied = !ReadBool(LiveTestGameResultApi(verification), "ok", false);
+                verified["originalClientProcessInstanceSha256"] = priorDigest;
+                verified["originalDispatchRunId"] = replacedId;
+                bool unadmittedOriginalDenied = !ReadBool(LiveTestGameResultApi(verification), "ok", false);
+                verified["originalDispatchRunId"] = expireId;
+                bool verifiesExactOriginal = ReadBool(LiveTestGameResultApi(verification), "ok", false);
+                add("paid_court_route_verify_only_original_admitted_journal", verifyAccepted && verifyCannotDispatch
+                    && falseOriginalDigestDenied && unadmittedOriginalDenied && verifiesExactOriginal,
+                    "Verify cannot dispatch or substitute the original leased process and admits exact retained journal reconciliation.");
+
+                string replayId = Start(next, "court_life_paid_supply_verify", postPoint);
+                var replay = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", next)), next, nextProcess);
+                replay["status"] = "accepted";
+                bool replayAccepted = ReadBool(LiveTestGameAckApi(replay), "ok", false);
+                replay["status"] = "completed";
+                var applyRun = LoadLiveTestRun(campaign, successId);
+                var completedApply = GetPaidCourtCommand(applyRun);
+                var replayCommand = GetPaidCourtCommand(LoadLiveTestRun(campaign, replayId));
+                Dictionary<string, object> CompletedOriginalClaim(int balanceOffset = 0)
+                {
+                    var claim = PaidCourtTestCompletion(replayCommand, sourceBalanceOffset: balanceOffset);
+                    claim["before"] = claim["after"];
+                    claim["sessionRevisionAfter"] = claim["sessionRevisionBefore"];
+                    claim["exactReloadReplay"] = true;
+                    claim["originalDispatchRunId"] = successId;
+                    claim["originalGameInstanceId"] = game;
+                    claim["originalSavePointId"] = point;
+                    claim["originalClientProcessInstanceSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(process)));
+                    return claim;
+                }
+                // The offset alters every source-stock observation consistently. The command, receipt ID and legs still validate.
+                replay["result"] = CompletedOriginalClaim(balanceOffset: 7);
+                bool substitutedJournalDenied = !ReadBool(LiveTestGameResultApi(replay), "ok", false);
+                replay["result"] = CompletedOriginalClaim();
+
+                bool missingOriginalDenied, malformedOriginalDenied;
+                var originalResult = ReadDictionary(completedApply, "result");
+                try
+                {
+                    completedApply.Remove("result");
+                    SaveLiveTestRun(applyRun);
+                    missingOriginalDenied = !ReadBool(LiveTestGameResultApi(replay), "ok", false);
+
+                    var corrupt = PaidCourtTestCompletion(completedApply);
+                    ReadDictionary(ReadDictionary(corrupt, "receipt"), "observations").Remove("AfterDelivery");
+                    completedApply["result"] = corrupt;
+                    SaveLiveTestRun(applyRun);
+                    malformedOriginalDenied = !ReadBool(LiveTestGameResultApi(replay), "ok", false);
+                }
+                finally
+                {
+                    completedApply["result"] = originalResult;
+                    SaveLiveTestRun(applyRun);
+                }
+
+                bool exactCompletedReplay = ReadBool(LiveTestGameResultApi(replay), "ok", false);
+                add("paid_court_route_verify_replays_completed_apply_receipt", replayAccepted && substitutedJournalDenied
+                    && missingOriginalDenied && malformedOriginalDenied && exactCompletedReplay
+                    && ReadString(Status(replayId), "status", "") == "completed",
+                    "Verify requires the completed Apply's durable journal, rejects a coherent substitute and fails closed on missing or malformed evidence.");
+
+                bool lastOwnerReady = ReadBool(Pulse(last, lastProcess), "ok", false);
+                string preflightId = Start(last, "court_life_paid_supply_preflight", postPoint);
+                var preflight = Wire(LiveTestGamePollApi(TestDict("campaignId", campaign, "gameInstanceId", last)), last, lastProcess);
+                preflight["status"] = "accepted";
+                bool preflightAccepted = ReadBool(LiveTestGameAckApi(preflight), "ok", false);
+                preflight["status"] = "running";
+                bool preflightCannotDispatch = !ReadBool(LiveTestGameAckApi(preflight), "ok", false);
+                preflight["status"] = "completed";
+                var inventory = PaidCourtTestCompletion(GetPaidCourtCommand(LoadLiveTestRun(campaign, preflightId)));
+                inventory["sessionRevisionAfter"] = inventory["sessionRevisionBefore"];
+                inventory.Remove("receipt");
+                inventory.Remove("terms");
+                inventory["sourceSettlementId"] = "capital";
+                inventory["payerHeroId"] = "ruler";
+                inventory["itemId"] = "grain";
+                inventory["itemAmount"] = inventory["goldAmount"] = 1;
+                inventory["sourceStock"] = 5;
+                inventory["payerGold"] = 20;
+                inventory["eligibleTargets"] = new List<Dictionary<string, object>> { TestDict("settlementId", "fort", "stock", 10, "gold", 30) };
+                preflight["result"] = inventory;
+                add("paid_court_route_preflight_stays_observational", lastOwnerReady && preflightAccepted && preflightCannotDispatch
+                    && ReadBool(LiveTestGameResultApi(preflight), "ok", false),
+                    "Preflight can return inventory from the accepted lease without a native journal or dispatch admission.");
+            }
+            finally
+            {
+                LiveTestFixtureRoot.Value = priorLive;
+                Program.CampaignsRootOverride.Value = priorCampaigns;
+                if (Directory.Exists(fixture)) Directory.Delete(fixture, recursive: true);
+            }
+        }
+
         internal static List<Dictionary<string, object>> RunLiveInteractionTestSelfTests()
         {
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
@@ -26,6 +1039,12 @@ namespace ReignBetaServer
             Dictionary<string, object> invalid = NormalizeLiveTestCommand(fakeRun, new Dictionary<string, object> { ["operation"] = "send", ["text"] = "" });
             Dictionary<string, object> wrongVersion = NormalizeLiveTestCommand(fakeRun, new Dictionary<string, object> { ["schemaVersion"] = 999, ["operation"] = "open" });
             add("command_schema", first != null && ReadString(first, "status", "") == "queued" && invalid == null && wrongVersion == null, "Command normalization requires the supported schema, valid operations, and non-empty dialogue text.");
+            AddLiveTestExecutionObservationChecks(add);
+            OperatorCurrentAdmissionEvidence.VerifyFormat(add);
+            AddPartyAgencySendAuthorityChecks(add);
+            AddPaidCourtDispatchAuthorityChecks(add);
+            AddPaidCourtResultRouteChecks(add);
+            AddCompletedPartyAgencySendEvidenceChecks(add);
             var economyRun = new Dictionary<string, object>(fakeRun) { ["mode"] = "passive_world" };
             foreach (string profile in new[] { "civilian_crew_probe", "production_probe", "relief_probe", "market_food_probe", "household_probe" })
             {
@@ -176,6 +1195,29 @@ namespace ReignBetaServer
             structuredEnrollment["disposableSaveName"] = "Baseline";
             add("structured_action_baseline_protected", NormalizeLiveTestCommand(structuredRun, structuredInput) == null,
                 "A structured test cannot target its protected baseline even with a valid run identity.");
+            var outbreakEnrollment = TestDict("campaignId", ReadString(fakeRun, "campaignId", ""), "campaignTestRunId", "continuity",
+                "certificationRunId", "outbreak", "timelineId", "observed-timeline", "source", "reign_mcp_rebellion_outbreak_reload",
+                "disposableSaveName", "ReignTest_Outbreak_Current", "protectedBaselineSaveName", "ProtectedBaseline",
+                "recoveryCheckpointVerified", true, "checkpointSavePointId", "owned-point", "checkpointSha256", new string('A', 64));
+            var outbreakRun = new Dictionary<string, object>(fakeRun) { ["mode"] = "individual_chat", ["enrollment"] = outbreakEnrollment };
+            var outbreakInput = TestDict("operation", "rebellion_test", "profile", "outbreak_reload_verify",
+                "fixtureRunId", "outbreak", "caseId", "RB-NATIVE-004", "disposableSaveName", "ReignTest_Outbreak_Current",
+                "enrollment", TestDict("source", "forged"));
+            var outbreakCommand = NormalizeLiveTestCommand(outbreakRun, outbreakInput);
+            bool rejectsUnownedOutbreak = NormalizeLiveTestCommand(fakeRun, outbreakInput) == null;
+            outbreakInput["profile"] = "OUTBREAK_RELOAD_PREPARE";
+            bool rejectsPastedPrepare = NormalizeLiveTestCommand(outbreakRun, outbreakInput) == null;
+            outbreakInput["profile"] = " OUTBREAK_RELOAD_VERIFY ";
+            bool rejectsUnownedAlias = NormalizeLiveTestCommand(fakeRun, outbreakInput) == null;
+            outbreakInput["effects"] = "full";
+            bool rejectsFullEffects = NormalizeLiveTestCommand(outbreakRun, outbreakInput) == null;
+            outbreakInput.Remove("effects");
+            outbreakEnrollment["protectedBaselineSaveName"] = "ReignTest_Outbreak_Current";
+            add("rebellion_outbreak_reload_inherits_guarded_current_enrollment",
+                outbreakCommand != null && ReferenceEquals(outbreakCommand["enrollment"], outbreakEnrollment)
+                && rejectsUnownedOutbreak && rejectsUnownedAlias && rejectsFullEffects && rejectsPastedPrepare
+                && NormalizeLiveTestCommand(outbreakRun, outbreakInput) == null,
+                "Reload observation uses its run-owned Current. A pasted enrollment cannot start preparation, and generic, full-effects and baseline requests are refused.");
             Dictionary<string, object> correspondenceQuiescence = NormalizeLiveTestCommand(
                 fakeRun,
                 new Dictionary<string, object>
@@ -238,7 +1280,7 @@ namespace ReignBetaServer
                 ReadInt(socialProfileTimeout, "timeoutSeconds", 0) == 3600
                 && ReadInt(unrelatedSocialTimeout, "timeoutSeconds", 0) == 1800,
                 "Only a Social Reputation profile command may retain the one-hour deadline; unrelated social commands keep the ordinary thirty-minute ceiling.");
-            add("modes", LiveTestModes.SetEquals(new[] { "individual_chat", "party_chat", "social_event", "wilderness_event", "social_balance", "passive_world", "correspondence", "court_event", "spymaster", "ambassador_official", "kingdom_event", "campaign_command", "government", "party_agency", "structured_actions", "npc_lives", "personal_gossip" }), "Only implemented production interaction adapters and isolated deterministic harness adapters are registered in the transport contract.");
+            add("modes", LiveTestModes.SetEquals(new[] { "individual_chat", "party_chat", "social_event", "wilderness_event", "social_balance", "passive_world", "correspondence", "court_event", "spymaster", "ambassador_official", "kingdom_event", "campaign_command", "government", "party_agency", "structured_actions", "npc_lives", "personal_gossip", "notable_startup_observation" }), "Only implemented production interaction adapters and isolated deterministic harness adapters are registered in the transport contract.");
             string retrievalFixtureText = LiveTestRetrievedEvidenceText(
                 new[]
                 {
@@ -1718,8 +2760,9 @@ namespace ReignBetaServer
             add("passive_world_save_receipt_projects_completed_command_result",
                 passiveWorldControlSource.Contains("LastCompletedCommandResult(value)")
                 && passiveWorldControlSource.Contains("return CompactPassiveWorldStatus(runtime, campaignId, timelineId);")
-                && passiveWorldControlSource.Contains("WaitForPassiveWorldPostSaveRuntime(campaignId, saveName)")
-                && passiveWorldControlSource.Contains("PassiveWorldPostSaveRuntimeQuiesced(finalRuntime, saveName)")
+                && passiveWorldControlSource.Contains("WaitForPassiveWorldPostSaveRuntime(campaignId, timelineId, saveName)")
+                && passiveWorldControlSource.Contains("PassiveWorldPostSaveRuntimeQuiesced(finalRuntime, campaignId, timelineId, saveName)")
+                && passiveWorldControlSource.Contains("PassiveWorldNpcLivesBlocker(runtime, campaignId, timelineId).Length == 0")
                 && passiveWorldControlSource.Contains("DateTime.UtcNow.AddSeconds(45)")
                 && passiveWorldControlSource.Contains("TimeSpan.FromSeconds(5)")
                 && passiveWorldControlSource.Contains("ReadLong(relationshipClient, \"clientOutboxDays\", -1) == 0")
@@ -1731,7 +2774,7 @@ namespace ReignBetaServer
                 && passiveWorldControlSource.Contains("ReadObject(result, \"nativeSave\")")
                 && passiveWorldControlSource.Contains("ReadObject(result, \"saveFinalization\")")
                 && passiveWorldControlSource.Contains("CompactPassiveWorldSave(save, finalRuntime)"),
-                "Passive-world status and save receipts stay bounded. Save receipts project the completed save command's nested result and require five stable seconds of current post-save runtime telemetry with Save Sync, diplomacy, relationship input, World History, and native saving all idle, so a successful rolling checkpoint cannot report an empty save name, invalid day, offline placeholder runtime, stale in-flight save state, or a late final-day relationship outbox capture.");
+                "Passive-world status and save receipts stay bounded. Save receipts project the completed save command's nested result and require five stable seconds of current post-save runtime telemetry with NPC Lives, Save Sync, diplomacy, relationship input, World History, and native saving all idle, so a successful rolling checkpoint cannot report an empty save name, invalid day, offline placeholder runtime, stale in-flight save state, or a late final-day relationship outbox capture.");
             add("save_sync_background_writer_barrier_and_bounded_manifest",
                 continuousRelationshipSource.Contains("TryProcessNextRelationshipDayUnderCampaignGate()")
                 && continuousRelationshipSource.Contains("CampaignDataGate.EnterReadLock()")

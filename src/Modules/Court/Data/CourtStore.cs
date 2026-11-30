@@ -440,9 +440,11 @@ VALUES($id,$campaign,$timeline,$session,$source,$kind,'queued',$title,$summary,$
             ReignDatabase.ExecuteSql(connection, "UPDATE ambassador_postings SET last_report_day=$day,revision=revision+1,updated_ts=$ts WHERE posting_id=$id;", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> SelectCourtSessions5(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static List<Dictionary<string, object>> SelectCourtSessions5(ReignDbConnection connection,
+            Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null, bool lockForShare = false)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT * FROM court_sessions WHERE session_id=$id AND campaign_id=$campaign AND timeline_id=$timeline AND LOWER(authority)='royal' LIMIT 1;", parameters, transaction);
+            string sql = "SELECT * FROM court_sessions WHERE session_id=$id AND campaign_id=$campaign AND timeline_id=$timeline AND LOWER(authority)='royal' LIMIT 1";
+            return ReignDatabase.QuerySql(connection, sql + (lockForShare ? " FOR SHARE;" : ";"), parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectCourtSessions6(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -730,6 +732,16 @@ counter_terms_json=$counter,authoritative_receipt_json=$receipt,revision=revisio
 (campaign_id,timeline_id,matter_id,kind,severity_rank,created_day,payload_json,status)
 VALUES($campaign,$timeline,$matter,$kind,$severity,$day,$payload,'pending')
 ON CONFLICT(campaign_id,timeline_id,matter_id) DO NOTHING;", parameters, transaction);
+        }
+
+        internal static bool HasExactInternationalCourtQueueMaterial(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT matter_id FROM international_court_queue
+WHERE campaign_id=$campaign AND timeline_id=$timeline AND matter_id=$matter
+AND kind=$kind AND severity_rank=$severity AND created_day=$day AND payload_json=$payload
+AND status IN ('pending','resolved')
+FOR UPDATE;", parameters, transaction).Count == 1;
         }
 
         internal static List<Dictionary<string, object>> SelectInternationalCourtQueue(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
