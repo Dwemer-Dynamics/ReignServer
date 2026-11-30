@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -310,11 +311,14 @@ namespace ReignBetaServer
 
             bool campaignUpload = request.Method == "POST" && requestPath.Equals("/api/campaigns/import", StringComparison.OrdinalIgnoreCase)
                 && !request.ContentType.StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
+            bool ownedJusticeRequest = request.Method == "POST" && (requestPath == WorldSimulationService.OwnedJusticeHistoryAppendRoute
+                || requestPath == WorldSimulationService.OwnedArrestReclassificationRoute);
             long limit = campaignUpload ? IngressMaxCampaignUploadBytes
                 : requestPath.Equals("/api/support-bundle", StringComparison.OrdinalIgnoreCase) ? IngressMaxSupportBundleBytes
                 : requestPath == Reign.Core.Contracts.Actions.TerminalActionReportProtocol.ProposedRoute
                     ? Reign.Core.Contracts.Actions.TerminalActionReportProtocol.MaxRequestBodyBytes
-                : requestPath == DialogueService.IndividualViewInsertionRoute ? IngressMaxViewInsertionAckBytes : IngressMaxJsonBodyBytes;
+                : requestPath == DialogueService.IndividualViewInsertionRoute ? IngressMaxViewInsertionAckBytes
+                : ownedJusticeRequest ? WorldSimulationService.OwnedJusticeHistoryAppendMaxBytes : IngressMaxJsonBodyBytes;
             if (bodyLength > limit) throw new HttpIngressException(413, "Request body is too large.", requestPath, "body_limit");
             if (bodyLength == 0)
             {
@@ -374,6 +378,14 @@ namespace ReignBetaServer
                     string body = Encoding.UTF8.GetString(bodyBytes);
                     try
                     {
+                        if (ownedJusticeRequest)
+                        {
+                            using var unique = JsonDocument.Parse(bodyBytes, new JsonDocumentOptions
+                            {
+                                AllowDuplicateProperties = false,
+                                MaxDepth = 4
+                            });
+                        }
                         request.JsonBody = string.IsNullOrWhiteSpace(body) ? new Dictionary<string, object>()
                             : Json.Deserialize<Dictionary<string, object>>(body) ?? new Dictionary<string, object>();
                     }
@@ -481,14 +493,79 @@ namespace ReignBetaServer
         }
 
         internal static List<Dictionary<string, object>> ReadJsonLinesFromPath(string path)
+            => EnumerateJsonLinesFromPath(path).ToList();
+
+        // The writer lock is held through enumeration. Keep consumption local
+        // and avoid database work while visiting the file.
+        internal static IEnumerable<Dictionary<string, object>> EnumerateJsonLinesFromPath(string path)
+        {
+            if (!File.Exists(path)) yield break;
+            lock (FileLock)
+            {
+                foreach (var row in ReadJsonLineRowsLocked(path))
+                    yield return row;
+            }
+        }
+
+        internal static List<Dictionary<string, object>> ReadDialogueHistoryTail(string path, int limit)
         {
             if (!File.Exists(path))
-            {
                 return new List<Dictionary<string, object>>();
+
+            int count = Math.Max(1, limit);
+            lock (FileLock)
+            {
+                if (!CampaignFileService.IsDialogueHistoryPath(path))
+                {
+                    if (StrictJsonlHistoryIndex.TryReadPhysicalTail(path, count, out var indexed))
+                        return indexed;
+                    return ReadJsonLineRowsLocked(path).TakeLast(count).ToList();
+                }
+
+                using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return ReadTolerantDialogueHistoryTail(stream, count);
+            }
+        }
+
+        internal static List<Dictionary<string, object>> ReadTolerantDialogueHistoryTail(Stream stream, int count)
+        {
+            const int initialSuffixBytes = 16 * 1024;
+            long length = stream.Length;
+            long start = Math.Max(0L, length - initialSuffixBytes);
+            if (start > 0)
+            {
+                Span<byte> prefix = stackalloc byte[4];
+                stream.ReadExactly(prefix);
+                // StreamReader accepts older UTF-16 and UTF-32 files with a BOM.
+                // Byte offsets into those encodings cannot be treated as UTF-8.
+                if ((prefix[0] == 0xff && prefix[1] == 0xfe)
+                    || (prefix[0] == 0xfe && prefix[1] == 0xff)
+                    || (prefix[0] == 0x00 && prefix[1] == 0x00 && prefix[2] == 0xfe && prefix[3] == 0xff))
+                    start = 0;
             }
 
-            lock (FileLock)
-                return ReadJsonLineRowsLocked(path).ToList();
+            while (true)
+            {
+                stream.Position = start;
+                using var reader = new StreamReader(stream, Encoding.UTF8,
+                    detectEncodingFromByteOrderMarks: start == 0, bufferSize: 4096, leaveOpen: true);
+                // A suffix may start in the middle of a row or an encoded character.
+                if (start > 0) _ = reader.ReadLine();
+                var tail = ReadTolerantDialogueRows(reader).TakeLast(count).ToList();
+                if (start == 0 || tail.Count == count) return tail;
+                start -= Math.Min(start, length - start);
+            }
+        }
+
+        private static IEnumerable<Dictionary<string, object>> ReadTolerantDialogueRows(StreamReader reader)
+        {
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var row = CampaignFileService.ParseDialogueHistoryLine(line);
+                if (row != null) yield return row;
+            }
         }
 
         // Consume the returned sequence while holding FileLock.
@@ -498,6 +575,38 @@ namespace ReignBetaServer
             if (CampaignFileService.IsDialogueHistoryPath(path))
                 return lines.Select(CampaignFileService.ParseDialogueHistoryLine).Where(line => line != null);
             return lines.Select(line => Json.Deserialize<Dictionary<string, object>>(line));
+        }
+
+        internal static List<Dictionary<string, object>> ReadIndexedSocialEventPromptTranscript(string path, int limit)
+        {
+            if (!File.Exists(path))
+                return new List<Dictionary<string, object>>();
+
+            lock (FileLock)
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+                if (StrictJsonlHistoryIndex.TryReadSocialEventPrompt(stream, path, limit, out var indexed))
+                    return indexed;
+                // The legacy two-pass reader also stays on this file handle.
+                return DialogueService.BuildIndexedSocialEventPromptTranscript(
+                    selected => ReadSocialEventPromptRowsLocked(stream, selected), limit);
+            }
+        }
+
+        private static IEnumerable<(long Ordinal, Dictionary<string, object> Row)> ReadSocialEventPromptRowsLocked(
+            FileStream stream, HashSet<long> selected)
+        {
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
+            long ordinal = 0;
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                long physicalOrdinal = ordinal++;
+                if (selected == null || selected.Contains(physicalOrdinal))
+                    yield return (physicalOrdinal, Json.Deserialize<Dictionary<string, object>>(line));
+            }
         }
 
         internal static List<Dictionary<string, object>> ReadRecentDialogueMemoryRows(string path, int limit)
@@ -510,6 +619,8 @@ namespace ReignBetaServer
             ExceptionDispatchInfo classificationFailure = null;
             lock (FileLock)
             {
+                if (StrictJsonlHistoryIndex.TryReadRecentMemoryRows(path, limit, out var indexed))
+                    return indexed;
                 foreach (var row in ReadJsonLineRowsLocked(path))
                 {
                     long reverseOrdinal = -ordinal++;

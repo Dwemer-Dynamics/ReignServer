@@ -11,6 +11,13 @@ namespace ReignBetaServer
 {
     internal static partial class LlmProviderService
     {
+        internal const string ProviderQueueTimeoutCode = "provider_queue_timeout";
+
+        private sealed class ProviderQueueTimeoutException : TimeoutException
+        {
+            internal ProviderQueueTimeoutException() : base("Provider priority queue timed out.") { }
+        }
+
         internal sealed class ProviderState
         {
             public readonly object Gate = new object();
@@ -73,7 +80,7 @@ namespace ReignBetaServer
             if (!AcquireProviderSlot(state, interactive, queueTimeout))
             {
                 RecordProviderTimings(diagnostics, timer.ElapsedMilliseconds, 0, "queue_timeout");
-                throw new TimeoutException("Provider priority queue timed out.");
+                throw new ProviderQueueTimeoutException();
             }
             long queueMs = timer.ElapsedMilliseconds;
             var callTimer = Stopwatch.StartNew();
@@ -84,7 +91,7 @@ namespace ReignBetaServer
                 string response = contentDelta != null ? PostStreamingProviderJson(apiUrl, apiKey, requestJson, settings, contentDelta, canceled)
                     : PostJsonToLlmWithTransientRetry(
                     apiUrl, apiKey, requestJson, settings, diagnostics,
-                    correlationId, requestType, model);
+                    correlationId, requestType, model, responseKey);
                 timer.Stop();
                 lock (ProviderMiddlewareLock)
                 {

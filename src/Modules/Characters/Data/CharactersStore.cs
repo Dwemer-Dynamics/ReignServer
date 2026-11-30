@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ReignBetaServer
 {
@@ -9,7 +10,7 @@ namespace ReignBetaServer
         internal static List<Dictionary<string, object>> SelectCharacterEditorNativeCommands(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT hero_id,COUNT(*) count FROM character_editor_native_commands
-WHERE status IN ('pending','claimed','failed') GROUP BY hero_id;", parameters, transaction);
+WHERE status IN ('pending','claimed','reconciling','failed','projection_conflict') GROUP BY hero_id;", parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectCharacterEditorHeads(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -94,6 +95,20 @@ WHERE rst.subject_id=$id ORDER BY ro.world_day DESC LIMIT 500;", parameters, tra
             return ReignDatabase.QuerySql(connection, "SELECT * FROM letters WHERE sender_id=$id OR recipient_id=$id ORDER BY updated_ts DESC LIMIT 500;", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> UpdateEditorLetterStatus(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            return ReignDatabase.QuerySql(connection, @"UPDATE letters SET status=$value
+WHERE letter_id=$id AND (sender_id=$hero OR recipient_id=$hero) AND status=$expected RETURNING status;", parameters, transaction);
+        }
+
+        internal static List<Dictionary<string, object>> UpdateEditorSummaryText(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            return ReignDatabase.QuerySql(connection, @"UPDATE summaries SET summary=$value
+WHERE summary_id=$id AND owner_id=$hero AND status='active' AND summary COLLATE ""C""=$expected RETURNING summary;", parameters, transaction);
+        }
+
         internal static List<Dictionary<string, object>> SelectConceptions(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM conceptions WHERE mother_id=$id OR biological_father_id=$id OR legal_father_id=$id ORDER BY updated_ts DESC LIMIT 500;", parameters, transaction);
@@ -157,28 +172,130 @@ WHERE hero_a_id=$id OR hero_b_id=$id ORDER BY last_day DESC,updated_ts DESC LIMI
 
         internal static void InsertCharacterEditorRevisions2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
-            ReignDatabase.ExecuteSql(connection, @"INSERT INTO character_editor_revisions(revision_id,hero_id,section,description,before_json,after_json,native_changes_json,reconciliation_json,rollback_of,created_ts) VALUES($id,$hero,'rollback',$description,$before,$after,$native,'{}',$rollback,$ts);", parameters, transaction);
+            ReignDatabase.ExecuteSql(connection, @"INSERT INTO character_editor_revisions(revision_id,hero_id,section,description,before_json,after_json,native_changes_json,reconciliation_json,rollback_of,created_ts) VALUES($id,$hero,'rollback',$description,$before,$after,$native,$reconcile,$rollback,$ts);", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> SelectCharacterEditorNativeCommands4(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static void UpdateCharacterEditorRevisionReconciliation(ReignDbConnection connection, Dictionary<string, object> parameters,
+            ReignDbTransaction transaction = null)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT * FROM character_editor_native_commands WHERE status='pending' OR (status='claimed' AND claimed_ts<$stale) ORDER BY created_ts LIMIT 25;", parameters, transaction);
+            ReignDatabase.ExecuteSql(connection, "UPDATE character_editor_revisions SET reconciliation_json=$reconcile WHERE revision_id=$id;", parameters, transaction);
         }
 
-        internal static void UpdateCharacterEditorNativeCommands(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        // An old restore can omit these columns. An absent member stays compatible;
+        // a present null, partial marker or nonempty origin belongs outside legacy delivery.
+        private const string LegacyNativeEditorOriginFilter = @"
+ AND COALESCE((to_jsonb(c)->'manual_origin_timeline_id') = to_jsonb(''::text), TRUE)
+ AND COALESCE((to_jsonb(c)->'manual_origin_lineage_id') = to_jsonb(''::text), TRUE)
+ AND COALESCE((to_jsonb(c)->'manual_origin_json') = to_jsonb(''::text), TRUE)
+ AND COALESCE((to_jsonb(c)->'automatic_origin_json') = to_jsonb(''::text), TRUE)";
+
+        private static string LegacyNativeEditorDeliveryFilter(ReignDbConnection connection)
         {
-            ReignDatabase.ExecuteSql(connection, "UPDATE character_editor_native_commands SET status='claimed',claimed_ts=$ts WHERE command_id=$id;", parameters, transaction);
+            if (!WorldSimulationService.TableExists(connection, "notable_mbti_profiles"))
+                return LegacyNativeEditorOriginFilter;
+
+            string version = RelationshipsService.NotableMbtiTemplateVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return LegacyNativeEditorOriginFilter + @"
+ AND NOT (
+     c.confirmation='automatic_notable_mbti_sync'
+     AND c.command_id=('notable_mbti_native_' || c.hero_id || '_v" + version + @"')
+     AND EXISTS (
+         SELECT 1 FROM notable_mbti_profiles p WHERE p.hero_id=c.hero_id
+         AND (COALESCE(to_jsonb(p)->'startup_native_session_id' <> to_jsonb(''::text), FALSE)
+              OR LOWER(COALESCE(to_jsonb(p)->>'native_sync_status',''))='startup_direct_pending')))";
         }
+
+        internal static List<Dictionary<string, object>> ClaimCharacterEditorNativeCommands(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"WITH next AS (
+SELECT c.command_id FROM character_editor_native_commands c
+WHERE (c.status='pending' OR (c.status='claimed' AND c.claimed_ts<$stale))"
+                + LegacyNativeEditorDeliveryFilter(connection) + @"
+AND NOT EXISTS (SELECT 1 FROM character_editor_native_commands earlier
+    WHERE earlier.hero_id=c.hero_id AND earlier.status IN ('pending','claimed','reconciling')
+    AND (earlier.status='reconciling' OR (earlier.created_ts,earlier.command_id)<(c.created_ts,c.command_id)))
+ORDER BY c.created_ts,c.command_id LIMIT 25 FOR UPDATE OF c SKIP LOCKED)
+UPDATE character_editor_native_commands c SET status='claimed',claimed_ts=$ts,result_json=$claim
+FROM next WHERE c.command_id=next.command_id RETURNING c.*;", parameters);
+        }
+
+        internal static List<Dictionary<string, object>> ReadScopedManualEditorNativeQueue(ReignDbConnection connection,
+            Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"SELECT * FROM character_editor_native_commands
+WHERE manual_origin_timeline_id=$timeline AND manual_origin_lineage_id=$lineage
+  AND status IN ('pending','claimed','reconciling')
+ORDER BY created_ts,command_id;", parameters);
+
+        internal static bool PublishScopedManualEditorNativeClaim(ReignDbConnection connection,
+            Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"UPDATE character_editor_native_commands SET
+status=$status,claimed_ts=$ts,result_json=$result
+WHERE command_id=$id AND status=$previous AND claimed_ts=$previousTs AND result_json=$basis
+  AND manual_origin_timeline_id=$timeline AND manual_origin_lineage_id=$lineage
+RETURNING command_id;", parameters).Count == 1;
+
+        internal static bool HasManualEditorRevisionForHero(ReignDbConnection connection, Dictionary<string, object> parameters,
+            ReignDbTransaction transaction = null) =>
+            ReignDatabase.QuerySql(connection, "SELECT hero_id FROM character_editor_revisions WHERE hero_id=$hero LIMIT 1;",
+                parameters, transaction).Count > 0;
+
+        internal static List<Dictionary<string, object>> ReadTypedAutomaticNotableQueue(ReignDbConnection connection) =>
+            ReignDatabase.QuerySql(connection, @"SELECT c.* FROM character_editor_native_commands c
+JOIN notable_mbti_profiles p ON p.hero_id=c.hero_id AND p.native_action_id=c.command_id
+WHERE c.automatic_origin_json<>'' AND c.status IN ('pending','claimed','reconciling')
+ORDER BY c.created_ts,c.command_id;");
+
+        internal static Dictionary<string, object> LockTypedAutomaticNotableCommand(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction) =>
+            ReignDatabase.QuerySql(connection, "SELECT * FROM character_editor_native_commands WHERE command_id=$id FOR UPDATE;",
+                parameters, transaction).SingleOrDefault();
+
+        internal static bool PublishTypedAutomaticNotableClaim(ReignDbConnection connection, Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"UPDATE character_editor_native_commands SET
+status=$status,claimed_ts=$ts,result_json=$result
+WHERE command_id=$id AND status=$previous AND claimed_ts=$previousTs AND result_json=$basis AND automatic_origin_json=$origin
+RETURNING command_id;", parameters).Count == 1;
+
+        internal static bool CompleteTypedAutomaticNotableCommand(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction) =>
+            ReignDatabase.QuerySql(connection, @"UPDATE character_editor_native_commands SET
+status=$status,resolved_ts=$ts WHERE command_id=$id AND status='reconciling'
+AND result_json=$basis AND automatic_origin_json=$origin RETURNING command_id;", parameters, transaction).Count == 1;
+
+        internal static List<Dictionary<string, object>> ReadCharacterEditorNativeReconciliations(ReignDbConnection connection) =>
+            ReignDatabase.QuerySql(connection, @"SELECT c.* FROM character_editor_native_commands c
+ WHERE c.status='reconciling'" + LegacyNativeEditorDeliveryFilter(connection) + " ORDER BY c.created_ts,c.command_id;");
+
+        internal static Dictionary<string, object> ReadLegacyNativeEditorCommandForReport(ReignDbConnection connection,
+            Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"SELECT c.* FROM character_editor_native_commands c
+ WHERE c.command_id=$id" + LegacyNativeEditorDeliveryFilter(connection) + " LIMIT 1;", parameters).SingleOrDefault();
 
         internal static List<Dictionary<string, object>> SelectCharacterEditorNativeCommands5(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM character_editor_native_commands WHERE command_id=$id LIMIT 1;", parameters, transaction);
         }
 
-        internal static void UpdateCharacterEditorNativeCommands2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static List<Dictionary<string, object>> ReadEditorNativeCommandsForRevision(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction) =>
+            ReignDatabase.QuerySql(connection, @"SELECT * FROM character_editor_native_commands
+WHERE revision_id=$revision AND hero_id=$hero FOR UPDATE;", parameters, transaction);
+
+        internal static bool StampManualEditorCommandOrigin(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
         {
-            ReignDatabase.ExecuteSql(connection, @"UPDATE character_editor_native_commands SET
-status=$status,resolved_ts=$ts,result_json=$result WHERE command_id=$id;", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"UPDATE character_editor_native_commands SET
+manual_origin_timeline_id=$timeline,manual_origin_lineage_id=$lineage,manual_origin_json=$origin
+WHERE command_id=$id AND revision_id=$revision AND hero_id=$hero AND status='pending'
+  AND manual_origin_timeline_id='' AND manual_origin_lineage_id='' AND manual_origin_json=''
+RETURNING command_id;", parameters, transaction).Count == 1;
+        }
+
+        internal static bool TransitionCharacterEditorNativeCommand(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"UPDATE character_editor_native_commands SET
+status=$status,resolved_ts=$ts,result_json=$result WHERE command_id=$id AND status=$previous AND result_json=$basis
+RETURNING command_id;", parameters).Count == 1;
         }
 
         internal static void UpdateNotableMbtiProfiles(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -186,7 +303,8 @@ status=$status,resolved_ts=$ts,result_json=$result WHERE command_id=$id;", param
             ReignDatabase.ExecuteSql(connection, @"UPDATE notable_mbti_profiles SET
 native_sync_status='synchronized',native_action_id='',
 last_native_observed_json=$observed,updated_ts=$ts
-WHERE hero_id=$hero;", parameters, transaction);
+WHERE hero_id=$hero AND native_action_id=$action
+AND native_sync_status IN ('pending','claimed','awaiting_confirmation');", parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectEditorHistorySources(ReignDbConnection connection, Dictionary<string, object> parameters)
@@ -284,7 +402,7 @@ compatibility_status,source_event_id,world_day,known_by_json,first_ts,last_ts,pa
 VALUES($id,$owner,'life_transition',$topic,$text,$id,'active',1,1,'source_backed_life_transition',
 'verified_source_projection',$source,$day,$known,$ts,$ts,$payload)
 ON CONFLICT(owner_id,normalized_key) DO UPDATE SET text=$text,payload_json=$payload,last_ts=$ts
-WHERE dynamic_characteristics.payload_json<>excluded.payload_json;", parameters, transaction);
+WHERE dynamic_characteristics.payload_json<>excluded.payload_json;", parameters, transaction, skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> SelectConversationNegotiationTurns(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -323,12 +441,12 @@ OR (k.audience_type='kingdom' AND k.audience_id=$kingdom))) ORDER BY e.world_day
         {
             ReignDatabase.ExecuteSql(connection, @"UPDATE dynamic_characteristics SET status='source_unavailable'
 WHERE owner_id=$owner AND category='life_transition' AND status IS DISTINCT FROM 'source_unavailable'
-AND characteristic_id NOT IN (SELECT jsonb_array_elements_text(CAST($observed AS jsonb)));", parameters, transaction);
+AND characteristic_id NOT IN (SELECT jsonb_array_elements_text(CAST($observed AS jsonb)));", parameters, transaction, skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static void UpdateDynamicCharacteristics2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
-            ReignDatabase.ExecuteSql(connection, "UPDATE dynamic_characteristics SET status=$status WHERE characteristic_id=$id AND status IS DISTINCT FROM $status;", parameters, transaction);
+            ReignDatabase.ExecuteSql(connection, "UPDATE dynamic_characteristics SET status=$status WHERE characteristic_id=$id AND status IS DISTINCT FROM $status;", parameters, transaction, skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> SelectDynamicCharacteristics2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

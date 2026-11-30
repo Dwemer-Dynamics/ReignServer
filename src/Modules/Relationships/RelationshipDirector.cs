@@ -367,7 +367,7 @@ namespace ReignBetaServer
                     "hero_id,revision_token,latest_revision_id,updated_ts",
                     ""),
                 ["character_editor_native_commands"] = (
-                    "command_id,revision_id,hero_id,status,changes_json,inverse_json,dangerous,confirmation,created_ts,claimed_ts,resolved_ts,result_json",
+                    "command_id,revision_id,hero_id,status,changes_json,inverse_json,dangerous,confirmation,created_ts,claimed_ts,resolved_ts,result_json,manual_origin_timeline_id,manual_origin_lineage_id,manual_origin_json,automatic_origin_json",
                     "idx_editor_native_commands_status"),
                 ["character_editor_reconciliation"] = (
                     "job_id,revision_id,hero_id,section,status,summary,result_json,created_ts,updated_ts",
@@ -376,7 +376,7 @@ namespace ReignBetaServer
                     "revision_id,hero_id,section,description,before_json,after_json,native_changes_json,reconciliation_json,rollback_of,created_ts",
                     "idx_editor_revisions_hero"),
                 ["notable_mbti_profiles"] = (
-                    "hero_id,mbti_type,title,description,foundation_json,percentages_json,native_traits_json,source,template_version,first_observed_day,native_sync_status,native_action_id,native_action_created_day,last_native_observed_json,last_native_observed_day,updated_ts",
+                    "hero_id,mbti_type,title,description,foundation_json,percentages_json,native_traits_json,source,template_version,first_observed_day,native_sync_status,native_action_id,native_action_created_day,last_native_observed_json,last_native_observed_day,updated_ts,startup_native_session_id",
                     "idx_notable_mbti_type,idx_notable_mbti_sync"),
                 ["relationship_fling_encounters"] = (
                     "encounter_id,campaign_id,timeline_id,world_day,pair_key,hero_a_id,hero_b_id,location_kind,location_id,same_sex,short_affair,fixed_discovery_chance,fixed_discovery_roll,fixed_discovered,pregnancy_discovery_chance,pregnancy_discovery_roll,pregnancy_discovered,discovery_applied,rumor_id,conception_attempt_id,conception_id,conception_chance,conception_roll,conceived,conception_action_id,status,payload_json,created_ts,updated_ts",
@@ -447,11 +447,9 @@ namespace ReignBetaServer
             double age = ReadDouble(mother, "age", 0d);
             string text = ReadFirstString(payload, "actionText", "npcReply", "playerText", "text", "description");
             bool verified = ReadBool(payload, "verifiedAct", false) || IsExplicitConceptionCapablePlayerText(text);
-            bool eligible = verified && !string.IsNullOrWhiteSpace(motherId) && !string.IsNullOrWhiteSpace(fatherId)
-                && age >= 18d && age <= 45d && !ReadBool(mother, "isPregnant", false)
+            bool showWarning = verified && !string.IsNullOrWhiteSpace(motherId) && !string.IsNullOrWhiteSpace(fatherId)
+                && motherId != fatherId && age >= 18d && age <= 45d
                 && ReadBool(payload, "coLocated", true) && ReadBool(payload, "completed", true);
-            double chance = eligible ? PlayerConceptionChance(age) : 0d;
-            double day = ReadDouble(payload, "worldDay", 0d);
 
             // A preview is deliberately stateless: displaying the choice must never
             // consume a deterministic roll or create a conception record.
@@ -459,11 +457,17 @@ namespace ReignBetaServer
             {
                 return new Dictionary<string, object> {
                     ["ok"] = true,["attemptId"] = attemptId,["decision"] = decision,
-                    ["verified"] = verified,["eligible"] = eligible,["chance"] = chance,
+                    // Legacy clients use eligible to decide whether to show the
+                    // popup. Preview chance is the nominal age-based probability.
+                    ["verified"] = verified,["showWarning"] = showWarning,["eligible"] = showWarning,
+                    ["chance"] = showWarning ? PlayerConceptionChance(age) : 0d,
                     ["roll"] = -1d,["rollPerformed"] = false,["success"] = false,["cancelled"] = false
                 };
             }
 
+            bool eligible = showWarning && !ReadBool(mother, "isPregnant", false);
+            double chance = eligible ? PlayerConceptionChance(age) : 0d;
+            double day = ReadDouble(payload, "worldDay", 0d);
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             using (ReignDbTransaction transaction = connection.BeginTransaction(System.Data.IsolationLevel.ReadCommitted))
             {
@@ -587,45 +591,140 @@ namespace ReignBetaServer
 
         internal static Dictionary<string, object> FamilyConceptionReportApi(Dictionary<string, object> payload)
         {
-            payload = payload ?? new Dictionary<string, object>();
-            string campaignId = ReadString(payload, "campaignId", "default");
-            string id = ReadFirstString(payload, "conceptionId", "id");
+            payload ??= new Dictionary<string, object>();
+            string campaign = ReadString(payload, "campaignId", "default");
+            string conception = ReadFirstString(payload, "conceptionId", "id");
             string status = ReadString(payload, "status", "active");
-            using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
+            string child = ReadFirstString(payload, "childId", "childHeroStringId");
+            string requestedTimeline = ReadString(payload, "timelineId", "");
+            bool nativeObservation = ReadString(payload, "contextSource", "").StartsWith("bannerlord_native", StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(conception) || status == "born" && child.Length == 0 && !nativeObservation)
+                return TestDict("ok", false, "error", "The birth report does not identify its observed outcome.");
+
+            // Profile reads take the file lock. Sample before taking the SQL mutation lock.
+            string reportedBiological = ReadString(payload, "biologicalFatherId", "");
+            string reportedLegal = ReadString(payload, "legalFatherId", "");
+            double? concealChance = status == "born" && child.Length != 0
+                && !reportedLegal.Equals(reportedBiological, StringComparison.OrdinalIgnoreCase)
+                ? ConcealmentChance(LoadDirectorHeroProfile(campaign, ReadString(payload, "motherId", ""), null))
+                : null;
+            using var timelineScope = WorldSimulationService.EnterWorldHistoryTimelineScope(campaign);
+            using var connection = ReignDatabase.OpenCampaignConnection(campaign);
+            EnsureRelationshipDirectorSchema(connection);
+            using var transaction = connection.BeginTransaction();
+            AcquirePostgreSqlTransactionMutationLock(connection, transaction);
+            string activeTimeline = WorldSimulationService.ActiveWorldHistoryTimeline(connection);
+            bool typed = payload.TryGetValue("sharedActivityGeneration", out object expected);
+            if ((typed || requestedTimeline.Length > 0) && requestedTimeline != activeTimeline
+                || typed && !DialogueService.ExactSharedActivityGenerationMatches(connection, expected))
+                return TestDict("ok", false, "error", "The conception report belongs to a different save.");
+
+            var key = TestDict("id", conception);
+            var row = RelationshipsStore.SelectConceptions3(connection, key, transaction).SingleOrDefault();
+            string serialized = Json.Serialize(payload);
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (row == null && nativeObservation && requestedTimeline == activeTimeline)
             {
-                EnsureRelationshipDirectorSchema(connection);
-                // Native observations also report births, but never enter the server conception scheduler.
-                if (ReadString(payload, "contextSource", "").StartsWith("bannerlord_native", StringComparison.Ordinal)
-                    && ReadString(payload, "timelineId", "") == WorldSimulationService.ActiveWorldHistoryTimeline(connection))
-                    RelationshipsStore.InsertOrIgnoreConceptions(connection, TestDict("id", id, "mother", ReadString(payload, "motherId", ""), "father", ReadString(payload, "biologicalFatherId", ""),
-                            "legal", ReadString(payload, "legalFatherId", ""), "start", ReadDouble(payload, "conceptionDay", 0),
-                            "due", ReadDouble(payload, "dueDay", 0), "status", status, "payload", Json.Serialize(payload), "ts", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-                RelationshipsStore.UpdateConceptions5(connection, new Dictionary<string, object>
+                RelationshipsStore.InsertOrIgnoreConceptions(connection, TestDict("id", conception, "mother", ReadString(payload, "motherId", ""),
+                    "father", ReadString(payload, "biologicalFatherId", ""), "legal", ReadString(payload, "legalFatherId", ""),
+                    "start", ReadDouble(payload, "conceptionDay", 0), "due", ReadDouble(payload, "dueDay", 0),
+                    "status", "active", "payload", serialized, "ts", now), transaction);
+                row = RelationshipsStore.SelectConceptions3(connection, key, transaction).SingleOrDefault();
+            }
+            if (row == null)
+                return TestDict("ok", false, "error", "The reported conception was not recorded.");
+
+            bool alreadyBorn = ReadString(row, "status", "") == "born";
+            string recordedChild = ReadString(row, "child_id", "");
+            if (alreadyBorn && (status != "born" || recordedChild != child))
+                return TestDict("ok", false, "error", "A recorded birth cannot be replaced by another outcome.");
+            if (status == "born")
+            {
+                if (!ReportBirthParentage(connection, transaction, row, payload, child, now, concealChance, out bool insertedParentage))
+                    return TestDict("ok", false, "error", "The observed birth conflicts with recorded parentage.");
+                if (alreadyBorn && !insertedParentage)
                 {
-                    ["status"] = status,["child"] = ReadFirstString(payload,"childId","childHeroStringId"),["payload"] = Json.Serialize(payload),["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),["id"] = id
-                });
-                if (status == "born")
-                {
-                    Dictionary<string, object> row = RelationshipsStore.SelectConceptions3(connection, new Dictionary<string, object>{{"id",id}}).FirstOrDefault();
-                    string child = ReadFirstString(payload,"childId","childHeroStringId");
-                    if (row != null && !string.IsNullOrWhiteSpace(child))
-                    {
-                        bool illegitimate = ReadBool(payload,"isIllegitimate",false) || !ReadString(row,"legal_father_id","").Equals(ReadString(row,"biological_father_id",""),StringComparison.OrdinalIgnoreCase);
-                        RelationshipsStore.UpsertParentage(connection, new Dictionary<string, object>{{"child",child},{"mother",ReadString(row,"mother_id","")},{"bio",ReadString(row,"biological_father_id","")},{"legal",ReadString(row,"legal_father_id","")},{"illegitimate",illegitimate?1:0},{"revealed",ReadBool(payload,"fatherExposed",false)?1:0},{"conception",id},{"payload",Json.Serialize(payload)},{"ts",DateTimeOffset.UtcNow.ToUnixTimeSeconds()}});
-                        if (illegitimate && !ReadString(row,"legal_father_id","").Equals(ReadString(row,"biological_father_id",""),StringComparison.OrdinalIgnoreCase))
-                        {
-                            Dictionary<string, object> motherProfile=LoadDirectorHeroProfile(campaignId,ReadString(row,"mother_id",""),null);
-                            double concealChance=ConcealmentChance(motherProfile);
-                            double concealRoll=StableUnit(id+"|conceal_parentage");
-                            if(concealRoll>concealChance)
-                            {
-                                RelationshipsStore.InsertDirectorOutbox(connection, new Dictionary<string, object>{{"id","outbox_"+Guid.NewGuid().ToString("N")},{"day",ReadDouble(payload,"worldDay",0d)},{"subjects",Json.Serialize(new[]{child,ReadString(row,"mother_id",""),ReadString(row,"biological_father_id","")})},{"payload",Json.Serialize(new Dictionary<string, object>{{"childId",child},{"motherId",ReadString(row,"mother_id","")},{"biologicalFatherId",ReadString(row,"biological_father_id","")},{"legalFatherId",ReadString(row,"legal_father_id","")},{"concealChance",concealChance},{"concealRoll",concealRoll}})},{"ts",DateTimeOffset.UtcNow.ToUnixTimeSeconds()}});
-                            }
-                        }
-                    }
+                    transaction.Commit();
+                    return ConceptionReportReceipt(campaign, activeTimeline, conception, status, child, payload, true);
                 }
             }
-            return new Dictionary<string, object>{{"ok",true},{"conceptionId",id},{"status",status}};
+            RelationshipsStore.UpdateConceptions5(connection,
+                TestDict("status", status, "child", child, "payload", serialized, "ts", now, "id", conception), transaction);
+            transaction.Commit();
+            return ConceptionReportReceipt(campaign, activeTimeline, conception, status, child, payload, false);
+        }
+
+        private static Dictionary<string, object> ConceptionReportReceipt(string campaign, string timeline, string conception,
+            string status, string child, Dictionary<string, object> payload, bool idempotent)
+        {
+            var result = TestDict("ok", true, "campaignId", campaign, "timelineId", timeline,
+                "conceptionId", conception, "status", status, "childId", child);
+            if (idempotent) result["idempotent"] = true;
+            if (payload.TryGetValue("sharedActivityGeneration", out object expected) && expected is string generation)
+                result["sharedActivityGeneration"] = generation;
+            return result;
+        }
+
+        private static bool ReportBirthParentage(ReignDbConnection connection, ReignDbTransaction transaction,
+            Dictionary<string, object> conception, Dictionary<string, object> payload, string child, long now,
+            double? concealChance, out bool inserted)
+        {
+            inserted = false;
+            string mother = ReadString(conception, "mother_id", "");
+            string biological = ReadString(conception, "biological_father_id", "");
+            string intendedLegal = ReadString(conception, "legal_father_id", "");
+            string legal = ReadString(payload, "legalFatherId", "");
+            string conceptionId = ReadString(conception, "conception_id", "");
+            if (mother.Length == 0 || mother != ReadString(payload, "motherId", "")
+                || biological != ReadString(payload, "biologicalFatherId", ""))
+                return false;
+            if (payload.TryGetValue("intendedLegalFatherId", out object intent)
+                && (intent is not string recordedIntent || recordedIntent != intendedLegal)) return false;
+            bool observedFallback = legal != intendedLegal;
+            if (observedFallback && (!payload.ContainsKey("sharedActivityGeneration")
+                || ReadString(payload, "contextSource", "") != "reign_managed" || legal != biological))
+                return false;
+            if (child.Length == 0) return !observedFallback; // A native delivery without a surviving child has no parentage row.
+
+            var prior = RelationshipsStore.SelectParentage(connection, TestDict("child", child), transaction).SingleOrDefault();
+            if (prior != null)
+                return ReadString(prior, "conception_id", "") == conceptionId && ReadString(prior, "mother_id", "") == mother
+                    && ReadString(prior, "biological_father_id", "") == biological && ReadString(prior, "legal_father_id", "") == legal;
+            if (observedFallback && intent is not string
+                && !MatchesLegacyManagedFallback(conception, conceptionId, mother, biological)) return false;
+
+            bool differentFather = !legal.Equals(biological, StringComparison.OrdinalIgnoreCase);
+            bool illegitimate = ReadBool(payload, "isIllegitimate", false)
+                || !intendedLegal.Equals(biological, StringComparison.OrdinalIgnoreCase);
+            if (!RelationshipsStore.TryInsertBirthParentage(connection, TestDict("child", child, "mother", mother, "bio", biological,
+                    "legal", legal, "illegitimate", illegitimate ? 1 : 0, "revealed", ReadBool(payload, "fatherExposed", false) ? 1 : 0,
+                    "conception", conceptionId, "payload", Json.Serialize(payload), "ts", now), transaction))
+                return false;
+            inserted = true;
+            if (!illegitimate || !differentFather) return true;
+            if (!concealChance.HasValue) return false;
+
+            double chance = concealChance.Value;
+            double roll = StableUnit(conceptionId + "|conceal_parentage");
+            if (roll <= chance) return true;
+            string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Json.Serialize(new[] { conceptionId, child }))));
+            RelationshipsStore.InsertDirectorOutbox(connection, TestDict("id", "parentage_" + identity,
+                "day", ReadDouble(payload, "worldDay", 0d), "subjects", Json.Serialize(new[] { child, mother, biological }),
+                "payload", Json.Serialize(TestDict("childId", child, "motherId", mother, "biologicalFatherId", biological,
+                    "legalFatherId", legal, "concealChance", chance, "concealRoll", roll)), "ts", now), transaction);
+            return true;
+        }
+
+        private static bool MatchesLegacyManagedFallback(Dictionary<string, object> conception, string id, string mother, string biological)
+        {
+            if (ReadString(conception, "status", "") != "active") return false;
+            var activation = TryParseStrictJsonObject(ReadString(conception, "payload_json", ""));
+            return ReadString(activation, "contextSource", "") == "reign_managed"
+                && ReadString(activation, "status", "") == "active"
+                && ReadString(activation, "conceptionId", "") == id
+                && ReadString(activation, "motherId", "") == mother
+                && ReadString(activation, "biologicalFatherId", "") == biological
+                && ReadString(activation, "legalFatherId", "") == biological;
         }
 
         internal static Dictionary<string, object> FamilyParentageRevealApi(Dictionary<string, object> payload)
@@ -972,26 +1071,88 @@ namespace ReignBetaServer
             }, transaction);
         }
 
+        private static Dictionary<string, object> ReadRelationshipDirectorOwner(Dictionary<string, object> payload)
+        {
+            if (payload == null || !payload.TryGetValue("ownership", out object raw)
+                || !(raw is Dictionary<string, object> scope)
+                || !scope.TryGetValue("campaignId", out object campaignValue) || !(campaignValue is string campaign)
+                || string.IsNullOrWhiteSpace(campaign) || !payload.TryGetValue("campaignId", out object envelope)
+                || !(envelope is string outerCampaign) || outerCampaign != campaign
+                || !scope.TryGetValue("timelineId", out object timelineValue) || !(timelineValue is string timeline)
+                || string.IsNullOrWhiteSpace(timeline)
+                || !scope.TryGetValue("sharedActivityGeneration", out object generation) || !(generation is string))
+                return null;
+            return TestDict("campaignId", campaign, "timelineId", timeline, "sharedActivityGeneration", generation);
+        }
+
+        private static Dictionary<string, object> RelationshipDirectorOwnerError() =>
+            TestDict("ok", false, "error", "The relationship director save owner did not match.");
+
+        private static bool RelationshipDirectorTimelineMatches(Dictionary<string, object> actionPayload, string timeline) =>
+            actionPayload != null && (!actionPayload.TryGetValue("timelineId", out object tagged)
+                || tagged is string rowTimeline && rowTimeline == timeline);
+
         internal static Dictionary<string, object> RelationshipDirectorPollActionsApi(Dictionary<string, object> payload)
         {
-            string campaignId = ReadString(payload, "campaignId", "default");
-            using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
-            using (ReignDbTransaction transaction = connection.BeginTransaction())
-            {
-                EnsureRelationshipDirectorSchema(connection);
-                long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                long stale = ts - 300;
-                List<Dictionary<string, object>> rows = RelationshipsStore.SelectRelationshipDirectorActions10(connection, new Dictionary<string, object> { ["stale"] = stale });
-                foreach (Dictionary<string, object> row in rows)
-                {
-                    RelationshipsStore.UpdateRelationshipDirectorActions11(connection, new Dictionary<string, object> { ["ts"] = ts, ["id"] = ReadString(row, "director_action_id", "") });
-                    row["payload"] = TryParseJsonObject(ReadString(row, "payload_json", "{}"))
-                        ?? new Dictionary<string, object>();
-                }
+            bool typed = payload?.ContainsKey("ownership") == true;
+            var owner = typed ? ReadRelationshipDirectorOwner(payload) : null;
+            if (typed && owner == null) return RelationshipDirectorOwnerError();
 
-                transaction.Commit();
-                return new Dictionary<string, object> { ["ok"] = true, ["actions"] = rows };
+            string campaign = typed ? (string)owner["campaignId"] : ReadString(payload, "campaignId", "default");
+            string timeline = typed ? (string)owner["timelineId"] : "";
+            using var timelineScope = typed ? WorldSimulationService.EnterWorldHistoryTimelineScope(campaign) : null;
+            using var connection = typed
+                ? ReignPostgreSqlStorage.TryOpenRegisteredCampaignConnection(campaign, trackCampaignMutations: true)
+                : ReignDatabase.OpenCampaignConnection(campaign);
+            if (connection == null) return RelationshipDirectorOwnerError();
+            using var transaction = connection.BeginTransaction();
+            if (typed)
+            {
+                AcquirePostgreSqlTransactionMutationLock(connection, transaction);
+                if (!WorldSimulationService.NoticeAcknowledgementOwnerMatches(connection, transaction, owner, campaign, timeline))
+                    return RelationshipDirectorOwnerError();
+                if (!WorldSimulationService.TableExists(connection, "relationship_director_actions"))
+                    return TestDict("ok", true, "actions", new List<Dictionary<string, object>>(), "ownership", owner);
             }
+            else
+                EnsureRelationshipDirectorSchema(connection);
+
+            long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var candidates = new List<Dictionary<string, object>>();
+            const int limit = 50;
+            int offset = 0;
+            while (candidates.Count < limit)
+            {
+                var page = RelationshipsStore.SelectRelationshipDirectorActions10(connection,
+                    TestDict("stale", ts - 300, "offset", offset), transaction);
+                foreach (var row in page)
+                {
+                    string json = ReadString(row, "payload_json", "{}");
+                    var actionPayload = typed ? TryParseStrictJsonObject(json)
+                        : TryParseJsonObject(json) ?? new Dictionary<string, object>();
+                    string id = ReadString(row, "director_action_id", "");
+                    if (typed && (string.IsNullOrWhiteSpace(id) || IsRelationshipNativeTargetId(id)
+                        || !RelationshipDirectorTimelineMatches(actionPayload, timeline))) continue;
+                    row["payload"] = actionPayload;
+                    candidates.Add(row);
+                    if (candidates.Count == limit) break;
+                }
+                if (!typed || page.Count < limit) break;
+                offset += page.Count;
+            }
+
+            var rows = new List<Dictionary<string, object>>(candidates.Count);
+            foreach (var row in candidates)
+            {
+                if (RelationshipsStore.TryClaimRelationshipDirectorAction(connection,
+                    TestDict("ts", ts, "stale", ts - 300, "id", ReadString(row, "director_action_id", "")), transaction))
+                    rows.Add(row);
+            }
+            transaction.Commit();
+            var result = TestDict("ok", true, "actions", rows);
+            if (typed) result["ownership"] = owner;
+            return result;
         }
+
     }
 }

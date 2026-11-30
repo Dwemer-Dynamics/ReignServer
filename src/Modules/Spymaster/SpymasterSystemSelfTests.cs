@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using ReignShared.Spymaster;
 
@@ -202,6 +203,27 @@ namespace ReignBetaServer
                         {
                             ["campaign"] = activationCampaign, ["timeline"] = activationTimeline, ["agent"] = activationAgent
                         });
+                    // Recreate a pre-v4 fixture schema around the existing assignment.
+                    ReignDatabase.ExecuteSql(connection, "DROP TABLE foreign_agent_disruption_receipts;");
+                    ReignDatabase.ExecuteSql(connection, "ALTER TABLE foreign_agent_assignments DROP COLUMN assignment_id;");
+                    ReignDatabase.ExecuteSql(connection, "UPDATE schema_meta SET value=$value WHERE key=$key;",
+                        new Dictionary<string, object>
+                        {
+                            ["key"] = PersistenceService.CampaignMigrationVersionKey,
+                            ["value"] = PersistenceService.CorrespondenceArrivalHistoryMigrationVersion.ToString(CultureInfo.InvariantCulture)
+                        });
+                }
+                using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign))
+                {
+                    var migrated = SpymasterStore.SelectForeignAgentAssignments5(connection, new Dictionary<string, object>
+                    {
+                        ["campaign"] = activationCampaign, ["timeline"] = activationTimeline
+                    }).Single();
+                    add("agent_occurrence_migration_preserves_existing_assignment",
+                        ReadString(migrated, "agent_hero_id", "") == activationAgent
+                        && ReadString(migrated, "status", "") == "active"
+                        && ReadString(migrated, "assignment_id", "missing") == "",
+                        "Opening an older campaign upgrades its real assignment table without replacing its existing rows.", null);
                 }
 
                 Func<double, double, double, double, Dictionary<string, object>> tickAt =
@@ -303,10 +325,14 @@ namespace ReignBetaServer
                             ["timeline"] = activationTimeline, ["agent"] = activationAgent
                         });
                 }
-                Dictionary<string, object> controlledTick = SpymasterAgentsTickApi(new Dictionary<string, object>
+                string generation;
+                using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign))
+                    generation = ReadString(DialogueService.ReadMemoryPrecisionState(connection), "restore_generation", "");
+                var controlledPayload = new Dictionary<string, object>
                 {
                     ["campaignId"] = activationCampaign, ["timelineId"] = activationTimeline,
                     ["worldDay"] = 14d, ["playerKingdomId"] = "player_kingdom", ["playerRulerId"] = "player_ruler",
+                    ["restoreGeneration"] = generation,
                     ["candidates"] = new List<object>(),
                     ["enemyKingdoms"] = new List<object>
                     {
@@ -317,7 +343,38 @@ namespace ReignBetaServer
                         ["confirmation"] = "force one Reign Spymaster foreign-agent action on disposable save",
                         ["runId"] = "self-test", ["agentHeroId"] = activationAgent, ["unitRoll"] = 0d
                     }
-                });
+                };
+                var disruptionScope = new Dictionary<string, object>
+                {
+                    ["campaign"] = activationCampaign, ["timeline"] = activationTimeline
+                };
+                bool schedulingRejected = false;
+                List<Dictionary<string, object>> cancelledReceipts;
+                Dictionary<string, object> cancelledAssignment;
+                using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign))
+                    SpymasterSelfTestStore.SetDisruptionScheduleFailure(connection, true);
+                try
+                {
+                    SpymasterAgentsTickForClientApi(controlledPayload);
+                }
+                catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.CheckViolation
+                    && ex.ConstraintName == "foreign_agent_disruption_fixture_schedule")
+                {
+                    schedulingRejected = true;
+                }
+                finally
+                {
+                    using ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign);
+                    SpymasterSelfTestStore.SetDisruptionScheduleFailure(connection, false);
+                    cancelledReceipts = SpymasterSelfTestStore.ReadDisruptionReceipts(connection, disruptionScope);
+                    cancelledAssignment = SpymasterStore.SelectForeignAgentAssignments5(connection, disruptionScope).Single();
+                }
+                add("agent_disruption_receipt_rolls_back_with_schedule",
+                    schedulingRejected && cancelledReceipts.Count == 0
+                    && ReadDouble(cancelledAssignment, "next_action_day", -1d) == 13.75d,
+                    "If the production scheduling write fails, the preceding issuance insert rolls back and the action stays due.", null);
+
+                Dictionary<string, object> controlledTick = SpymasterAgentsTickForClientApi(controlledPayload);
                 Dictionary<string, object> controlledReceipt = ReadDictionary(controlledTick, "controlledAgentAction");
                 add("agent_action_exact_one_shot_control",
                     ReadBool(controlledReceipt, "consumed", false)
@@ -327,6 +384,180 @@ namespace ReignBetaServer
                     && ReadDictionaryList(controlledTick, "actions").Count == 1,
                     "The guarded exact-agent control crosses the real 58% action branch once and reports both production and applied rolls.",
                     controlledTick);
+
+                var initiallyActive = ReadDictionaryList(controlledTick, "agents").Single();
+                string occurrence = ReadString(initiallyActive, "assignmentId", "");
+                var issuedAction = ReadDictionaryList(controlledTick, "actions").Single();
+                // Model losing the first reply by issuing the same tick with a fresh body.
+                var retryPayload = new Dictionary<string, object>(controlledPayload);
+                retryPayload.Remove("_controlledAgentActionReceipt");
+                var retried = SpymasterAgentsTickForClientApi(retryPayload);
+                var stale = SpymasterAgentsTickForClientApi(new Dictionary<string, object>(retryPayload)
+                    { ["restoreGeneration"] = generation + "_stale" });
+                List<Dictionary<string, object>> issuedReceipts;
+                Dictionary<string, object> advancedAssignment;
+                using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign))
+                {
+                    issuedReceipts = SpymasterSelfTestStore.ReadDisruptionReceipts(connection, disruptionScope);
+                    advancedAssignment = SpymasterStore.SelectForeignAgentAssignments5(connection, disruptionScope).Single();
+                }
+                var issuance = issuedReceipts.SingleOrDefault();
+                add("agent_disruption_receipt_binds_original_window_and_payload",
+                    ReadString(issuance, "timeline_id", "") == activationTimeline
+                    && ReadString(issuance, "restore_generation", "<missing>") == generation
+                    && ReadString(issuance, "action_id", "") == ReadString(issuedAction, "actionId", "")
+                    && ReadString(issuance, "assignment_id", "") == occurrence
+                    && ReadDouble(issuance, "scheduled_due_day", -1d) == 13.75d
+                    && ReadDouble(issuance, "issued_day", -1d) == 14d
+                    && ReadDouble(issuance, "expires_day", -1d) == 14f + (float)ReadDouble(issuedAction, "durationDays", -1d)
+                    && ReadString(issuance, "action_json", "") == Json.Serialize(issuedAction)
+                    && ReadDouble(advancedAssignment, "next_action_day", -1d) > 14d,
+                    "One immutable receipt stores the typed action, assignment, generation and native expiry before advancing the schedule.", issuance);
+                add("agent_disruption_retry_keeps_receipt_without_redelivery",
+                    ReadBool(retried, "ok", false) && ReadDictionaryList(retried, "actions").Count == 0
+                    && ReadString(stale, "error", "") == "assignment_scope_changed" && issuedReceipts.Count == 1,
+                    "Losing a reply leaves durable issuance evidence but does not redeliver on retry or accept a stale generation.", null);
+                var replayPayload = new Dictionary<string, object>(retryPayload)
+                {
+                    ["disruptionReplay"] = ForeignAgentDisruptionReplaySchema,
+                    ["worldDay"] = 14.25d
+                };
+                replayPayload.Remove("controlledAgentAction");
+                var delayed = SpymasterAgentsTickForClientApi(replayPayload);
+                var delayedAction = ReadDictionaryList(delayed, "actions").SingleOrDefault();
+                var wrongGeneration = SpymasterAgentsTickForClientApi(new Dictionary<string, object>(replayPayload)
+                    { ["restoreGeneration"] = generation + "_stale" });
+                add("agent_disruption_opt_in_replays_original_window_once_per_reply",
+                    ReadString(delayed, "disruptionReplay", "") == ForeignAgentDisruptionReplaySchema
+                    && ReadString(delayedAction, "actionId", "") == ReadString(issuedAction, "actionId", "")
+                    && ReadString(delayedAction, "assignmentId", "") == occurrence
+                    && ReadDouble(delayedAction, "issuedDay", -1d) == 14d
+                    && ReadDouble(delayedAction, "expiresDay", -1d) == ReadDouble(issuance, "expires_day", -2d)
+                    && ReadString(wrongGeneration, "error", "") == "assignment_scope_changed",
+                    "An eligible replay returns the original committed identity and timing. A different restore generation is rejected.", null);
+                using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(activationCampaign))
+                using (var transaction = connection.BeginTransaction())
+                {
+                    var activeAtExpiry = SpymasterStore.SelectForeignAgentAssignments5(connection, disruptionScope, transaction);
+                    var expired = ReadUnexpiredForeignAgentDisruptions(connection, transaction, activationCampaign, activationTimeline,
+                        generation, ReadDouble(issuance, "expires_day", -1d), activeAtExpiry,
+                        ReadDictionaryList(replayPayload, "enemyKingdoms"), "player_kingdom");
+                    add("agent_disruption_replay_excludes_exact_expiry",
+                        expired.Count == 0 && activeAtExpiry.Count == 1,
+                        "The production replay selector stops delivering at the original expiry boundary.", null);
+                }
+
+                var exposure = new Dictionary<string, object>
+                {
+                    ["campaignId"] = activationCampaign, ["timelineId"] = activationTimeline,
+                    ["agentHeroId"] = activationAgent, ["assignmentId"] = occurrence,
+                    ["restoreGeneration"] = generation, ["exposureRevision"] = 0,
+                    ["worldDay"] = 14d, ["reason"] = "fixture_confirmed"
+                };
+                var wrongOccurrence = new Dictionary<string, object>(exposure) { ["assignmentId"] = "other" };
+                var missing = new Dictionary<string, object>(exposure) { ["agentHeroId"] = "not_present" };
+                var replaced = new Dictionary<string, object>(exposure) { ["restoreGeneration"] = generation + "_stale" };
+                add("agent_exposure_requires_exact_occurrence_and_scope",
+                    !string.IsNullOrEmpty(occurrence)
+                    && ReadInt(initiallyActive, "exposureRevision", -1) == 0
+                    && ReadString(SpymasterAgentExposeApi(wrongOccurrence), "error", "") == "assignment_not_found"
+                    && ReadString(SpymasterAgentExposeApi(missing), "error", "") == "assignment_not_found"
+                    && ReadString(SpymasterAgentExposeApi(replaced), "error", "") == "assignment_scope_changed",
+                    "Exposure rejects a missing row, another occurrence, or a replaced restore generation.", null);
+
+                var oldExposure = new Dictionary<string, object>
+                {
+                    ["campaignId"] = activationCampaign, ["timelineId"] = activationTimeline,
+                    ["agentHeroId"] = activationAgent, ["reason"] = "legacy_unversioned"
+                };
+                var oldExposeResponse = RejectLegacyForeignAgentMutation(oldExposure);
+                var oldTickResponse = SpymasterAgentsTickForClientApi(oldExposure);
+                var typedTickResponse = SpymasterAgentsTickForClientApi(new Dictionary<string, object>
+                {
+                    ["campaignId"] = activationCampaign, ["timelineId"] = activationTimeline,
+                    ["worldDay"] = 14d, ["restoreGeneration"] = generation
+                });
+                add("agent_legacy_mutation_pauses_without_reviving_exposure",
+                    ReadString(oldExposeResponse, "error", "") == "paired_spymaster_update_required"
+                    && ReadString(oldTickResponse, "error", "") == "paired_spymaster_update_required"
+                    && !ReadBool(oldExposeResponse, "ok", true) && !ReadBool(oldTickResponse, "ok", true)
+                    && ReadDictionaryList(oldTickResponse, "agents").Count == 0
+                    && ReadDictionaryList(oldTickResponse, "actions").Count == 0
+                    && ReadBool(typedTickResponse, "ok", false)
+                    && ReadString(ReadDictionaryList(typedTickResponse, "agents").Single(), "assignmentId", "") == occurrence,
+                    "An unversioned client gets an explicit pause and no active rows or effects, while the exact typed tick still admits the legacy assignment.",
+                    typedTickResponse);
+
+                var arrestEvidence = new Dictionary<string, object>
+                {
+                    ["schema"] = "reign-arrest-evidence-request-v2", ["campaignId"] = activationCampaign,
+                    ["timelineId"] = activationTimeline, ["accusedHeroId"] = activationAgent,
+                    ["chargeCategory"] = "espionage"
+                };
+                var hiddenArrestResult = WorldSimulationService.ArrestEvidenceEvaluateApi(arrestEvidence);
+                var receipt = SpymasterAgentExposeApi(exposure);
+                var retry = new Dictionary<string, object>(exposure) { ["worldDay"] = 15d, ["reason"] = "fixture_retry" };
+                var replay = SpymasterAgentExposeApi(retry);
+                var nextTick = tickAt(16d, -30d, 100d, 100d);
+                var replayAfterExposure = SpymasterAgentsTickForClientApi(replayPayload);
+                add("agent_disruption_replay_does_not_reactivate_exposed_assignment",
+                    ReadBool(replayAfterExposure, "ok", false)
+                    && ReadDictionaryList(replayAfterExposure, "actions").Count == 0,
+                    "A retained receipt for a now-exposed assignment never reattaches its old disruption.", null);
+                var terminal = ReadDictionaryList(nextTick, "exposedAgents").SingleOrDefault();
+                add("agent_exposure_receipt_is_terminal_and_replayable",
+                    ReadBool(receipt, "ok", false) && Json.Serialize(receipt) == Json.Serialize(replay)
+                    && ReadString(receipt, "campaignId", "") == activationCampaign
+                    && ReadString(receipt, "timelineId", "") == activationTimeline
+                    && ReadString(receipt, "restoreGeneration", "") == generation
+                    && ReadString(receipt, "assignmentId", "") == occurrence
+                    && ReadInt(receipt, "exposureRevision", -1) == 1
+                    && ReadDictionaryList(nextTick, "agents").Count == 0
+                    && ReadDictionaryList(nextTick, "actions").Count == 0
+                    && ReadString(terminal, "assignmentId", "") == occurrence
+                    && ReadInt(terminal, "exposureRevision", -1) == 1
+                    && ReadDouble(terminal, "exposedDay", -1d) == 14d,
+                    "A real legacy SQL assignment gives the same exact exposure receipt on retry, stays exposed on the next hostile tick and retains its original exposure day.",
+                    nextTick);
+
+                var typedArrestResult = WorldSimulationService.ArrestEvidenceEvaluateApi(arrestEvidence);
+                var evidence = ReadDictionaryList(typedArrestResult, "evidence").SingleOrDefault();
+                var legacyRequest = new Dictionary<string, object>(arrestEvidence);
+                legacyRequest.Remove("schema");
+                var legacyArrestResult = WorldSimulationService.ArrestEvidenceEvaluateApi(legacyRequest);
+                add("arrest_evidence_v2_requires_disclosed_exact_agent",
+                    ReadBool(hiddenArrestResult, "ok", false) && !ReadBool(hiddenArrestResult, "causeEstablished", true)
+                    && ReadDictionaryList(hiddenArrestResult, "evidence").Count == 0
+                    && ReadBool(typedArrestResult, "causeEstablished", false)
+                    && ReadString(typedArrestResult, "schema", "") == "reign-arrest-evidence-response-v2"
+                    && ReadString(typedArrestResult, "campaignId", "") == activationCampaign
+                    && ReadString(typedArrestResult, "timelineId", "") == activationTimeline
+                    && ReadString(typedArrestResult, "chargeCategory", "") == "espionage"
+                    && ReadString(typedArrestResult, "accusedHeroId", "") == activationAgent
+                    && ReadString(evidence, "kind", "") == "foreign_agent_exposure"
+                    && ReadString(evidence, "subjectRole", "") == "agent"
+                    && ReadString(evidence, "subjectHeroId", "") == activationAgent
+                    && ReadString(evidence, "evidenceId", "").StartsWith("foreign_agent:" + activationAgent + ":", StringComparison.Ordinal)
+                    && ReadBool(legacyArrestResult, "causeEstablished", false)
+                    && !legacyArrestResult.ContainsKey("schema") && !legacyArrestResult.ContainsKey("evidence")
+                    && ReadStringList(legacyArrestResult, "evidenceIds").SequenceEqual(ReadStringList(typedArrestResult, "evidenceIds")),
+                    "The same scoped SQL assignment supplies typed cause only after exposure and preserves legacy caller fields.", null);
+                foreach (var change in new[] { (Field: "timelineId", Value: activationTimeline + "_other"),
+                    (Field: "accusedHeroId", Value: activationAgent + "_other"), (Field: "chargeCategory", Value: "murder") })
+                {
+                    var result = WorldSimulationService.ArrestEvidenceEvaluateApi(
+                        new Dictionary<string, object>(arrestEvidence) { [change.Field] = change.Value });
+                    add("arrest_evidence_v2_rejects_" + change.Field,
+                        ReadBool(result, "ok", false) && !ReadBool(result, "causeEstablished", true)
+                        && ReadDictionaryList(result, "evidence").Count == 0
+                        && ReadString(result, change.Field, "") == change.Value,
+                        "Another timeline, actor or charge cannot consume the exposed agent record.", null);
+                }
+                var malformedArrestRequest = WorldSimulationService.ArrestEvidenceEvaluateApi(
+                    new Dictionary<string, object>(arrestEvidence) { ["accusedHeroId"] = activationAgent + "\n" });
+                add("arrest_evidence_v2_rejects_nonexact_identity",
+                    !ReadBool(malformedArrestRequest, "ok", true),
+                    "Versioned scope rejects whitespace variants instead of silently normalizing them.", null);
             }
             finally
             {

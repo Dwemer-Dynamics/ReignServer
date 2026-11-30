@@ -291,7 +291,7 @@ namespace ReignBetaServer
             {
                 AddSubsystemListSummary(checks, "contracts.spymaster", "spymaster", SpymasterService.RunSpymasterSystemSelfTests());
                 AddSubsystemListSummary(checks, "contracts.mbti_relationship_lifecycle", "memory_relationships", RelationshipsService.RunCurrentRelationshipSelfTests());
-                AddSubsystemListSummary(checks, "contracts.notable_mbti", "memory_relationships", RelationshipsService.RunNotableMbtiSelfTests());
+                AddSubsystemListSummary(checks, "contracts.notable_mbti", "memory_relationships", RelationshipsService.RunNotableMbtiSelfTests(), caseResultLimit: 64);
             }
             AddSubsystemListSummary(checks, "contracts.final_conversation_gauntlet_models", "conversation_modes", DialogueService.RunFinalConversationGauntletModelSelfTests());
             AddSubsystemListSummary(checks, "contracts.final_conversation_gauntlet_catalog", "conversation_modes", DialogueService.RunFinalConversationGauntletCatalogSelfTests());
@@ -1702,8 +1702,12 @@ namespace ReignBetaServer
 				&& portraitServerText.Contains("sourceImageBase64")
 				&& portraitServerText.Contains("effectivePrompt")
 				&& portraitBridgeText.Contains("GeneratePortraitProductAsync")
-				&& portraitBridgeText.Contains("SavePortraitProductAsync(cacheKey, product, replaceExisting: refreshMode.Length != 0)")
-				&& portraitCacheText.Contains("recoveredRefreshMode")
+				&& portraitBridgeText.Contains("refreshOperationId: refresh?.OperationId")
+				&& portraitBridgeText.Contains("replaceExisting: refresh != null, refresh: refresh")
+				&& serverClientText.Contains("result.WireOperationId = WireString(\"generationOperationId\")")
+				&& portraitCacheText.Contains("refresh.OwnsReply(id, receiptMode, product)")
+				&& portraitCacheText.Contains("ReignServerClient.RequestFence.Capture()")
+				&& portraitCacheText.Contains("PortraitProductTransaction.PublishIfCurrent(basis, LocalPublicationPaths(directory), publish)")
 				&& portraitServerText.Contains("productReceipt[\"portraitRefreshMode\"] = refreshMode")
 				&& portraitBridgeText.Contains("new PortraitRequestScope(campaignId, campaignFolder, snapshot)")
 				&& !portraitPatchTextScoped.Contains("GeneratePortraitProductAsync")
@@ -2541,7 +2545,9 @@ namespace ReignBetaServer
             bool saveSyncFailureWarningValid = saveSyncBehaviorText.Contains("!result.Equals(\"disabled\", StringComparison.OrdinalIgnoreCase)")
                 && saveSyncBehaviorText.Contains("if (successful && _registrationFailedForCurrentSave)")
                 && saveSyncBehaviorText.Contains("ShowSaveSyncRegistrationFailure(saveName)")
-                && saveSyncBehaviorText.Contains("if (_registrationConfirmed")
+                && saveSyncBehaviorText.Contains("bool confirmedCurrentPoint = _registrationConfirmed;")
+                && saveSyncBehaviorText.Contains("_registrationOrigin.Length == 0 ? _registrationConfirmed : confirmedCurrentPoint")
+                && saveSyncBehaviorText.Contains("FinalizeSavePoint(campaignId, pointId, successful, saveName ?? string.Empty,")
                 && saveSyncBehaviorText.Contains("Bannerlord Reign Save Sync Deferred")
                 && saveSyncBehaviorText.Contains("The local server was online")
                 && saveSyncBehaviorText.Contains("InformationManager.ShowInquiry(new InquiryData(")

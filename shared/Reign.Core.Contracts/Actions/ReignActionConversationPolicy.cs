@@ -16,7 +16,7 @@ namespace Reign.Core.Contracts.Actions
         public static bool Allows(ActionDefinition definition, bool playerActs, int existingTerms = 0)
         {
             if (!definition.ConversationEligible || definition.IsSetup) return false;
-            if (definition.Id == "start_ruling_clan_rebellion" || definition.Id == "expose_concealed_pregnancy") return playerActs && existingTerms == 0;
+            if (AgreementRules.IsPlayerDeclarationAction(definition.Id)) return playerActs && existingTerms == 0;
             if (definition.MovesActor && playerActs) return false;
             if (definition.Family == "court") return !playerActs;
             if (definition.Adapter.StartsWith("npc_life:", StringComparison.Ordinal)) return !playerActs;
@@ -56,8 +56,56 @@ namespace Reign.Core.Contracts.Actions
         }
     }
 
+    public enum ActionBrowseCategory
+    {
+        PrivateVisit,
+        Give,
+        Government,
+        Court,
+        Campaign,
+        Diplomacy,
+        Politics,
+        Personal,
+        Other
+    }
+
     public static class ReignActionLanguage
     {
+        public static ActionBrowseCategory BrowseCategory(ActionDefinition definition)
+        {
+            if (definition.Id == TavernHouseVisitAction.Id) return ActionBrowseCategory.PrivateVisit;
+            if (definition.Id.StartsWith("give.", StringComparison.Ordinal)) return ActionBrowseCategory.Give;
+            if (definition.NativeObjective.Length > 0 || definition.Family == "strategy"
+                || definition.Id.EndsWith("campaign_order", StringComparison.Ordinal)) return ActionBrowseCategory.Campaign;
+            if (definition.Id is "hire_player_as_mercenary" or "dismiss_player_mercenary" or "offer_player_vassalage" or "dismiss_player_vassal"
+                or "join_clan" or "leave_clan" or "join_kingdom" or "leave_kingdom" or "hire_mercenary_clan" or "create_clan_accord" or "cancel_clan_accord")
+                return ActionBrowseCategory.Politics;
+
+            return definition.Family switch
+            {
+                "government" => ActionBrowseCategory.Government,
+                "court" => ActionBrowseCategory.Court,
+                "campaign" => ActionBrowseCategory.Campaign,
+                "diplomacy" => ActionBrowseCategory.Diplomacy,
+                "politics" => ActionBrowseCategory.Politics,
+                "personal" or "regular" => ActionBrowseCategory.Personal,
+                _ => ActionBrowseCategory.Other
+            };
+        }
+
+        public static string BrowseCategoryLabel(ActionBrowseCategory category) => category switch
+        {
+            ActionBrowseCategory.PrivateVisit => "Arrange a private visit",
+            ActionBrowseCategory.Give => "Give",
+            ActionBrowseCategory.Government => "Government decisions",
+            ActionBrowseCategory.Court => "Court and intelligence",
+            ActionBrowseCategory.Campaign => "Party and military orders",
+            ActionBrowseCategory.Diplomacy => "Diplomacy",
+            ActionBrowseCategory.Politics => "Clan and kingdom",
+            ActionBrowseCategory.Personal => "Personal requests",
+            _ => "Other actions"
+        };
+
         public static string Subject(bool playerActs, int termIndex) => termIndex == 0
             ? playerActs ? "I wish to " : "I would like you to "
             : playerActs ? "and I will " : "and you will ";
@@ -69,6 +117,7 @@ namespace Reign.Core.Contracts.Actions
             switch (definition.Id)
             {
                 case "expose_concealed_pregnancy": return "expose their concealed pregnancy";
+                case AgreementRules.RulerInfluenceActionId: return "appeal for a captive ruler's verdict";
                 case "duel_player": return "duel me";
                 case "attack_player_party": return "attack my party";
                 case "surrender_to_player": return "surrender to me";

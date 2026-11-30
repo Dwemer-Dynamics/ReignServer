@@ -333,6 +333,22 @@ namespace ReignBetaServer
                 ["queuedUtc"] = DateTimeOffset.UtcNow.ToString("o"),
                 ["updatedUtc"] = DateTimeOffset.UtcNow.ToString("o")
             };
+            // Execution evidence belongs to the server and cannot be copied from queued input.
+            command.Remove("executionObservationVersion");
+            command.Remove("executionRetryGeneration");
+            command.Remove("issuedExecutionObservations");
+            command.Remove("executionEvidence");
+            command.Remove("executionObservation");
+            command.Remove("executionStartIdentity");
+            command.Remove("partyAgencyAcceptedSendExecution");
+            if (IsPaidCourtFixtureCommand(command))
+            {
+                foreach (string key in command.Keys.Where(key => key.StartsWith("paidCourt", StringComparison.OrdinalIgnoreCase)).ToArray())
+                    command.Remove(key);
+                foreach (string key in new[] { "leaseId", "leaseStartedUtc", "leaseExpiresUtc", "attempt",
+                    "completedUtc", "result", "error", "message", "pauseReason", "lastFailureUtc", "correlationIds" })
+                    command.Remove(key);
+            }
             if (mode.Equals("social_balance", StringComparison.OrdinalIgnoreCase))
             {
                 Dictionary<string, object> enrollment = ReadDictionary(input, "enrollment");
@@ -343,6 +359,34 @@ namespace ReignBetaServer
             }
             if (operation == "send" && string.IsNullOrWhiteSpace(ReadString(command, "text", ""))) return null;
             if (operation == "structured_action_test") command["enrollment"] = ReadDictionary(run, "enrollment");
+            if (operation == "rebellion_test"
+                && (ReadString(input, "profile", "").Trim().ToLowerInvariant() is "outbreak_reload_prepare" or "outbreak_reload_verify"))
+            {
+                var enrollment = ReadDictionary(run, "enrollment");
+                string save = ReadString(enrollment, "disposableSaveName", "");
+                string baseline = ReadString(enrollment, "protectedBaselineSaveName", "");
+                string hash = ReadString(enrollment, "checkpointSha256", "");
+                if (mode != "individual_chat" || ReadString(run, "mode", "") != "individual_chat"
+                    || ReadString(command, "effects", "") != "guarded"
+                    // The enrollment echoes public controller data. It cannot authorize the founder mutation.
+                    || !ReadString(input, "profile", "").Trim().Equals("outbreak_reload_verify", StringComparison.OrdinalIgnoreCase)
+                    || ReadString(enrollment, "source", "") != "reign_mcp_rebellion_outbreak_reload"
+                    || ReadString(enrollment, "campaignId", "") != ReadString(run, "campaignId", "")
+                    || ReadString(input, "caseId", "") != "RB-NATIVE-004"
+                    || ReadString(input, "fixtureRunId", "") != ReadString(enrollment, "certificationRunId", "")
+                    || ReadString(enrollment, "certificationRunId", "").Length == 0
+                    || ReadString(enrollment, "campaignTestRunId", "").Length == 0
+                    || ReadString(enrollment, "timelineId", "").Length == 0
+                    || ReadString(enrollment, "checkpointSavePointId", "").Length == 0
+                    || enrollment == null || !enrollment.TryGetValue("recoveryCheckpointVerified", out object owned) || owned is not true
+                    || baseline.Length == 0 || !save.EndsWith("_Current", StringComparison.Ordinal)
+                    || !(save.StartsWith("ReignTest_", StringComparison.OrdinalIgnoreCase) || save.StartsWith("Reign_", StringComparison.OrdinalIgnoreCase))
+                    || save.Equals(baseline, StringComparison.OrdinalIgnoreCase)
+                    || ReadString(input, "disposableSaveName", "") != save || hash.Length != 64 || !hash.All(Uri.IsHexDigit))
+                    return null;
+                // Only the original run enrollment is delivered, irrespective of what the step supplied.
+                command["enrollment"] = enrollment;
+            }
             if (operation == "conversation_clock_probe")
             {
                 command["enrollment"] = ReadDictionary(run, "enrollment");
@@ -427,6 +471,11 @@ namespace ReignBetaServer
                 result["commands"] = commands;
                 result["assertions"] = ReadDictionaryList(run, "assertions");
                 result["failures"] = ReadDictionaryList(run, "failures");
+                if (IsLiveTestExecutionEvidenceRun(run))
+                {
+                    result["executionObservationVersion"] = LiveTestExecutionObservationVersion;
+                    result["executionStartIdentity"] = ReadDictionary(run, "executionStartIdentity");
+                }
             }
             return result;
         }

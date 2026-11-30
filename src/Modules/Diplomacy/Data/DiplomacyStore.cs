@@ -362,6 +362,16 @@ WHERE opportunity_id=$id AND status<>'waiting_cooldown';", parameters, transacti
             return ReignDatabase.QuerySql(connection, "SELECT COUNT(*) AS count FROM ruler_diplomatic_incidents WHERE incident_id=$id;", parameters, transaction);
         }
 
+        internal static Dictionary<string, object> SelectRulerDiplomaticIncidentReceipt(
+            ReignDbConnection connection, string incidentId, ReignDbTransaction transaction)
+        {
+            var rows = ReignDatabase.QuerySql(connection, @"SELECT campaign_id,timeline_id,world_day,event_kind,source_id,
+observer_id,target_id,observer_kingdom_id,target_kingdom_id,affinity_delta,public_subject_id,public_delta,
+breakthroughs_enabled,correlation_id,payload_json FROM ruler_diplomatic_incidents WHERE incident_id=$id;",
+                new Dictionary<string, object> { ["id"] = incidentId }, transaction);
+            return rows.Count == 0 ? null : rows[0];
+        }
+
         internal static void InsertRulerDiplomaticIncidents(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, @"INSERT INTO ruler_diplomatic_incidents(
@@ -516,6 +526,29 @@ VALUES($campaign,$timeline,$actor,$target,$incident,$delta,$day)
 ON CONFLICT(campaign_id,timeline_id,actor_kingdom_id,target_kingdom_id,incident_id) DO NOTHING RETURNING incident_id;", parameters, transaction);
         }
 
+        internal static void EnsurePoliticalPressureDirection(ReignDbConnection connection, Dictionary<string, object> parameters,
+            ReignDbTransaction transaction)
+        {
+            ReignDatabase.QuerySql(connection, @"INSERT INTO political_pressure_state(
+campaign_id,timeline_id,actor_kingdom_id,target_kingdom_id,revision) VALUES($campaign,$timeline,$actor,$target,0)
+ON CONFLICT(campaign_id,timeline_id,actor_kingdom_id,target_kingdom_id) DO NOTHING;", parameters, transaction);
+        }
+
+        internal static int LockPoliticalPressureDirection(ReignDbConnection connection, Dictionary<string, object> parameters,
+            ReignDbTransaction transaction)
+        {
+            var rows = ReignDatabase.QuerySql(connection, @"SELECT pressure_value FROM political_pressure_state
+WHERE campaign_id=$campaign AND timeline_id=$timeline AND actor_kingdom_id=$actor AND target_kingdom_id=$target
+FOR UPDATE;", parameters, transaction);
+            if (rows.Count != 1) throw new InvalidOperationException("The exact political pressure direction disappeared.");
+            return rows[0]["pressure_value"] switch
+            {
+                int value => value,
+                long value => checked((int)value),
+                _ => throw new InvalidOperationException("The stored political pressure is not an integer.")
+            };
+        }
+
         internal static List<Dictionary<string, object>> UpsertPoliticalPressureState(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"INSERT INTO political_pressure_state(campaign_id,timeline_id,actor_kingdom_id,target_kingdom_id,
@@ -523,7 +556,7 @@ actor_kingdom_name,target_kingdom_name,actor_ruler_id,target_ruler_id,pressure_v
 VALUES($campaign,$timeline,$actor,$target,$actorName,$targetName,$actorRuler,$targetRuler,$value,$channel,$day,$incident,1)
 ON CONFLICT(campaign_id,timeline_id,actor_kingdom_id,target_kingdom_id) DO UPDATE SET
 actor_kingdom_name=$actorName,target_kingdom_name=$targetName,actor_ruler_id=$actorRuler,target_ruler_id=$targetRuler,
-pressure_value=MAX(-100,MIN(100,political_pressure_state.pressure_value+$delta)),dominant_channel=$channel,updated_day=$day,last_incident_id=$incident,revision=political_pressure_state.revision+1 RETURNING pressure_value;", parameters, transaction);
+pressure_value=$value,dominant_channel=$channel,updated_day=$day,last_incident_id=$incident,revision=political_pressure_state.revision+1 RETURNING pressure_value;", parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectPoliticalPressureState2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -586,6 +619,22 @@ FROM political_pressure_native_effects WHERE incident_id=$incident ORDER BY effe
             ReignDatabase.ExecuteSql(connection, "UPDATE political_pressure_incidents SET notice_status='fetched',updated_ts=$ts WHERE incident_id=$id;", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> ReadOwnedPoliticalPressureEffects(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT effect_id,effect_type,target_id,amount,status
+FROM political_pressure_native_effects WHERE incident_id=$incident AND campaign_id=$campaign
+AND timeline_id=$timeline AND status='pending' ORDER BY effect_id;", parameters, transaction);
+        }
+
+        internal static void MarkOwnedPoliticalPressureNoticeFetched(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            ReignDatabase.ExecuteSql(connection, @"UPDATE political_pressure_incidents SET notice_status='fetched',updated_ts=$ts
+WHERE incident_id=$incident AND campaign_id=$campaign AND timeline_id=$timeline
+AND notice_status IN ('ready','fetched');", parameters, transaction);
+        }
+
         internal static List<Dictionary<string, object>> SelectPoliticalPressureState3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT actor_kingdom_id,target_kingdom_id,pressure_value,dominant_channel
@@ -593,20 +642,34 @@ FROM political_pressure_state WHERE campaign_id=$campaign AND timeline_id=$timel
 ORDER BY actor_kingdom_id,target_kingdom_id LIMIT 1025;", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> CountPoliticalPressureIncidents(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static bool LockPoliticalPressureAcknowledgement(ReignDbConnection connection,
+            Dictionary<string, object> parameters, ReignDbTransaction transaction)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT COUNT(*) AS count FROM political_pressure_incidents WHERE incident_id=$id;", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"SELECT incident_id FROM political_pressure_incidents
+WHERE incident_id=$incident AND campaign_id=$campaign AND timeline_id=$timeline FOR UPDATE;",
+                parameters, transaction).Count == 1;
+        }
+
+        internal static List<Dictionary<string, object>> LockPoliticalPressureAcknowledgementEffects(
+            ReignDbConnection connection, Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT effect_id FROM political_pressure_native_effects
+WHERE incident_id=$incident AND campaign_id=$campaign AND timeline_id=$timeline ORDER BY effect_id FOR UPDATE;",
+                parameters, transaction);
         }
 
         internal static void UpdatePoliticalPressureNativeEffects(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, @"UPDATE political_pressure_native_effects SET status=$status,before_value=$before,
-after_value=$after,receipt_day=$day,error=$error,updated_ts=$ts WHERE effect_id=$id AND status='pending';", parameters, transaction);
+after_value=$after,receipt_day=$day,error=$error,updated_ts=$ts
+WHERE effect_id=$id AND incident_id=$incident AND campaign_id=$campaign
+AND timeline_id=$timeline AND status='pending';", parameters, transaction);
         }
 
         internal static void UpdatePoliticalPressureIncidents3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
-            ReignDatabase.ExecuteSql(connection, "UPDATE political_pressure_incidents SET notice_status='acknowledged',updated_ts=$ts WHERE incident_id=$id;", parameters, transaction);
+            ReignDatabase.ExecuteSql(connection, @"UPDATE political_pressure_incidents SET notice_status='acknowledged',updated_ts=$ts
+WHERE incident_id=$incident AND campaign_id=$campaign AND timeline_id=$timeline;", parameters, transaction);
         }
 
         internal static void InsertOrIgnorePoliticalPressureActivity(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

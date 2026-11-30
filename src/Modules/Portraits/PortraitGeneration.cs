@@ -14,7 +14,7 @@ namespace ReignBetaServer
 {
     internal static partial class PortraitsService
     {
-        private const string NanoGptImageGenerationsUrl = "https://nano-gpt.com/api/v1/images/generations";
+        internal const string NanoGptImageGenerationsUrl = "https://nano-gpt.com/api/v1/images/generations";
         internal const string NanoGptChatCompletionsUrl = "https://nano-gpt.com/api/v1/chat/completions";
         private const string AtlasGenerateImageUrl = "https://api.atlascloud.ai/api/v1/model/generateImage";
         private const string AtlasUploadMediaUrl = "https://api.atlascloud.ai/api/v1/model/uploadMedia";
@@ -54,6 +54,7 @@ namespace ReignBetaServer
             public string PromptPurpose;
             public string Provider;
             public string NanoGptModel;
+            public LocalModelImageOptions LocalModel;
             public string OpenRouterModel;
             public string AtlasModel;
             public string AtlasWanNegativePrompt;
@@ -96,6 +97,7 @@ namespace ReignBetaServer
                 Provider = NormalizeImageProvider(string.IsNullOrWhiteSpace(providerOverride) ? configuredProvider : providerOverride),
                 OpenRouterModel = readString("OpenRouterImageModel", DefaultOpenRouterImageModel),
                 NanoGptModel = readString("NanoGptImageModel", "gpt-image-1.5"),
+                LocalModel = ReadLocalModelImageOptions(settings, prefix),
                 AtlasModel = readString("AtlasImageModel", name.StartsWith("adult", StringComparison.Ordinal) ? AtlasModelSeedreamV5ProEdit : DefaultAtlasImageModel),
                 AtlasWanNegativePrompt = readString("AtlasWanNegativePrompt", DefaultAtlasWan25NegativePrompt),
                 ImageStrength = DialogueService.ClampDouble(readDouble("ImageStrength", 0.75d), 0.4d, 1d),
@@ -163,6 +165,7 @@ namespace ReignBetaServer
                 ReadString(payload, "provider", ""));
             Dictionary<string, object> timing = new Dictionary<string, object>();
             Dictionary<string, object> visionEvidence = null;
+            bool useLocalText = false;
 
             if (IsCharacterPortraitProfile(imageProfile.Name))
             {
@@ -180,6 +183,12 @@ namespace ReignBetaServer
             try
             {
                 refreshMode = PortraitRefreshMode(payload);
+                PortraitRefreshBaseline refreshBaseline = null;
+                if (refreshMode.Length != 0)
+                {
+                    if (string.IsNullOrWhiteSpace(heroId)) throw new InvalidDataException("A character identity is required.");
+                    refreshBaseline = CapturePortraitRefreshBaseline(CampaignFileService.CharacterFile(campaignId, heroId, "portraits"));
+                }
                 reflectYears = refreshMode == "reflect_years";
                 if (reflectYears)
                 {
@@ -228,7 +237,15 @@ namespace ReignBetaServer
                         if (imageProfile.AtlasWanNegativePrompt == DefaultAtlasWan25NegativePrompt)
                             imageProfile.AtlasWanNegativePrompt = DefaultAtlasWan25NegativePrompt.Replace(", armor, weapons, helmets, chainmail, modern clothing", "");
                     }
-                    if (!sharedRebuild && imageProfile.Name == "portrait" && PortraitGenerationMethod(settings) == "text")
+                    useLocalText = !sharedRebuild && imageProfile.Name == "portrait"
+                        && PortraitGenerationMethod(settings) == LocalTextPortraitMethod;
+                    if (useLocalText)
+                    {
+                        imageProfile = ResolveImageGenerationProfile(settings, promptPurpose, LocalModelImageProviderId);
+                        adultClothingEdit = false;
+                    }
+                    else if (!sharedRebuild && imageProfile.Name == "portrait"
+                        && imageProfile.Provider != LocalModelImageProviderId && PortraitGenerationMethod(settings) == "text")
                     {
                         phase.Restart();
                         visionEvidence = DescribePortraitSource(settings, sourceImage);
@@ -237,10 +254,12 @@ namespace ReignBetaServer
                         payload["resolvedPortraitVision"] = visionEvidence;
                         sourceProvenance["vision"] = visionEvidence;
                     }
-                    prompt = sharedRebuild
-                        ? ApplyPortraitProductPromptContract(BuildSharedPortraitRebuildPrompt(payload))
-                        : ApplyPortraitProductPromptContract(BuildPortraitPrompt(payload, clientPrompt, !adultClothingEdit));
-                    outputSizeOverride = "768x1024";
+                    prompt = useLocalText
+                        ? BuildLocalTextPortraitTemplate(payload, clientPrompt)
+                        : sharedRebuild
+                            ? ApplyPortraitProductPromptContract(BuildSharedPortraitRebuildPrompt(payload))
+                            : ApplyPortraitProductPromptContract(BuildPortraitPrompt(payload, clientPrompt, !adultClothingEdit));
+                    if (imageProfile.Provider != LocalModelImageProviderId) outputSizeOverride = "768x1024";
                 }
 
                 if (string.IsNullOrWhiteSpace(prompt))
@@ -250,15 +269,24 @@ namespace ReignBetaServer
                 }
 
                 phase.Restart();
-                PortraitImageCallResult call = CallImageProvider(settings, imageProfile, prompt,
+                LocalTextPortraitResult localText = useLocalText ? GenerateLocalTextPortrait(imageProfile, sourceImage, prompt) : null;
+                PortraitImageCallResult call = localText?.Normal ?? CallImageProvider(settings, imageProfile, prompt,
                     visionEvidence == null ? sourceImage : null, outputSizeOverride);
                 phase.Stop();
                 timing["providerCallMs"] = phase.ElapsedMilliseconds;
+                if (localText?.Vision != null)
+                {
+                    prompt = localText.EffectivePrompt;
+                    visionEvidence = localText.Vision;
+                    sourceProvenance["vision"] = visionEvidence;
+                    timing["visionMs"] = visionEvidence["durationMs"];
+                    timing["imageMs"] = localText.ImageMs;
+                }
 
                 timing["totalMs"] = total.ElapsedMilliseconds;
                 if (!call.Ok || call.ImageBytes == null || call.ImageBytes.Length == 0)
                 {
-                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage.Length, false, timing);
+                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage?.Length ?? 0, false, timing);
                     return FailPortraitGenerationOperation(generationOperationId,
                         PortraitGenerateError(campaignId, imageProfile, call.Model, call.Error, timing, total, call));
                 }
@@ -279,7 +307,7 @@ namespace ReignBetaServer
                     {
                         phase.Stop();
                         timing["productValidationMs"] = phase.ElapsedMilliseconds;
-                        LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage.Length, false, timing);
+                        LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage?.Length ?? 0, false, timing);
                         return FailPortraitGenerationOperation(generationOperationId, PortraitGenerateError(
                             campaignId,
                             imageProfile,
@@ -299,19 +327,21 @@ namespace ReignBetaServer
                         ["model"] = call.Model, ["outcome"] = "completed", ["durationMs"] = timing["providerCallMs"],
                         ["sourceSha256"] = Sha256Hex(sourceImage), ["outputSha256"] = Sha256Hex(call.ImageBytes) }
                 };
-                generationStages[0]["generationMethod"] = visionEvidence == null ? "image" : "text";
+                generationStages[0]["generationMethod"] = useLocalText ? LocalTextPortraitMethod
+                    : visionEvidence == null && sourceImage != null ? "image" : "text";
                 if (visionEvidence != null) generationStages[0]["vision"] = visionEvidence;
                 string generationWarning = "";
                 if (ReadDictionary(payload, "resolvedPortraitPhysique") != null)
                     generationStages[0]["physique"] = ReadDictionary(payload, "resolvedPortraitPhysique");
                 if (adultClothingEdit && productValidation != null)
                 {
-                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage.Length, true, timing);
+                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage?.Length ?? 0, true, timing);
                     ImageGenerationProfile adultProfile = ResolveImageGenerationProfile(settings, "adultPortrait");
                     PortraitProductValidation editedValidation = null;
                     PortraitClothingEditResult edit = RunPortraitClothingEdit(call, prompt, sourceImage, adultProfile,
                         () => BuildAdultPortraitClothingPrompt(payload),
-                        (editPrompt, reference) => CallImageProvider(settings, adultProfile, editPrompt, reference, "768x1024"),
+                        (editPrompt, reference) => CallImageProvider(settings, adultProfile, editPrompt, reference,
+                            adultProfile.Provider == LocalModelImageProviderId ? "" : "768x1024"),
                         bytes => { editedValidation = NormalizeAndValidateGeneratedPortraitProduct(bytes, out byte[] normalized); return normalized; });
                     generationStages.Add(edit.Evidence);
                     edit.Evidence["physique"] = ReadDictionary(payload, "resolvedPortraitPhysique");
@@ -350,6 +380,10 @@ namespace ReignBetaServer
                 }
                 payload["generationOperationId"] = generationOperationId;
                 payload["generationStartedUtc"] = generationStartedUtc;
+                string StoreCharacterPortrait(Dictionary<string, object> refreshPublication)
+                    => StoreGeneratedPortrait(campaignId, heroId, characterObjectId, cacheKey, prompt, sourceImage,
+                        call.ImageBytes, call, physicalConfidence, sourceProvenance, productReceipt, portraitInput,
+                        generationOperationId, generationStartedUtc, timing, total.ElapsedMilliseconds, refreshPublication);
                 string storedPath = ReadBool(payload, "sharedCacheOutput", false)
                     ? StoreGeneratedSharedPortrait(
                         payload,
@@ -360,23 +394,9 @@ namespace ReignBetaServer
                         call,
                         physicalConfidence,
                         productReceipt)
-                    : StoreGeneratedPortrait(
-                        campaignId,
-                        heroId,
-                        characterObjectId,
-                        cacheKey,
-                        prompt,
-                        sourceImage,
-                        call.ImageBytes,
-                        call,
-                        physicalConfidence,
-                        sourceProvenance,
-                        productReceipt,
-                        portraitInput,
-                        generationOperationId,
-                        generationStartedUtc,
-                        timing,
-                        total.ElapsedMilliseconds);
+                    : refreshBaseline == null
+                        ? StoreCharacterPortrait(null)
+                        : PublishPortraitRefresh(refreshBaseline, call.ImageBytes, productReceipt, StoreCharacterPortrait);
                 Dictionary<string, object> response = new Dictionary<string, object>
                 {
                     ["ok"] = true,
@@ -426,8 +446,6 @@ namespace ReignBetaServer
                     };
                 }
 
-                if (refreshMode.Length != 0)
-                    ReplaceRefreshedCharacterOverride(campaignId, heroId, call.ImageBytes, productReceipt);
                 response["portraitRefreshMode"] = refreshMode;
                 response["characterName"] = ReadString(payload, "characterName", "");
                 response["ageYears"] = ReadInt(payload, "ageYears", 0);
@@ -438,7 +456,7 @@ namespace ReignBetaServer
 				response["physicalConfidence"] = physicalConfidence;
 
                 if (!adultClothingEdit)
-                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage.Length, true, timing);
+                    LogPortraitImageCall(campaignId, imageProfile, call, prompt.Length, sourceImage?.Length ?? 0, true, timing);
                 CompletePortraitGenerationOperation(generationOperationId);
                 return response;
             }
@@ -611,6 +629,17 @@ namespace ReignBetaServer
                     };
                 }
                 portraitBytes = File.ReadAllBytes(portraitPath);
+                if (metadata.TryGetValue(PortraitRefreshPublicationKey, out object publication)
+                    && !PortraitRefreshPublicationMatches(Path.GetDirectoryName(portraitPath), portraitBytes, publication))
+                {
+                    return new Dictionary<string, object>
+                    {
+                        ["ok"] = false,
+                        ["generationOperationId"] = operationId,
+                        ["generationStatus"] = "failed",
+                        ["error"] = "The stored portrait refresh is incomplete or has been superseded. Start a new refresh."
+                    };
+                }
                 sourceBytes = File.ReadAllBytes(sourcePath);
                 prompt = File.ReadAllText(promptPath, Encoding.UTF8);
             }
@@ -701,10 +730,13 @@ namespace ReignBetaServer
 			return "high noble";
 		}
 
-        internal static string BuildPortraitPrompt(Dictionary<string, object> payload, string clientPrompt, bool includePhysicalConfidence = true)
+        internal static string BuildPortraitPrompt(Dictionary<string, object> payload, string clientPrompt,
+            bool includePhysicalConfidence = true, string residentClothingGuidance = null)
         {
-            if (PreserveResidentClothing(payload)) return ReadDictionary(payload, "resolvedPortraitVision") == null ? BuildResidentPortraitPrompt(payload)
-                : PortraitVisionIdentityPrompt(payload) + "\n" + BuildResidentPortraitPrompt(payload)
+            if (PreserveResidentClothing(payload)) return ReadDictionary(payload, "resolvedPortraitVision") == null
+                ? BuildResidentPortraitPrompt(payload, residentClothingGuidance)
+                : PortraitVisionIdentityPrompt(payload, residentClothingGuidance == null) + "\n"
+                    + BuildResidentPortraitPrompt(payload, residentClothingGuidance)
                     .Replace("supplied native source image", "written identity and outfit description")
                     .Replace("in the source", "in the outfit description");
 			List<string> layers = new List<string>
