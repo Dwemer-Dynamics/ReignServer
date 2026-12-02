@@ -74,6 +74,31 @@ namespace ReignBetaServer
             return phrases;
         }
 
+        private static string GovernmentReportFinding(Dictionary<string,object> row)
+        {
+            var findings = new List<string>(2);
+            switch (ReadString(row,"archetype",""))
+            {
+                case "provider_of_the_realm":
+                    if (ReadBool(row,"broad_supply",false)) findings.Add("Most surveyed fiefs had food in reserve.");
+                    if (ReadBool(row,"recovery",false)) findings.Add("Food supplies recovered after a spell of hunger in at least one surveyed fief.");
+                    break;
+                case "keeper_of_order":
+                    if (ReadBool(row,"broad_order",false)) findings.Add("Security was consistently strong in most surveyed fiefs.");
+                    if (ReadBool(row,"recovery",false)) findings.Add("Security recovered in at least one surveyed fief where it had been low.");
+                    break;
+                case "starving_crown":
+                    if (ReadBool(row,"starvation",false)) findings.Add("At least one surveyed fief ran out of food for several days.");
+                    if (ReadBool(row,"low_supply",false)) findings.Add("The survey found critically low and falling food stocks in part of the realm.");
+                    break;
+                case "lawless_crown":
+                    if (ReadBool(row,"critical_security",false)) findings.Add("At least one surveyed fief endured critically low security for several days.");
+                    if (ReadBool(row,"low_security",false)) findings.Add("Some surveyed fiefs had low security and several days without improvement.");
+                    break;
+            }
+            return string.Join(" ",findings);
+        }
+
         internal static bool AppendWitnessInquiry(StringBuilder prompt, HashSet<string> subjects, ReignDbConnection c,
             string campaign, string observer, string player, Dictionary<string,object> payload, string text)
         {
@@ -84,7 +109,7 @@ namespace ReignBetaServer
             if (string.IsNullOrWhiteSpace(timeline)) timeline = "main";
             if (!RelationshipsService.WitnessOpinionsActive(c,campaign,timeline)) return false;
             var names = ReputationStore.NamedInquirySubjects(c,InquiryNamePhrases(text));
-            var lines = new List<string>();
+            var lines = new List<(string Text, long OriginalGovernmentReport)>();
             var questionWords = DialogueService.MemoryQueryTerms(text);
             foreach (var person in names)
             {
@@ -94,7 +119,7 @@ namespace ReignBetaServer
                 {
                     if (names.Any(n => ReadString(n,"hero_id","").Length>0
                         && ReadString(n,"label","").StartsWith(name+" ",StringComparison.OrdinalIgnoreCase))) continue;
-                    lines.Add(name+" — the name is ambiguous. Ask whom the player means before attributing a story.");
+                    lines.Add((name+" — the name is ambiguous. Ask whom the player means before attributing a story.",0));
                     continue;
                 }
                 if (id.Equals(observer,StringComparison.OrdinalIgnoreCase)
@@ -103,7 +128,7 @@ namespace ReignBetaServer
                     .Where(w => w is not ("know" or "heard" or "hear" or "tell" or "anything" or "think" or "rumor" or "rumour" or "gossip"))
                     .Take(12).ToArray();
                 var accounts = KnownAccounts(c,timeline,observer,id,day,3,forConversation:true,topicTerms:terms);
-                lines.Add(name + (accounts.Count==0 ? " — you have no report to share." : ":"));
+                lines.Add((name + (accounts.Count==0 ? " — you have no report to share." : ":"),0));
                 foreach (var row in accounts)
                 {
                     string role = ReadString(row,"conduct","") switch
@@ -112,15 +137,25 @@ namespace ReignBetaServer
                             => id==ReadString(row,"authorId","") ? " (said by this person)" : " (said to or about this person)",
                         _ => ""
                     };
-                    lines.Add("  " + row["label"] + role + " — " + row["description"]);
+                    long original = ReadInt(row,"version",0)==1 && ReadString(row,"conduct","") is ("government_success" or "government_failure")
+                        ? ReadLong(row,"number",0) : 0;
+                    lines.Add(("  " + row["label"] + role + " — " + row["description"],original));
                 }
                 if (subjects.Count==3) break;
             }
             if (lines.Count>0)
             {
                 prompt.AppendLine("PEOPLE THE PLAYER ASKED ABOUT");
-                foreach (string line in lines) prompt.AppendLine(line);
-                prompt.AppendLine("You can answer in your own words. A report can be about someone you have never met. Attribute hearsay as something you heard. Only describe seeing an event when you witnessed it. Respect corrections, your loyalties, and who can hear your reply. You may be discreet. When you have no account to share, draw on ordinary knowledge or say so. Never invent gossip, a source, or a personal meeting.");
+                var originals = lines.Select(line => line.OriginalGovernmentReport).Where(number => number>0).Distinct().ToArray();
+                var findings = ReputationStore.NamedInquiryGovernmentFindings(c,campaign,originals)
+                    .ToDictionary(row => ReadLong(row,"incident_no",0),GovernmentReportFinding);
+                foreach (var (line, number) in lines)
+                {
+                    findings.TryGetValue(number,out var finding);
+                    prompt.AppendLine(line + (string.IsNullOrEmpty(finding) ? "" : " " + finding));
+                }
+                prompt.AppendLine("Speak in your own words. You can be discreet, give your opinion, decline to share, or say which details never reached you. A report can be about someone you have never met. Attribute what you heard, what you witnessed and what was publicly announced to their respective sources.");
+                prompt.AppendLine("Each account gives the extent of its information. If only the topic is known, leave its findings unknown. A public announcement elsewhere in your memory can supply public news even when you have no personal report. Keep who did or said what, the direction and scope of the finding, and whether anything remained pending, unresolved, corrected or withdrawn. When a ruling settles one question but leaves a wider dispute open, preserve that distinction. Use the recorded words for a direct quotation. You may speak of ordinary custom as custom. Illustrations, style examples and unrelated facts supply no evidence about this person.");
             }
             return lines.Count>0;
         }
