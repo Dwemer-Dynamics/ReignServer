@@ -939,10 +939,11 @@ namespace ReignBetaServer
             HashSet<string> catalogPrefabNames = new HashSet<string>(
                 Regex.Matches(uiCatalogText, "\\\"prefab\\\"\\s*:\\s*\\\"GUI/Prefabs/([^\\\"]+\\.xml)\\\"")
                     .Cast<Match>().Select(match => match.Groups[1].Value), StringComparer.OrdinalIgnoreCase);
-            bool previewerContractValid = reignPrefabNames.Length == 26
+            bool previewerContractValid = reignPrefabNames.Length == 27
                 && catalogPrefabNames.SetEquals(reignPrefabNames)
-                && uiCatalogText.Contains("\"targetCount\": 26", StringComparison.Ordinal)
-                && uiCatalogText.Contains("\"uniqueRuntimeMovieCount\": 25", StringComparison.Ordinal)
+                && catalogPrefabNames.Contains("ReignReputationLog.xml")
+                && uiCatalogText.Contains("\"targetCount\": 27", StringComparison.Ordinal)
+                && uiCatalogText.Contains("\"uniqueRuntimeMovieCount\": 26", StringComparison.Ordinal)
                 && uiCatalogText.Contains("\"targetCount\": 7", StringComparison.Ordinal)
                 && uiCatalogText.Contains("\"patchApplicationCount\": 9", StringComparison.Ordinal)
                 && previewAuditText.Contains("getPreviewFixtureInventory", StringComparison.Ordinal)

@@ -150,21 +150,26 @@ namespace ReignBetaServer
                     ["occupation"] = "TavernWench", ["homeSettlementName"] = "Zeonica" };
                 var profile = new Dictionary<string, object> { ["heroStringId"] = "commoner-fixture", ["name"] = "Sabina Doria",
                     ["occupation"] = "Wanderer", ["encounteredResident"] = resident };
-                var traits = new Dictionary<string, object> { ["basePersonalitySummary"] = "Patient with children, fiercely proud of her work, wary of promises." };
+                var traits = new Dictionary<string, object> {
+                    ["basePersonalitySummary"] = "Patient with children, fiercely proud of her work, wary of promises.",
+                    ["foundationTraits"] = new Dictionary<string, object> { ["pride"] = 2 }
+                };
+                string outwardPride = DialogueService.TraitValueDescriptor("pride", 2);
                 var characteristics = new Dictionary<string, object> { ["traits"] = traits,
                     ["voice"] = new Dictionary<string, object> { ["speechStyle"] = "Dry wit and short, precise answers." } };
                 string template = DialogueService.NormalizePromptSegment(PromptService.LoadPromptTemplate("commoner_prompt.txt"));
                 Require(Program.PromptFileNames.Contains("commoner_prompt.txt") && PromptService.PromptMetadataByName().ContainsKey("commoner_prompt.txt")
                     && PromptService.DefaultPromptTemplates()["commoner_prompt.txt"].Length > 1000, "Commoner prompt is missing from editable inventory or embedded defaults.");
                 string first = DialogueService.BuildStableCharacterPrompt("commoner-fixture", "Sabina Doria", profile, characteristics);
-                Require(first.Contains(template) && first.Contains("Tavern work") && first.Contains("Patient with children")
+                Require(first.Contains(template) && first.Contains("Tavern work") && outwardPride.Length > 0
+                    && first.Contains(outwardPride) && !first.Contains("Patient with children")
                     && first.Contains("Dry wit"), "Role prompting replaced personality or missed native tavern occupation.");
                 string legacy = DialogueService.BuildCharacterFoundationText("verify_commoner", "commoner-fixture", "Sabina Doria", profile, characteristics, new Dictionary<string, object>());
                 string construction = CharactersService.BuildCharacterConstructionPrompt("verify_commoner", "commoner-fixture", profile, traits);
                 Require(legacy.Contains(template) && construction.Contains(template) && DialogueService.NormalizePromptSegment(construction).Contains(DialogueService.NormalizePromptSegment(PromptService.LoadPromptTemplate("world_tone.txt"))), "Legacy or first-contact construction omitted commoner/world layers.");
                 resident["recruited"] = true;
                 string recruited = DialogueService.BuildStableCharacterPrompt("commoner-fixture", "Sabina Doria", profile, characteristics);
-                Require(recruited.Contains("not a current shift") && recruited.Contains("Patient with children")
+                Require(recruited.Contains("not a current shift") && recruited.Contains(outwardPride) && !recruited.Contains("Patient with children")
                     && recruited.Contains("Tavern work") && recruited.Contains("Zeonica") && recruited.Contains("TavernWench")
                     && DialogueService.PromptHash(first) != DialogueService.PromptHash(recruited), "Recruitment did not invalidate the cached role or preserve personality.");
                 resident["recruited"] = false; resident["occupation"] = "Guard"; resident["military"] = true;
@@ -278,8 +283,14 @@ namespace ReignBetaServer
                 var profile = new Dictionary<string, object> { ["heroStringId"] = "commoner-fixture", ["name"] = "Sabina Doria",
                     ["encounteredResident"] = new Dictionary<string, object> { ["schema"] = "reign-encountered-resident-v1", ["occupation"] = "TavernWench", ["residentId"] = "commoner-envelopes" } };
                 PreserveCommonerHousehold(profile, new Dictionary<string, object>());
-                var characteristics = new Dictionary<string, object> { ["traits"] = new Dictionary<string, object> {
-                    ["basePersonalitySummary"] = "Distinctive practical outlook and dry humor." } };
+                var characteristics = new Dictionary<string, object> {
+                    ["traits"] = new Dictionary<string, object> {
+                        ["basePersonalitySummary"] = "She learned the family secret at the riverside workshop.",
+                        ["foundationTraits"] = new Dictionary<string, object> { ["pragmatism"] = 2 }
+                    },
+                    ["voice"] = new Dictionary<string, object> { ["speechStyle"] = "Dry humor and measured answers." }
+                };
+                string practicalOutlook = DialogueService.TraitValueDescriptor("pragmatism", 2);
                 var empty = new Dictionary<string, object>(); var rows = new List<Dictionary<string, object>>();
                 string template = DialogueService.NormalizePromptSegment(PromptService.LoadPromptTemplate("commoner_prompt.txt"));
                 var envelopes = new List<DialogueService.PromptEnvelope>();
@@ -296,7 +307,8 @@ namespace ReignBetaServer
                 foreach (var envelope in envelopes)
                 {
                     string text = string.Join("\n", envelope.Messages.Select(m => ReadString(m, "content", "")));
-                    Require(text.Contains(template) && text.Contains("Distinctive practical outlook") && text.Contains("WORLD TONE")
+                    Require(text.Contains(template) && practicalOutlook.Length > 0 && text.Contains(practicalOutlook)
+                        && text.Contains("Dry humor and measured answers.") && !text.Contains("riverside workshop") && text.Contains("WORLD TONE")
                         && DialogueService.NormalizePromptSegment(text).Contains(DialogueService.NormalizePromptSegment(BuildCommonerHouseholdPrompt(profile))),
                         "A production conversation envelope omitted commoner, household, personality or world layers.");
                 }
