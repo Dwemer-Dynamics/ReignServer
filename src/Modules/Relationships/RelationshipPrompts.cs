@@ -158,8 +158,17 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 // listener's projected turn can bring another person into context.
                 activeIds.IntersectWith(new[] { privateListener });
             }
+            string turnText = ReadFirstString(eventPayload, "playerText", "text", "message");
+            string playerWords = string.Join(" . ",DialogueService.AcceptedRelationshipSpeech(turnText));
+            var mentionContext = eventPayload;
+            if (playerWords != turnText)
+            {
+                mentionContext = new Dictionary<string,object>(eventPayload) { ["playerText"]=playerWords };
+                mentionContext.Remove("text");
+                mentionContext.Remove("message");
+            }
             List<string> mentionedIds = ResolveMentionedRelationshipHeroIds(
-                campaignId, eventPayload, speakerHeroId, playerId);
+                campaignId, mentionContext, speakerHeroId, playerId);
             foreach (string mentionedId in mentionedIds)
             {
                 if (!profiles.ContainsKey(mentionedId))
@@ -185,14 +194,27 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 .Where(id => !privateScene || id.Equals(playerId, StringComparison.OrdinalIgnoreCase)
                     || (!whispered && admitted.Contains(id)))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(51).ToList();
-            if (targetIds.Count == 0 && audience.Count == 0)
+            bool inquiry = !ReadBool(eventPayload, "officialMemoryFirewall", false) && ReputationService.IsWitnessInquiry(playerWords);
+            var builder = new StringBuilder();
+            var inquirySubjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool namedInquiry = false;
+            List<string> historyMentions = mentionedIds;
+            if (inquiry)
+            {
+                using var lookup = ReignDatabase.OpenCampaignConnection(campaignId);
+                namedInquiry = ReputationService.AppendWitnessInquiry(builder, inquirySubjects, lookup, campaignId,
+                    speakerHeroId, playerId, eventPayload, playerWords);
+                if (mentionedIds.Any(inquirySubjects.Contains))
+                    historyMentions = mentionedIds.Where(id => !inquirySubjects.Contains(id)
+                        || CharactersService.IdentityStateVerified(CharactersService.ReadAcquaintance(lookup, speakerHeroId, id))).ToList();
+            }
+            if (targetIds.Count == 0 && audience.Count == 0 && !namedInquiry)
                 return EmptyNpcRelationshipPromptContext("no_other_active_npcs");
 
             Dictionary<string, object> historyGeneration =
                 EnsureSharedRelationshipHistoriesForConversation(
-                    campaignId, speakerHeroId, activeIds, mentionedIds,
+                    campaignId, speakerHeroId, activeIds, historyMentions,
                     profiles, eventPayload);
-            StringBuilder builder = new StringBuilder();
             if (targetIds.Count != 0)
             {
                 builder.AppendLine("NPC-TO-NPC RELATIONSHIP CONDUCT");
@@ -223,6 +245,8 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                     targetProfile = targetProfile ?? new Dictionary<string, object> { ["heroStringId"] = targetId };
                     if (!identity.TryGetValue(targetId, out var acquaintance))
                         acquaintance = CharactersService.ReadAcquaintance(connection, speakerHeroId, targetId);
+                    if (inquirySubjects.Contains(targetId) && !activeIds.Contains(targetId)
+                        && !CharactersService.IdentityStateVerified(acquaintance)) continue;
                     Dictionary<string, object> identityView = CharactersService.BuildIdentityView(
                         acquaintance,
                         new Dictionary<string, object>
@@ -260,11 +284,14 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                     builder.AppendLine(PromptService.LoadPromptTemplate(RelationshipLevelPromptFile(band)).Trim());
                     foreach (string tag in tags)
                         builder.AppendLine(PromptService.LoadPromptTemplate(RelationshipTagPromptFile(tag)).Trim());
-                    Dictionary<string, object> socialStanding = ReputationService.BuildKnownSocialStandingView(connection,
-                        campaignId, ReadString(eventPayload, "timelineId", "main"), speakerHeroId, targetId,
-                        CharactersService.IdentityStateVerified(acquaintance),
-                        ReadDouble(eventPayload, "worldDay", 0d));
-                    builder.AppendLine(ReputationService.BuildKnownSocialStandingPromptBlock(socialStanding));
+                    if (!inquirySubjects.Contains(targetId))
+                    {
+                        Dictionary<string, object> socialStanding = ReputationService.BuildKnownSocialStandingView(connection,
+                            campaignId, ReadString(eventPayload, "timelineId", "main"), speakerHeroId, targetId,
+                            CharactersService.IdentityStateVerified(acquaintance),
+                            ReadDouble(eventPayload, "worldDay", 0d));
+                        builder.AppendLine(ReputationService.BuildKnownSocialStandingPromptBlock(socialStanding));
+                    }
                     string historyBlock = BuildSharedRelationshipHistoryPromptBlock(
                         connection, speakerHeroId, targetId, out List<string> historyIds, eventPayload, evidenceBudget);
                     if (!string.IsNullOrWhiteSpace(historyBlock))
@@ -297,6 +324,9 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             return new Dictionary<string, object>
             {
                 ["block"] = block,
+                ["observerId"] = speakerHeroId,
+                ["namedWitnessInquiry"] = namedInquiry,
+                ["inquirySubjectIds"] = inquirySubjects.ToList(),
                 ["targets"] = diagnostics,
                 ["targetCount"] = diagnostics.Count,
                 ["peoplePresentBesidesSpeaker"] = audience.Count,

@@ -254,19 +254,28 @@ AND ($observer='' OR e.person=$observer OR kind='version')
 AND ($result='' OR COALESCE(payload->>'status',payload->>'outcome','')=$result)
 ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
 
-        internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p) =>
+        internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p,
+            bool forConversation = false) =>
             ReignDatabase.QuerySql(c, WitnessScope + @", known AS (
-SELECT DISTINCT ON (k.incident_no) k.incident_no,k.version,k.evidence AS learned_evidence,k.route,k.world_time AS learned_day FROM witness_knowledge k
+SELECT DISTINCT ON (k.incident_no) k.incident_no,k.version,k.evidence AS learned_evidence,k.route,k.world_time AS learned_day,k.protective_silence FROM witness_knowledge k
 JOIN visible vis ON vis.owner=k.timeline_id AND vis.through_seq>=k.seq
 JOIN witness_incidents source ON source.incident_no=k.incident_no
 WHERE k.observer_id=$observer AND k.world_time<=$to
 AND ($subject='' OR source.subject_id=$subject OR source.second_subject=$subject)
-ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC)
+ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), accounts AS (
 SELECT i.incident_no,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
 FROM known k JOIN witness_incidents i ON i.incident_no=k.incident_no
 JOIN witness_versions z ON z.incident_no=k.incident_no AND z.version=k.version
-JOIN visible v ON v.owner=z.timeline_id AND v.through_seq>=z.seq
-ORDER BY k.learned_day DESC,i.incident_no DESC LIMIT $limit;", p);
+JOIN visible v ON v.owner=z.timeline_id AND v.through_seq>=z.seq "
+                + (forConversation ? "WHERE k.protective_silence=0 AND k.route<>'office' AND k.learned_evidence<>'office' " : "")
+                + (p.ContainsKey("topicTerms") ? @"), scored AS (
+ SELECT a.*, (SELECT count(*) FROM jsonb_array_elements_text(CAST($topicTerms AS jsonb)) q
+ WHERE q.value=ANY(regexp_split_to_array(lower(a.summary),'[^[:alnum:]]+'))) AS relevance FROM accounts a
+), ranked AS (
+ SELECT s.*,row_number() OVER(PARTITION BY conduct ORDER BY relevance DESC, learned_day DESC, incident_no DESC) AS within_kind
+ FROM scored s)
+SELECT * FROM ranked ORDER BY relevance DESC, within_kind, learned_day DESC, incident_no DESC LIMIT $limit;"
+                    : ") SELECT * FROM accounts ORDER BY learned_day DESC,incident_no DESC LIMIT $limit;"), p);
 
         // Operator profile only. Conversation and memory readers never call the old archive.
         internal static List<Dictionary<string,object>> ArchivedSubjectHistory(ReignDbConnection c,

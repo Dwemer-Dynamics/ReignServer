@@ -307,6 +307,7 @@ namespace ReignBetaServer
                 check("passive_prose_setting_preserves_numeric_arrival_and_idempotence", KnowsReport()
                     && ReadInt(dueResult,"witnessArrivals",0)>=1 && ReadInt(repeat,"witnessArrivals",0)==0,dueResult);
                 CheckWitnessOpinionLedger(c,campaign,check);
+                CheckNamedWitnessConversation(c,campaign,check);
                 CheckNativeWitnessOutcomes(c, campaign, check);
                 CheckPrivateVisitVows(c,campaign,check);
                 CheckIndependentWitnessConfirmation(c,campaign,check);
