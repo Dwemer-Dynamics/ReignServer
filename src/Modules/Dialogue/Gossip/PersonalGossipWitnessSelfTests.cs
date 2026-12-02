@@ -525,7 +525,9 @@ namespace ReignBetaServer
                 "people", new[] {subject, listener, contact}, "contacts", new[] { GossipFields("from", "native_witness", "to", "native_relative", "reach", "friends") });
             var payload = GossipFields("archetypeId", "coward", "subjectId", "native_subject", "sourceEventId", sourceKey,
                 "provenanceSummary", "The defeated commander retreated at the end of the field battle.", "witnessOutcome", packet);
-            var files = RelationshipsService.RelationshipFileSnapshot.Capture(campaign, "main", new[] { "native_subject", "native_witness" });
+            const string maireas = "lord_B8_l", nereida = "lord_1_45_3", lethessa = "reign_court_castle_EW2_child_4";
+            var files = RelationshipsService.RelationshipFileSnapshot.Capture(campaign, "main",
+                new[] { "native_subject", "native_witness", maireas, nereida, lethessa, "lord_1_7" });
             using var tx = c.BeginTransaction();
             long number = ReputationService.AcceptNativeWitnessOutcome(c, campaign, "main", payload, "event-retreat", 20, files);
             long replay = ReputationService.AcceptNativeWitnessOutcome(c, campaign, "main", payload, "second-intake-receipt", 20, files);
@@ -576,6 +578,72 @@ namespace ReignBetaServer
             packet["listeners"] = new[] { "person_absent_from_source" };
             check("native_source_requires_a_linked_person_for_every_listener",
                 ReputationService.AcceptNativeWitnessOutcome(c, campaign, "main", payload, "orphan", 20, files) == 0, null);
+
+            const string legacy = "combat_91111.2700_0|defender|captain";
+            const string victory = "Maireas led a war party to victory.";
+            const string defeat = "Nereida led a war party in defeat.";
+            long Battle(string key, string actor, string code, string summary, string transport, string timeline = "main")
+            {
+                var evidence = GossipFields("schema", Reign.Core.Contracts.Relationships.ReignWitnessOutcomeRules.Schema,
+                    "source", key, "subject", actor, "access", "firsthand", "people", new[] { GossipTestHero(actor) },
+                    "listeners", Array.Empty<string>(), "contacts", Array.Empty<Dictionary<string, object>>());
+                var outcome = GossipFields("subjectId", actor, "archetypeId", code, "sourceEventId", key,
+                    "provenanceSummary", summary, "witnessOutcome", evidence);
+                return ReputationService.AcceptNativeWitnessOutcome(c, campaign, timeline, outcome, transport, 20, files);
+            }
+            // Exactly the two genuine native receipts which collided on the pre-upgrade key.
+            var original = new ReputationService.WitnessedFact(campaign, "main", 20, "native_outcome", legacy,
+                "057453_5e63fd7e", "legacy-capture", "field_victory", maireas, "", maireas, victory, 18, .3);
+            long oldNumber = ReputationService.RecordWitnessedFact(c, original, Array.Empty<ReputationService.WitnessExposure>());
+            ReputationStore.InheritWitnessStream(c, tx, "main", "battle_before_defeat");
+            long distinct = Battle(legacy, nereida, "weak_captain", defeat, "057465_40e954b5");
+            bool priorRetained = Battle(legacy, maireas, "strong_captain", victory, "requeued-victory") == oldNumber;
+            bool duplicateRetained = Battle(legacy, nereida, "weak_captain", defeat, "requeued-defeat") == distinct;
+            var retained = ReignDatabase.QuerySql(c,
+                "SELECT subject_id,conduct,base_delta FROM witness_incidents WHERE incident_no=$id;", new() { ["id"] = distinct }).SingleOrDefault();
+            check("old_field_key_preserves_number_and_accepts_other_documented_commander_once",
+                oldNumber > 0 && distinct > 0 && distinct != oldNumber && priorRetained && duplicateRetained
+                && ReadString(retained, "subject_id", "") == nereida && ReadString(retained, "conduct", "") == "command_defeat"
+                && ReadInt(retained, "base_delta", 0) == -18, new { oldNumber, distinct });
+            long inherited = Battle(legacy, maireas, "strong_captain", victory, "inherited", "battle_before_defeat");
+            long branched = Battle(legacy, nereida, "weak_captain", defeat, "new-on-branch", "battle_before_defeat");
+            check("field_outcome_replay_honors_the_inherited_witness_boundary", inherited == oldNumber && branched > 0
+                && branched != distinct && branched != oldNumber
+                && Battle(legacy, nereida, "weak_captain", defeat, "branch-repeat", "battle_before_defeat") == branched, null);
+
+            const string firstBattle = "combat_v2_79d1c31e3f8d4c84961378813eaa8c96";
+            const string secondBattle = "combat_v2_e2d01871b3be48eb997cbb2e51d6d139";
+            string firstKey = firstBattle + "|attacker|" + maireas + "|captain";
+            string otherCaptainKey = firstBattle + "|defender|" + nereida + "|captain";
+            string laterKey = secondBattle + "|attacker|" + maireas + "|captain";
+            long first = Battle(firstKey, maireas, "strong_captain", victory, "first-transport");
+            long other = Battle(otherCaptainKey, nereida, "weak_captain", defeat, "other-captain");
+            long later = Battle(laterKey, maireas, "strong_captain", victory, "later-transport");
+            string alliedKey = firstBattle + "|attacker|" + lethessa + "|captain";
+            long allied = Battle(alliedKey, lethessa, "strong_captain", "Lethessa led a war party to victory.", "allied-commander");
+            check("field_battle_keys_keep_two_real_captains_and_a_same_principal_later_victory",
+                first > 0 && other > 0 && later > 0 && allied > 0 && new[] { first, other, later, allied }.Distinct().Count() == 4
+                && Battle(firstKey, maireas, "strong_captain", victory, "new-delivery-id") == first
+                && Battle(otherCaptainKey, nereida, "weak_captain", defeat, "another-loss-delivery") == other,
+                new { first, other, later, allied });
+            check("field_outcome_requires_its_recorded_role_and_principal",
+                Battle(firstKey, nereida, "strong_captain", victory, "wrong-principal") == 0
+                && Battle(firstKey, maireas, "tactician", victory, "wrong-role") == 0
+                && Battle(firstKey, maireas, "weak_captain", defeat, "contradicted-result") == 0
+                && Battle("combat_v2_0|attacker|" + maireas + "|captain", maireas, "strong_captain", victory, "invalid-receipt") == 0
+                && Battle(firstBattle + "|defender|" + nereida + "|uncaptured", nereida, "coward", defeat, "escape") == 0, null);
+            const string gariosSiege = "siege_castle_B5_91117.2100|besieger";
+            const string siegeSummary = "Garios failed to take Rhemtoil Castle before the siege ended.";
+            long siege = Battle(gariosSiege, "lord_1_7", "inept_besieger", siegeSummary, "siege-record");
+            long newSiege = Battle("siege_castle_B5_4580185c3f0d43078848e1af08b27b94|besieger", "lord_1_7",
+                "siege_commander", "Garios brought the siege of Rhemtoil Castle to victory.", "new-siege-result");
+            var siegeRows = ReignDatabase.QuerySql(c,
+                "SELECT base_delta FROM witness_incidents WHERE incident_no IN ($old,$new) ORDER BY base_delta;",
+                new() { ["old"] = siege, ["new"] = newSiege });
+            check("historical_garios_report_remains_at_its_original_number_while_a_new_verified_victory_receives_positive_credit",
+                siege > 0 && newSiege > 0 && siege != newSiege && siege != distinct
+                && Battle(gariosSiege, "lord_1_7", "inept_besieger", siegeSummary, "siege-retry") == siege
+                && siegeRows.Select(row => ReadInt(row, "base_delta", 0)).SequenceEqual(new[] { -36, 36 }), new { siege, newSiege });
             tx.Rollback();
         }
 

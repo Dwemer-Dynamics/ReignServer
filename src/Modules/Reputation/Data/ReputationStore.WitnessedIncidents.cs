@@ -148,7 +148,7 @@ SELECT $child,owner,through_seq FROM visible WHERE through_seq>0 ON CONFLICT DO 
 ON CONFLICT(timeline_id) DO UPDATE SET head=witness_streams.head+1 RETURNING head;", p).Single()["head"]);
 
         internal static Dictionary<string, object> FindWitnessSource(ReignDbConnection c, Dictionary<string, object> p) =>
-            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.incident_no,i.conduct FROM witness_incidents i
+            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.incident_no,i.conduct,i.subject_id FROM witness_incidents i
 JOIN visible v ON v.owner=i.timeline_id AND v.through_seq>=i.seq
 WHERE i.source_kind=$sourceKind AND i.source_key=$sourceKey LIMIT 1;", p).FirstOrDefault();
 
