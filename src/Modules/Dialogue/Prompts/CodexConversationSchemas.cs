@@ -287,6 +287,9 @@ namespace ReignBetaServer
                 ["gossipSignals"] = Array(GossipSignal()),
                 ["publicWitnessSignals"] = Array(Object(new Dictionary<string, object> {
                     ["topic"] = String(new[] { "shared_activity", "relationship", "politics", "gift", "conversation" }),
+                    ["conduct"] = String(new[] { "none", "public_familiarity", "improper_flirtation", "reciprocal_married_flirtation",
+                        "sovereign_humiliation", "public_commendation", "public_accusation" }),
+                    ["reciprocalQuote"] = String(),
                     ["evidenceQuote"] = String(), ["privacy"] = String(new[] { "public", "personal", "intimate", "secret" }),
                     ["existencePrivacy"] = String(new[] { "public", "personal", "intimate", "secret" }), ["promisedSecrecy"] = Boolean(),
                     ["salience"] = new Dictionary<string, object> {
@@ -346,7 +349,7 @@ namespace ReignBetaServer
             }
             if (payload.TryGetValue("rescueOpening", out object rescueOpening) && ToBool(rescueOpening))
                 properties["rescueOpeningEvidence"] = Object(new Dictionary<string, object> {
-                    ["eventId"] = String(), ["kind"] = String(new[] { "battle_rescue", "prison_rescue" })
+                    ["eventId"] = String(), ["kind"] = String(new[] { "battle_rescue", "prison_rescue", Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind })
                 }, null, false);
         }
 

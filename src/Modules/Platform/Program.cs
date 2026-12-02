@@ -224,15 +224,17 @@ namespace ReignBetaServer
         };
 
 #if !REIGN_EXCLUDE_VERIFICATION
-        internal static Dictionary<string, object> PersistBoundedMotiveCliReport(Dictionary<string, object> result, string evidenceDirectory)
+        internal static Dictionary<string, object> PersistBoundedCliReport(Dictionary<string, object> result, string evidenceDirectory, bool court = false)
         {
             Directory.CreateDirectory(evidenceDirectory);
             string fullJson = Json.Serialize(result);
-            string path = Path.Combine(evidenceDirectory, "motive-conversation-" + Guid.NewGuid().ToString("N") + ".json");
+            string name = court ? "court" : "motive-conversation";
+            string path = Path.Combine(evidenceDirectory, name + "-" + Guid.NewGuid().ToString("N") + ".json");
             File.WriteAllText(path, fullJson, new UTF8Encoding(false));
             var rows = ReadDictionaryList(result, "results");
             var failed = rows.Where(row => !VerificationService.CheckPassed(row)).ToList();
-            return TestDict("schema", "reign-motive-cli-summary-v1", "ok", ReadBool(result, "ok", false) && rows.Count > 0 && failed.Count == 0,
+            bool passed = ReadBool(result, "ok", false) && rows.Count > 0 && failed.Count == 0;
+            return TestDict("schema", court ? "reign-court-cli-summary-v1" : "reign-motive-cli-summary-v1", "ok", passed, "passed", passed,
                 "passedCount", rows.Count - failed.Count, "failedCount", failed.Count, "totalCount", rows.Count,
                 "failures", failed.Take(32).Select(row => TestDict("caseId", DialogueService.LimitText(ReadFirstString(row, "caseId", "id", "name"), 160),
                     "summary", DialogueService.LimitText(ReadFirstString(row, "summary", "error", "message"), 512))).ToList(),
@@ -424,7 +426,8 @@ namespace ReignBetaServer
                     ["totalCount"] = rows.Count,
                     ["results"] = rows
                 };
-                Console.WriteLine(Json.Serialize(result));
+                Console.WriteLine(Json.Serialize(HasArg(args, "--json")
+                    ? PersistBoundedCliReport(result, Path.Combine(TestsDir, "cli-reports"), court: true) : result));
                 Environment.ExitCode = ReadBool(result, "passed", false) ? 0 : 1;
                 return;
             }
@@ -455,7 +458,7 @@ namespace ReignBetaServer
                     ["passedCount"] = rows.Count(x => ReadBool(x, "passed", false)), ["totalCount"] = rows.Count, ["results"] = rows
                 };
                 Console.WriteLine(Json.Serialize(HasArg(args, "--json")
-                    ? PersistBoundedMotiveCliReport(result, Path.Combine(TestsDir, "cli-reports")) : result));
+                    ? PersistBoundedCliReport(result, Path.Combine(TestsDir, "cli-reports")) : result));
                 Environment.ExitCode = ReadBool(result, "ok", false) ? 0 : 1;
                 return;
             }

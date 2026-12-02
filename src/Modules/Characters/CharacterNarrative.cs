@@ -237,6 +237,8 @@ namespace ReignBetaServer
 
         internal static Dictionary<string, object> ResolveEffectiveNarrative(Dictionary<string, object> characteristics)
         {
+            if (ReadBool(characteristics,"relationshipDisclosureScoped",false))
+                return ReadDictionary(characteristics,"disclosureNarrative") ?? new Dictionary<string,object>();
             var baseNarrative = ReadDictionary(characteristics, "narrative") ?? new Dictionary<string, object>();
             if (ReadString(baseNarrative, "schema", "") != NarrativeSchema) return new Dictionary<string, object>();
             var effective = DeepCloneProfileDictionary(baseNarrative);
@@ -275,6 +277,52 @@ namespace ReignBetaServer
             return effective;
         }
 
+        internal static Dictionary<string,object> BuildDisclosurePromptView(Dictionary<string,object> source, int stage)
+        {
+            source ??= new Dictionary<string,object>();
+            var result = new Dictionary<string,object>(source);
+            var narrative = ResolveEffectiveNarrative(source);
+            var allowed = ReadDictionaryList(narrative,"items").Where(item =>
+            {
+                int required = ReadString(item,"category","") switch
+                {
+                    "hobby" => 1, "value" or "dream" or "desire" => 2, "formative" or "attachment" => 3,
+                    "wound" or "fear" or "jealousy" or "temptation" => 4, _ => 5
+                };
+                if (ReadString(item,"visibility","")=="private") required=Math.Max(4,required);
+                return stage>=required;
+            }).ToList();
+            var allowedIds = allowed.Select(item=>ReadString(item,"id","")).ToHashSet(StringComparer.Ordinal);
+            var defining = ReadStringList(narrative,"definingIds").Where(allowedIds.Contains).ToList();
+            result.Remove("narrative");
+            result.Remove("effectiveNarrative");
+            result["relationshipDisclosureScoped"]=true;
+            result["relationshipDisclosureStage"]=stage;
+            result["disclosureNarrative"]=new Dictionary<string,object> { ["items"]=allowed, ["definingIds"]=defining };
+            var background=ReadDictionary(source,"background") ?? new Dictionary<string,object>();
+            var permitted=new Dictionary<string,object>();
+            foreach (string key in new[] {"origin","upbringing","formativeEvents"})
+                if (stage>=3 && background.TryGetValue(key,out object value)) permitted[key]=value;
+            if (stage>=4 && allowed.Count==0 && background.TryGetValue("centralWound",out object wound)) permitted["centralWound"]=wound;
+            if (stage>=5 && background.TryGetValue("summary",out object summary)) permitted["summary"]=summary;
+            result["background"]=permitted;
+            if (stage<5) { result.Remove("hiddenHistory"); result.Remove("saveQuirks"); }
+            var motives=ReadDictionary(source,"motivations") ?? new Dictionary<string,object>();
+            result["motivations"]=motives.Where(m=>stage>=4 || (stage>=2 && m.Key is "dreams" or "linesTheyWillNotCross"))
+                .ToDictionary(m=>m.Key,m=>m.Value);
+            var dynamic=ReadDictionary(source,"dynamicCharacteristics");
+            if (dynamic!=null)
+            {
+                // A previously shared, source-bound remark can be recalled only in
+                // its admitted audience. It does not unlock its underlying item.
+                var active=ReadDictionaryList(dynamic,"active").Where(row=>IsReportedDynamicCharacteristic(row)
+                    ? ReadBool(source,"reportedSpeechPromptScope",false)
+                    : stage>=5).ToList();
+                result["dynamicCharacteristics"]=new Dictionary<string,object> { ["heroStringId"]=ReadString(dynamic,"heroStringId",""), ["active"]=active };
+            }
+            return result;
+        }
+
         private static string FormatNarrativeInterest(Dictionary<string, object> item, bool includeReportedSpeech)
         {
             string category = ReadString(item, "category", "");
@@ -292,15 +340,15 @@ namespace ReignBetaServer
                 + (speech.Length > 0 ? " PRIVATE development evidence. Preserve attribution and qualifications. " + speech : "");
         }
 
-        private static string BuildDefiningInterestsPrompt(Dictionary<string, object> characteristics)
+        internal static string BuildDefiningInterestsPrompt(Dictionary<string, object> characteristics)
         {
             var narrative = ResolveEffectiveNarrative(characteristics);
             var ids = ReadStringList(narrative, "definingIds");
-            if (ids.Count != 3) return "";
+            if (ids.Count == 0) return "";
             var items = ReadDictionaryList(narrative, "items");
             return NarrativeRealismPolicy + "\nCURRENT PERSONAL IMPORTANCE: the supplied current influence governs present strength, including after development or an editor correction. Historical examples of occasional practice do not cap a now-strong interest. "
                 + "When responsibilities are finished and the subject is personally relevant, let strong interests noticeably shape voluntary attention, enthusiasm, plans and personal tradeoffs. Do not invent extra duties merely to suppress them. "
-                + "The three concerns below are the strongest distinct personal priorities; other concerns enter when relevant.\n"
+                + "These are the most important concerns available for this audience.\n"
                 + string.Join("\n", ids.Select(id => items.FirstOrDefault(x => ReadString(x, "id", "") == id)).Where(x => x != null)
                     .Select(item => FormatNarrativeInterest(item, ReadBool(characteristics, "reportedSpeechPromptScope", false))));
         }

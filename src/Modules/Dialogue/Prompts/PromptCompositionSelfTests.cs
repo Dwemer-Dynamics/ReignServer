@@ -19,17 +19,19 @@ namespace ReignBetaServer
             check("publication_native_facts_override_authored_conflicts", own.Contains("Name: Mira")
                 && own.Contains("Role: Town notable") && own.Contains("Native age (years): 41")
                 && own.Contains("Use the current native identity, age, station and family facts")
-                && own.Contains(conflicting) && ownRoles.Contains("father=Beren [native_father]")
+                && !own.Contains(conflicting) && ownRoles.Contains("father=Beren [native_father]")
                 && !ownRoles.Contains("Oren") && !own.Contains("Stale display name"),
-                "The owner's foundation retains authored history as context while its own name, age and station and the existing family block explicitly supply native authority.");
+                "The reusable foundation carries native identity and excludes audience-specific authored history.");
 
             var privateContext = new StringBuilder();
             AppendServerContextFallback(privateContext, "relevant_memory", stack, TestDict(), TestDict(),
                 new List<Dictionary<string, object>>(), new List<Dictionary<string, object>>(), "What shaped you?", false);
-            check("publication_owner_memory_has_labeled_private_history", privateBackstory.Length > 0
-                && privateContext.ToString().Contains("Hidden history and private wounds")
-                && privateContext.ToString().Contains(privateBackstory),
-                "The owner's selected memory context can receive their private history.");
+            var confidant = new StringBuilder();
+            AppendServerContextFallback(confidant, "relevant_memory", CharactersService.BuildDisclosurePromptView(stack,5), TestDict(), TestDict(),
+                new List<Dictionary<string, object>>(), new List<Dictionary<string, object>>(), "What shaped you?", false);
+            check("publication_private_history_requires_earned_audience", privateBackstory.Length > 0
+                && !privateContext.ToString().Contains(privateBackstory) && confidant.ToString().Contains(privateBackstory),
+                "A cold or unscoped request cannot pull a private biography. The same fact is available in the earned private audience.");
 
             string other = BuildStableCharacterPrompt("unrelated_observer", "Anja", observer, TestDict())
                 + BuildInteractionRoleAttribution(payload, "unrelated_observer", "Anja", "the traveler");
@@ -148,9 +150,9 @@ namespace ReignBetaServer
             string expectedBackground = FormatNamedObjectForPrompt(expected, backgroundKeys);
             string backgroundFoundation = BuildStableCharacterPrompt("background-fixture", "Fixture Speaker", TestDict(),
                 TestDict("background", background));
-            add("stable_background_uses_one_native_biography_and_keeps_both_details",
-                backgroundFoundation.Split(new[] { nativeBiography }, StringSplitOptions.None).Length == 2
-                && backgroundFoundation.Contains(NormalizePromptSegment(expectedBackground))
+            add("public_foundation_excludes_personal_biography",
+                !backgroundFoundation.Contains(nativeBiography)
+                && NormalizePromptSegment(FormatStableCharacterBackground(background))==NormalizePromptSegment(expectedBackground)
                 && ReadString(background, "summary", "") == combinedSummary
                 && ReadString(background, "encyclopediaText", "") == encyclopedia, null);
 
@@ -206,8 +208,11 @@ namespace ReignBetaServer
                     ["age"] = 35, ["cultureId"] = noble ? "empire" : "aserai" };
                 if (!noble) profile["encounteredResident"] = new Dictionary<string, object> {
                     ["schema"] = "reign-encountered-resident-v1", ["residentId"] = id, ["occupation"] = "Merchant" };
-                var character = new Dictionary<string, object> { ["traits"] = new Dictionary<string, object> {
-                    ["basePersonalitySummary"] = "PERSONALITY_COVERAGE_SENTINEL: cautious and protective of family." } };
+                var temperament = TestDict("foundationTraits",TestDict("courage",noble ? 2 : -2,"tact",noble ? -2 : 2),
+                    "traitPercentages",TestDict("sociability",noble ? 8 : 96),
+                    "basePersonalitySummary","PRIVATE_PERSONALITY_SENTINEL: the author named a secret from this speaker's past.");
+                var character = TestDict("traits",temperament);
+                string publicTemperament=CharactersService.PublicPersonalityForConversation("Fixture Speaker",temperament);
                 var empty = new Dictionary<string, object>();
                 foreach (string mode in new[] { "dialogue", "party_chat", "social_event" })
                 foreach (bool structured in new[] { false, true })
@@ -245,7 +250,8 @@ namespace ReignBetaServer
                         && ReadInt(ReadDictionary(diagnostics, "conversationMessageStructure"), "referenceHistoryRecords", -1) == 0
                         && ReadInt(drinkBudget, "inputTokenBudget", 0) == ConversationDrinkInputTokenBudget
                         && ReadInt(drinkBudget, "inputTokenEstimate", int.MaxValue) <= ConversationDrinkInputTokenBudget
-                        && text.Contains("PERSONALITY_COVERAGE_SENTINEL") && text.Contains("AUTHORITATIVE FACT BOUNDARY")
+                        && publicTemperament.Length>0 && text.Contains(publicTemperament)
+                        && !text.Contains("PRIVATE_PERSONALITY_SENTINEL") && text.Contains("AUTHORITATIVE FACT BOUNDARY")
                         && text.Contains(expectedVoice)
                         && text.Contains("CULTURAL VOICE CHECK FOR THIS SPEAKER")
                         && text.Contains("visible spoken words")

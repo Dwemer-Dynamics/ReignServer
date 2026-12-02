@@ -186,6 +186,8 @@ namespace ReignBetaServer
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
+                if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,WorldSimulationService.ActiveWorldHistoryTimeline(connection)))
+                    return SpyWitnessError("This office records social operations through numbered witness accounts.");
                 ReputationService.EnsureSocialReputationSchema(connection);
 
                 bool positive = type == "fabricate_positive";

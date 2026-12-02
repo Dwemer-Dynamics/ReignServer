@@ -93,6 +93,13 @@ namespace ReignBetaServer
                 new GovernmentSponsorCandidate { HeroId = "willing_senator", Eligible = true, IssueSupport = 10, PetitionerRelation = -100 }
             };
             string sponsor = GovernmentBusinessRules.SelectSponsor(candidates);
+            var informedSponsor = new GovernmentSponsorCandidate { HeroId="informed", Eligible=true, IssueSupport=10, PetitionerRelation=100, HouseAdjustment=-12 };
+            var unconnectedSponsor = new GovernmentSponsorCandidate { HeroId="unconnected", Eligible=true, IssueSupport=4 };
+            add("government.sponsor_accounts_can_cost_the_family_a_petition",
+                GovernmentBusinessRules.SelectSponsor(new[]{informedSponsor,unconnectedSponsor})=="unconnected"
+                && GovernmentBusinessRules.SelectSponsor(new[]{informedSponsor})==string.Empty
+                && informedSponsor.PetitionerRelation==100,
+                "A seat can withdraw over a known house scandal while retaining personal goodwill toward the petitioner.",null);
             add("government.hearing_sponsor_requires_eligible_willing_member",
                 sponsor == "willing_senator"
                 && GovernmentBusinessRules.SelectSponsor(candidates.Take(3)) == string.Empty

@@ -592,6 +592,19 @@ WHERE observer_id=$observer AND subject_id=$subject AND identity_state<>'verifie
             return ReignDatabase.QuerySql(connection, "SELECT * FROM identity_roster WHERE hero_id=$observer OR hero_id=$subject;", parameters, transaction);
         }
 
+        internal static (List<Dictionary<string, object>> Roster, List<Dictionary<string, object>> Acquaintances)
+            ReadAudienceIdentityRows(ReignDbConnection connection, string observer, IReadOnlyList<string> subjects)
+        {
+            var parameters = new Dictionary<string, object> { ["observer"] = observer };
+            for (int i = 0; i < subjects.Count; i++) parameters["guest" + i] = subjects[i];
+            string slots = string.Join(",", Enumerable.Range(0, subjects.Count).Select(i => "$guest" + i));
+            var roster = ReignDatabase.QuerySql(connection,
+                "SELECT * FROM identity_roster WHERE hero_id IN ($observer," + slots + ");", parameters);
+            var acquaintances = ReignDatabase.QuerySql(connection,
+                "SELECT * FROM acquaintances WHERE observer_id=$observer AND subject_id IN (" + slots + ");", parameters);
+            return (roster, acquaintances);
+        }
+
         internal static List<Dictionary<string, object>> SelectAcquaintances2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM acquaintances WHERE observer_id=$observer AND subject_id=$subject LIMIT 1;", parameters, transaction);

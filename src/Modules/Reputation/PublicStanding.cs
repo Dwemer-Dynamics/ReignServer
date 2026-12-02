@@ -42,6 +42,7 @@ namespace ReignBetaServer
             string campaignId, string timelineId, double worldDay,
             bool recomputeTaggedSubjects = true)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return 0;
             EnsurePublicStandingSchema(connection);
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             ReputationStore.InsertOrIgnoreCharacterPublicStanding(connection, new Dictionary<string, object>
@@ -76,6 +77,7 @@ namespace ReignBetaServer
         internal static void RecomputePublicStandingForSubjects(ReignDbConnection connection,
             string campaignId, string timelineId, IEnumerable<string> subjectIds, double worldDay)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return;
             EnsurePublicStandingSchema(connection);
             foreach (string subjectId in (subjectIds ?? Enumerable.Empty<string>())
                 .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -90,6 +92,9 @@ namespace ReignBetaServer
             ReignDbConnection connection, string campaignId, string timelineId,
             string subjectId, double worldDay)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                return new() { ["subjectId"]=subjectId, ["standingValue"]=0, ["sources"]=Array.Empty<object>(),
+                    ["calculationStatus"]="archived", ["policy"]="witnessed" };
             EnsurePublicStandingSchema(connection);
             Dictionary<string, object> row = ReputationStore.SelectCharacterPublicStanding(connection, new Dictionary<string, object>
                 {

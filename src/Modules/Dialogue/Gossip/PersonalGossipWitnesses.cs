@@ -36,6 +36,10 @@ namespace ReignBetaServer
             return GossipSpeechSpans(text, blocks);
         }
 
+        internal static List<string> AcceptedRelationshipSpeech(string text) =>
+            string.IsNullOrWhiteSpace(text) || text.Contains("**", StringComparison.Ordinal)
+                ? new List<string>() : GossipSpeechSpans(text, InputNarrationBlocks(text));
+
         private static List<string> GossipSpeechSpans(string text, List<Dictionary<string, object>> blocks)
         {
             var spans = new List<string>();
@@ -111,28 +115,228 @@ namespace ReignBetaServer
                 >= Math.Min(2, ReadInt(ReadDictionary(topic, "policy"), "maximumOriginalsPerConversation", 2));
         }
 
+        private static List<Dictionary<string, object>> EligiblePublicWitnesses(Dictionary<string, object> payload,
+            string participant, string player, List<Dictionary<string, object>> people)
+        {
+            var none = new List<Dictionary<string, object>>();
+            string mode = ReadString(payload, "mode", "dialogue");
+            var scene = ConversationSceneSnapshot(mode, payload);
+            var presence = ReadDictionary(payload, "gossipPresence");
+            double day = ReadDouble(payload, "worldDay", -1);
+            if (mode == "correspondence" || ReadBool(payload, "officialMemoryFirewall", false)
+                || ReadString(payload, "privateAudienceHeroStringId", "").Length != 0 || ReadBool(scene, "private", true)
+                || ReadString(presence, "schema", "") != "reign-gossip-presence-v1" || !ReadBool(presence, "rosterComplete", false)
+                || GossipTimeline(presence) != GossipTimeline(payload) || !double.IsFinite(day) || day < 0
+                || ReadDouble(presence, "worldDay", -2) != day || people.Count > 8192) return none;
+
+            var present = ReadDictionary(payload, "conversationSceneState");
+            var current = present?.ContainsKey("current") == true ? ReadDictionaryList(present, "current")
+                : MergedInteractionParticipantProfiles(payload);
+            var currentIds = current.Select(CampaignFileService.CharacterIdFrom).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var audible = ReadStringList(scene, "witnessIds").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var main = people.FirstOrDefault(p => GossipSameId(GossipHeroId(p), player));
+            var other = people.FirstOrDefault(p => GossipSameId(GossipHeroId(p), participant));
+            if (main == null || other == null) return none;
+            return people.Where(p => audible.Contains(GossipHeroId(p)) && currentIds.Contains(GossipHeroId(p))
+                    && !GossipSameId(GossipHeroId(p), player) && !GossipSameId(GossipHeroId(p), participant)
+                    && GossipCommunicationAvailable(p) && GossipLocal(p, main) && GossipLocal(p, other))
+                .DistinctBy(GossipHeroId, StringComparer.OrdinalIgnoreCase).Take(50).ToList();
+        }
+
+        private static bool SupportedPublicSignal(Dictionary<string, object> signal)
+        {
+            int salience = GossipFeeling(signal, "salience");
+            return new[] { "shared_activity", "relationship", "politics", "gift", "conversation" }.Contains(ReadString(signal, "topic", ""))
+                && ReadDouble(signal, "confidence", 0) is >= .8 and <= 1 && salience > 0 && ReadDouble(signal, "salience", -1) == salience
+                && ReadString(signal, "privacy", "") == "public" && ReadString(signal, "existencePrivacy", "") == "public"
+                && signal.TryGetValue("promisedSecrecy", out object value) && value is false;
+        }
+
+        private sealed record WitnessHearing(List<Dictionary<string, object>> Signals, List<Dictionary<string, object>> People,
+            List<Dictionary<string, object>> Listeners, Dictionary<string, Dictionary<string, object>> Traits);
+
+        private static bool PublishesWitnessedConduct(AcceptedConversationUnit unit) =>
+            unit.CommitEffects && !unit.PrivateWhisper && !unit.DelimitedSpeechOnly && (unit.PublishSocial ||
+                (unit.PublishScene && unit.RetrievalEligible && unit.EventType is "social_event_turn" or "party_chat_turn"));
+
+        private static WitnessHearing PrepareWitnessHearing(AcceptedConversationUnit unit)
+        {
+            if (!PublishesWitnessedConduct(unit)) return null;
+            var signals = ReadDictionaryList(unit.Parsed, "publicWitnessSignals").Take(2).Where(SupportedPublicSignal)
+                .Where(s => ReadString(s, "conduct", "none") != "none").ToList();
+            if (signals.Count == 0) return null;
+            var people = ReadDictionaryList(ReadDictionary(unit.Payload, "gossipPresence"), "people");
+            var listeners = EligiblePublicWitnesses(unit.Payload, unit.Hero, unit.Player, people);
+            if (listeners.Count == 0) return null;
+            // File readers may take the campaign file lock. Finish those reads before the
+            // accepted-unit transaction or relationship lock is acquired, once per listener.
+            var traits = listeners.Select(GossipHeroId).Append(unit.Hero).Append(unit.Player).Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(id => id, id => CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(unit.Campaign, id, "traits.json")),
+                    StringComparer.OrdinalIgnoreCase);
+            return new(signals, people, listeners, traits);
+        }
+
+        private static List<long> AcceptWitnessedConduct(ReignDbConnection c, AcceptedConversationUnit unit,
+            List<Dictionary<string, object>> sourceRows, WitnessHearing hearing)
+        {
+            var incidents = new List<long>();
+            if (hearing == null) return incidents;
+            var people = hearing.People;
+            var listeners = hearing.Listeners;
+            var byId = people.Where(p => GossipHeroId(p).Length != 0).GroupBy(GossipHeroId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var turns = sourceRows.Where(r => GossipSameId(ReadString(r, "speaker_id", ""), unit.Hero)
+                    || GossipSameId(ReadString(r, "speaker_id", ""), unit.Player))
+                .Select(PublicGossipSource).ToList();
+            var present = ReadDictionaryList(unit.Payload, "sceneParticipants").GroupBy(CampaignFileService.CharacterIdFrom,
+                StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var reciprocalTurns = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var signal in hearing.Signals.OrderByDescending(s => ReadString(s, "conduct", "") == "reciprocal_married_flirtation"))
+            {
+                string quote = ReadString(signal, "evidenceQuote", "").Trim();
+                var matches = turns.Where(t => PublicGossipQuoteSupported(quote, t)).ToList();
+                if (matches.Count != 1 || quote.Length > 480) continue;
+                var turn = matches[0];
+                string author = ReadString(turn, "speaker_id", ""), turnId = ReadString(turn, "turn_id", "");
+                if (turnId.Length == 0 || !byId.ContainsKey(author)) continue;
+                if (reciprocalTurns.Contains(turnId) && ReadString(signal, "conduct", "") is "improper_flirtation" or "public_familiarity")
+                    continue;
+                string counterpart = GossipSameId(author, unit.Player) ? unit.Hero : unit.Player;
+                bool group = unit.GroupConversation || unit.EventType == "social_event_turn";
+                if (group)
+                {
+                    // The floor knows whom a player addressed. A group speaker can react to an
+                    // attributed prior contribution. Neither makes every guest an addressee.
+                    var addressed = ReadStringList(ReadDictionary(unit.Payload, "groupTurnPlan"), "addressedHeroStringIds");
+                    string reaction = ReadString(unit.Parsed, "reactionTargetHeroStringId", "");
+                    bool prior = ReadDictionaryList(unit.Payload, "groupTurnResponses")
+                        .Any(row => GossipSameId(ReadFirstString(row, "heroStringId", "speakerHeroStringId"), reaction));
+                    if (GossipSameId(author, unit.Player)) counterpart = addressed.Count == 1 ? addressed[0] : "";
+                    else if (prior) counterpart = reaction;
+                    else if (!(addressed.Count == 1 && GossipSameId(addressed[0], author))) counterpart = "";
+                }
+                string conduct = ReadString(signal, "conduct", ""), otherSubject = "", subject = author;
+                string sourceKey = turnId, receipt = turnId, hash = ReadString(turn, "projectionHash", "");
+                bool addressedHere = byId.ContainsKey(counterpart) && present.ContainsKey(counterpart)
+                    && (GossipSameId(counterpart, unit.Player) || GossipSameId(counterpart, unit.Hero)
+                        || listeners.Any(w => GossipSameId(GossipHeroId(w), counterpart)));
+                int baseline;
+                string label;
+                switch (conduct)
+                {
+                    case "public_familiarity": baseline = -4; label = "A familiar address in public"; break;
+                    case "improper_flirtation": baseline = -18; label = "Open flirtation"; break;
+                    case "reciprocal_married_flirtation":
+                        string response = ReadString(signal, "reciprocalQuote", "").Trim();
+                        var reciprocal = turns.Where(t => PublicGossipQuoteSupported(response, t)).ToList();
+                        if (!addressedHere || reciprocal.Count != 1 || !GossipSameId(ReadString(reciprocal[0], "speaker_id", ""), counterpart)
+                            || response.Length > 480 || GossipSameId(author, counterpart)) continue;
+                        string spouse = ReadString(byId[author], "spouseId", ""), otherSpouse = ReadString(byId[counterpart], "spouseId", "");
+                        if (spouse.Length == 0 || otherSpouse.Length == 0 || GossipSameId(spouse, counterpart)
+                            || GossipSameId(otherSpouse, author) || GossipSameId(spouse, otherSpouse)) continue;
+                        otherSubject = counterpart; baseline = -36; label = "Reciprocal public flirtation";
+                        var sources = new[] { turn, reciprocal[0] }.OrderBy(t => ReadString(t, "turn_id", ""), StringComparer.Ordinal).ToList();
+                        foreach (var source in sources) reciprocalTurns.Add(ReadString(source, "turn_id", ""));
+                        sourceKey = string.Join("|", sources.Select(t => ReadString(t, "turn_id", "")));
+                        receipt = sourceKey;
+                        hash = PromptHash(string.Join("|", sources.Select(t => ReadString(t, "projectionHash", ""))));
+                        quote += " / " + response;
+                        break;
+                    case "sovereign_humiliation":
+                        if (!addressedHere || !ReadBool(present[counterpart], "isRuler", false)) continue;
+                        baseline = -36; label = "Public humiliation of a ruler"; break;
+                    case "public_commendation":
+                    case "public_accusation":
+                        if (!addressedHere) continue;
+                        var mentions = GossipMentionedIds(quote, GossipFields(), GossipFields(), people);
+                        if (mentions.Count == 1 && byId.ContainsKey(mentions[0])) counterpart = mentions[0];
+                        else if (mentions.Count > 0 || !Regex.IsMatch(quote, @"\byou(?:r|rs|rself|'ve|'re)?\b", RegexOptions.IgnoreCase)) continue;
+                        subject = counterpart; baseline = 0;
+                        label = conduct == "public_commendation" ? "Words of public commendation" : "An accusation voiced in public";
+                        break;
+                    default: continue;
+                }
+                var fact = new ReputationService.WitnessedFact(unit.Campaign, GossipTimeline(unit.Payload),
+                    ReadDouble(unit.Payload, "worldDay", 0), "accepted_public_words", sourceKey, receipt, hash, conduct,
+                    subject, otherSubject, author, label + " — “" + quote + "”", baseline,
+                    Math.Max(Math.Abs(baseline) / 60d, GossipFeeling(signal, "salience") / 200d), Realm:ReadString(byId[subject],"kingdomId",""),
+                    Clan:present.TryGetValue(subject,out var subjectProfile) ? ReadString(subjectProfile,"clanId","") : "",
+                    SecondClan:!string.IsNullOrEmpty(otherSubject) && present.TryGetValue(otherSubject,out var secondProfile)
+                        ? ReadString(secondProfile,"clanId","") : "");
+                var heard = BuildPublicWitnessAudience(c, fact, unit, hearing, byId, present);
+                long number = ReputationService.RecordWitnessedFact(c, fact, heard);
+                if (!incidents.Contains(number)) incidents.Add(number);
+            }
+            return incidents;
+        }
+
+        private static List<ReputationService.WitnessExposure> BuildPublicWitnessAudience(ReignDbConnection c,
+            ReputationService.WitnessedFact fact, AcceptedConversationUnit unit, WitnessHearing hearing,
+            Dictionary<string, Dictionary<string, object>> people, Dictionary<string, Dictionary<string, object>> present)
+        {
+            var listeners = hearing.Listeners;
+            var audience = listeners.Select(GossipHeroId).Append(unit.Hero).Append(unit.Player).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var subjects = new[] { fact.Subject, fact.SecondSubject }.Where(id => id.Length > 0).ToArray();
+            var keys = audience.SelectMany(id => subjects.Where(s => !GossipSameId(id, s))
+                .Select(s => RelationshipsService.AmbientPairKey(id, s))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var chemistry = RelationshipsStore.ReadPromptAudiencePairs(c, keys).ToDictionary(
+                row => ReadString(row, "pair_key", ""), StringComparer.OrdinalIgnoreCase);
+            var outsiders = people.Values.Where(GossipCommunicationAvailable).Where(p => !audience.Contains(GossipHeroId(p), StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(GossipHeroId, StringComparer.OrdinalIgnoreCase);
+            var contacts = ReputationStore.ReadWitnessContacts(c, listeners.Select(GossipHeroId), outsiders.Keys)
+                .ToLookup(row => ReadString(row, "sender", ""), StringComparer.OrdinalIgnoreCase);
+            var kin = outsiders.Values.SelectMany(p => new[] { "spouseId", "motherId", "fatherId" }
+                    .Select(key => (Relative: ReadString(p, key, ""), Id: GossipHeroId(p))))
+                .Where(x => x.Relative.Length > 0).ToLookup(x => x.Relative, x => x.Id, StringComparer.OrdinalIgnoreCase);
+            var result = new List<ReputationService.WitnessExposure>();
+            foreach (string id in audience)
+            {
+                var observer = people[id];
+                var traits = hearing.Traits[id];
+                double Trait(string key) => GossipTrait(traits, key) / 100d;
+                var stakes = new List<ReputationService.WitnessStake>();
+                double bond = 0;
+                foreach (string subject in subjects)
+                {
+                    if (GossipSameId(id, subject)) continue;
+                    chemistry.TryGetValue(RelationshipsService.AmbientPairKey(id, subject), out var pair);
+                    int affinity = pair == null ? 0 : ReputationService.EffectiveDirectionalAffinity(pair, GossipSameId(ReadString(pair, "hero_a_id", ""), id));
+                    bond = Math.Max(bond, affinity);
+                    bool family = GossipFamily(observer, people[subject]);
+                    bool sameRealm = GossipSameId(ReadString(observer, "kingdomId", ""), ReadString(people[subject], "kingdomId", ""));
+                    bool sameHouse = present.TryGetValue(id, out var op) && present.TryGetValue(subject, out var sp)
+                        && GossipSameId(ReadString(op, "clanId", ""), ReadString(sp, "clanId", ""));
+                    double stake = family || ReadInt(pair, "lover_active", 0) != 0 ? 1.25 : sameRealm || sameHouse || Math.Abs(affinity) >= 30 ? 1 : .5;
+                    double temperament = WitnessTemperament(fact.Conduct, traits, family);
+                    stakes.Add(new(subject, stake, temperament));
+                }
+                var onward = new List<ReputationService.WitnessContact>();
+                string route = GossipSameId(id, fact.Author) ? "own_words" : GossipSameId(id, unit.Hero) || GossipSameId(id, unit.Player) ? "participant" : "witness";
+                if (route == "witness")
+                {
+                    var options = contacts[id].Select(row => (Id: ReadString(row, "recipient", ""), Reach: ReadString(row, "reach", "friends")))
+                        .Concat(kin[id].Concat(new[] { ReadString(observer, "fatherId", ""), ReadString(observer, "motherId", ""),
+                            ReadString(observer, "spouseId", "") }).Select(relative => (Id: relative, Reach: "friends")));
+                    foreach (var option in options.DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (!outsiders.TryGetValue(option.Id, out var contact)) continue;
+                        var onwardContact = WitnessTravelContact(observer, contact, option.Reach);
+                        if (onwardContact != null) onward.Add(onwardContact);
+                    }
+                }
+                result.Add(new(id, route, bond, Trait("loyalty"), ReputationService.WitnessInclination(traits), stakes, onward));
+            }
+            return result;
+        }
+
         private static void AcceptPublicWitnessGossip(ReignDbConnection c, string campaign, Dictionary<string, object> payload,
             Dictionary<string, object> parsed, Dictionary<string, object> episode, string participant, string player,
             List<Dictionary<string, object>> people)
         {
-            string mode = ReadString(payload, "mode", "dialogue");
-            if (mode == "correspondence" || ReadBool(payload, "officialMemoryFirewall", false)
-                || ReadBool(ConversationSceneSnapshot(mode, payload), "private", false)) return;
             string session = ReadString(episode, "sessionId", ""), exchange = ReadString(episode, "exchangeId", "");
             string timeline = GossipTimeline(payload);
             double day = ReadDouble(payload, "worldDay", 0);
-            var presence = ReadDictionary(payload, "gossipPresence");
-            if (!ReadBool(presence, "rosterComplete", false) || GossipTimeline(presence) != timeline
-                || ReadDouble(presence, "worldDay", -1) != day) return;
-            var nativeSceneIds = ReadStringList(ConversationSceneSnapshot(mode, payload), "witnessIds");
-            var current = ReadDictionaryList(ReadDictionary(payload, "conversationSceneState"), "current");
-            if (ReadDictionary(payload, "conversationSceneState")?.ContainsKey("current") == true && current.Count == 0) return;
-            var scenePeople = (current.Count > 0 ? current : MergedInteractionParticipantProfiles(payload)).Select(CampaignFileService.CharacterIdFrom)
-                .Where(id => id.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var witnesses = people.Where(person => nativeSceneIds.Contains(GossipHeroId(person), StringComparer.OrdinalIgnoreCase)
-                    && scenePeople.Contains(GossipHeroId(person)) && GossipCommunicationAvailable(person)
-                    && !GossipSameId(GossipHeroId(person), participant) && !GossipSameId(GossipHeroId(person), player))
-                .GroupBy(GossipHeroId, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+            var witnesses = EligiblePublicWitnesses(payload, participant, player, people)
                 .OrderBy(person => PromptHash(timeline + "|" + session + "|" + Math.Floor(day).ToString(CultureInfo.InvariantCulture) + "|" + GossipHeroId(person)), StringComparer.Ordinal)
                 .Take(16).ToList();
             if (session.Length == 0 || exchange.Length == 0 || witnesses.Count == 0) return;
@@ -149,11 +353,7 @@ namespace ReignBetaServer
             {
                 string category = ReadString(signal, "topic", ""), quote = ReadString(signal, "evidenceQuote", "").Trim();
                 int salience = GossipFeeling(signal, "salience");
-                if (!new[] { "shared_activity", "relationship", "politics", "gift", "conversation" }.Contains(category)
-                    || !(ReadDouble(signal, "confidence", 0) >= .80 && ReadDouble(signal, "confidence", 0) <= 1)
-                    || ReadDouble(signal, "salience", -1) != salience || salience == 0
-                    || ReadString(signal, "privacy", "") != "public" || ReadString(signal, "existencePrivacy", "") != "public"
-                    || !signal.TryGetValue("promisedSecrecy", out object secrecy) || secrecy is not bool promised || promised) continue;
+                if (!SupportedPublicSignal(signal)) continue;
                 // Check ambiguity before whole-record budget omission.
                 var matches = turns.Where(source => PublicGossipQuoteSupported(quote, source)).ToList();
                 if (matches.Count != 1) continue;
@@ -167,7 +367,6 @@ namespace ReignBetaServer
                 foreach (var witness in witnesses)
                 {
                     string observer = GossipHeroId(witness);
-                    if (!GossipLocal(witness, main) || !GossipLocal(witness, other)) continue;
                     string id = GossipTopicId(timeline, observer, player, day, category, participant) + "_witness";
                     var prior = DialogueStore.SelectPersonalGossipTopics(c, GossipFields("id", id)).FirstOrDefault();
                     if (prior != null && ReadString(prior, "status", "") == "queued") continue;
@@ -177,7 +376,7 @@ namespace ReignBetaServer
                         ? ReadString(other, "name", "another guest") : "another guest";
                     var metadata = GossipFields("topic", category, "confidence", ReadDouble(signal, "confidence", 0),
                         "evidenceQuote", quote, "excitement", 0, "curiosity", 0, "hurt", 0,
-                        "privacy", ReadString(signal, "privacy", ""), "existencePrivacy", ReadString(signal, "existencePrivacy", ""), "promisedSecrecy", promised,
+                        "privacy", ReadString(signal, "privacy", ""), "existencePrivacy", ReadString(signal, "existencePrivacy", ""), "promisedSecrecy", false,
                         "ownCompromising", false, "confidenceOwnerIds", Array.Empty<string>(), "targets", Array.Empty<object>());
                     var topic = GossipFields("id", id, "timelineId", timeline, "speakerId", observer, "playerId", player,
                         "sessionId", session, "createdDay", prior == null ? day : ReadDouble(prior, "created_day", day), "worldDay", day,

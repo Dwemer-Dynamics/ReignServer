@@ -334,6 +334,8 @@ namespace ReignBetaServer
                 add("unchanged_observed_heroes_are_not_rewritten",
                     unchangedHeroTimestamp == 17,
                     "Repeated daily presence keeps the durable roster current without rewriting unchanged lifecycle profiles.");
+                CheckWeeklyCourtRules(ingestCampaignId, add);
+                CheckLocalMarketOpinions(ingestCampaignId, add);
             }
             finally
             {
@@ -343,6 +345,74 @@ namespace ReignBetaServer
             results.AddRange(RunDailyRandomRelationshipMatchingSelfTests());
             results.AddRange(RunMbtiRelationshipPersistenceSelfTests());
             return results;
+        }
+
+        private static void CheckWeeklyCourtRules(string campaign, Action<string,bool,string> add)
+        {
+            const string ruler="atomic_a", noble="atomic_b", timeline="main";
+            using var c = ReignDatabase.OpenCampaignConnection(campaign);
+            EnsureMbtiRelationshipSchema(c);
+            EnsureWorldRelationshipSchema(c);
+            RelationshipsStore.InsertRelationshipPairChemistry3(c, TestDict("pair", AmbientPairKey(ruler,noble), "ts", 1));
+            var royalPair = TestDict("ruler",ruler,"noble",noble,"kingdom","court_realm",
+                "rulerBasis","party","rulerScore",100,"nobleBasis","beliefs","nobleScore",-100);
+            var packet = TestDict("complete",true,"daysPerWeek",7,"pairs",new List<Dictionary<string,object>> { royalPair });
+            using (var tx = c.BeginTransaction())
+            {
+                RememberRulerWeek(c,timeline,14,packet);
+                var week = RelationshipsStore.ReadRulerWeek(c,timeline,14,loadPairs:true);
+                var pairs = RulerWeekPairs(week);
+                int first = ProcessWeeklyRulerRelations(c,campaign,timeline,week,pairs,14);
+                int again = ProcessWeeklyRulerRelations(c,campaign,timeline,week,pairs,14);
+                var page = TestDict("timeline",timeline,"from",14,"to",21,"observer","","result","","offset",0,"limit",10);
+                var saved = RelationshipsStore.ReadCourtRuleReceipts(c,page,weekly:true);
+                add("weekly_remote_noble_two_directed_political_rolls",first == 2 && again == 0 && saved.Count == 2 &&
+                    saved.All(r => ReadInt(r,"chance",0) == WeeklyRulerChance(ReadInt(r,"mbti_chance",0),
+                        ReadString(r,"observer_id","") == ruler ? 100 : -100)
+                        && Math.Abs(ReadInt(r,"requested",0)) is >= 1 and <= 15),
+                    "One native roster input rolls both directions with signed politics and needs no physical meeting.");
+                var rulerHero = TestDict("kingdomId","court_realm","isLord",true,"isRuler",true);
+                var subjectHero = TestDict("kingdomId","court_realm","isLord",true,"isRuler",false);
+                bool replaced = RulerCadenceReplacesDaily(week,15,rulerHero,subjectHero);
+                subjectHero["kingdomId"]="another_realm";
+                add("court_daily_change_resumes_after_defection",replaced && !RulerCadenceReplacesDaily(week,15,rulerHero,subjectHero)
+                    && RulerWeekPairs(RelationshipsStore.ReadRulerWeek(c,timeline,15,loadPairs:true)).Count==0,
+                    "Only a currently eligible ruler and vassal pair skips its ordinary daily roll; later days need no weekly roster download.");
+                ReputationStore.InheritWitnessStream(c,tx,timeline,"court_child");
+                page["timeline"]="court_child";
+                add("court_week_frozen_on_fork",RelationshipsStore.ReadCourtRuleReceipts(c,page,weekly:true).Count==2
+                    && ProcessWeeklyRulerRelations(c,campaign,"court_child",week,pairs,14)==0,
+                    "A verified child inherits the completed weekly rolls and cannot grant either direction twice.");
+                tx.Commit();
+            }
+            add("court_attention_neglect_schedule",ReputationService.CourtAttentionNeglect(10,null)==1
+                && ReputationService.CourtAttentionNeglect(10,10)==.25 && ReputationService.CourtAttentionNeglect(24,10)==1,
+                "Renewed contact reduces resentment and a fortnight of neglect restores its full chance.");
+            CharactersService.EnsureIdentitySchema(c);
+            ReputationService.EnsureSocialReputationSchema(c);
+            foreach (string id in new[] { ruler,noble,"court_observer","court_outsider" })
+                CharactersService.UpsertIdentityRosterHero(c,TestDict("heroStringId",id,"name",id,"isPlayer",id==ruler,"isRuler",id==ruler,
+                    "isLord",true,"isAlive",true,"isAdult",true,"kingdomId",id=="court_outsider" ? "other" : "court_realm"),1);
+            foreach (string target in new[] {ruler,noble})
+            {
+                string pair=AmbientPairKey(target,"court_observer");
+                RelationshipsStore.UpsertRelationshipPairChemistry(c,TestDict("pair",pair,"a",target,"b","court_observer",
+                    "typeA","INTJ","typeB","ESFP","baseAB",50,"baseBA",50,"chanceAB",50,"chanceBA",50,
+                    "affinityAB",25,"affinityBA",25,"tagAB","acquaintance","tagBA","acquaintance","day",1,
+                    "projected",25,"pending",0,"action","","version",MbtiChemistryVersion,"ts",1));
+            }
+            var five=Enumerable.Range(1,5).Select(i => ("attention-"+i,14d)).ToList();
+            var firstFive=ReputationService.RecordPlayerRulerAttention(c,campaign,timeline,ruler,noble,five);
+            var sixth=new[]{("attention-6",15d)};
+            var threshold=ReputationService.RecordPlayerRulerAttention(c,campaign,timeline,ruler,noble,sixth);
+            var replay=ReputationService.RecordPlayerRulerAttention(c,campaign,timeline,ruler,noble,sixth);
+            var observed=RelationshipsStore.ReadCourtRuleReceipts(c,TestDict("timeline",timeline,"from",14,"to",21,
+                "observer","","result","","offset",0,"limit",10),weekly:false);
+            add("six_exchanges_private_court_attention",ReadInt(firstFive,"directionalRolls",-1)==0 && ReadInt(threshold,"directionalRolls",-1)==2
+                && replay==null && observed.Count==2 && observed.All(r=>ReadString(r,"observer_id","")=="court_observer"
+                    && ReadInt(r,"actual",9)==ReadInt(r,"requested",8))
+                && observed.Select(r=>ReadString(r,"target_id","")).ToHashSet().SetEquals(new[]{ruler,noble}),
+                "The sixth accepted exchange gives the ruler's other eligible noble two independent decisions exactly once.");
         }
 
         private static List<Dictionary<string, object>>

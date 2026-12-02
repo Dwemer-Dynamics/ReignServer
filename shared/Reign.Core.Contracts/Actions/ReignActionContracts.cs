@@ -237,6 +237,8 @@ namespace Reign.Core.Contracts.Actions
                 var definition = resolve(c.ActionId);
                 if (definition == null) { errors.Add("Unknown action: " + c.ActionId); continue; }
                 errors.AddRange(ReignSpouseSeparation.Validate(a, c));
+                if (c.ActionId == ReignNegotiatedRelease.ActionId && !ReignNegotiatedRelease.ValidParties(a, c))
+                    errors.Add("Ask the present captor for an immediate, in-person release to you.");
                 if (a.Origin == ActionOrigin.Conversation && !definition.ConversationEligible) errors.Add("This action is available only to an operator.");
                 if (a.Origin == ActionOrigin.Conversation && definition.ConversationEligible
                     && !ReignActionConversationPolicy.Allows(definition, c.ActorId == a.PlayerId))

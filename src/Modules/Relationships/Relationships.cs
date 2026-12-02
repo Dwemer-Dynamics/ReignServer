@@ -69,7 +69,12 @@ namespace ReignBetaServer
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 EnsureMbtiRelationshipSchema(connection);
-                Dictionary<string, object> applied = RelationshipEvaluateCore(connection, payload, campaignId, eventId, subjectId, targetId);
+                Dictionary<string, object> applied;
+                using (var transaction = connection.BeginTransaction())
+                {
+                    applied = RelationshipEvaluateCore(connection, payload, campaignId, eventId, subjectId, targetId);
+                    transaction.Commit();
+                }
                 if (!ReadBool(applied, "idempotent", false))
                     CompleteRelationshipEvaluationReputation(connection, campaignId, ReadString(payload, "timelineId", "main"),
                         targetId, ReadDouble(applied, "worldDay", 0d), eventId, ReadInt(applied, "nativeRelationDelta", 0));
@@ -102,6 +107,8 @@ namespace ReignBetaServer
                 int nativeDelta = DetermineSmallNativeRelationshipDelta(payload);
                 string pairKey = AmbientPairKey(subjectId, targetId);
                 Dictionary<string, object> chemistry = RelationshipsStore.SelectRelationshipPairChemistry8(connection, new Dictionary<string, object> { ["pair"] = pairKey }).FirstOrDefault();
+                nativeDelta = BudgetAcceptedDirectGain(connection, ReadString(payload, "timelineId", "main"),
+                    subjectId, targetId, "direct_interaction", eventId, worldDay, nativeDelta, chemistry);
                 if (chemistry != null && nativeDelta != 0)
                 {
                     string timelineId = ReadString(payload, "timelineId", "main");
@@ -635,18 +642,16 @@ namespace ReignBetaServer
                 // The action-report route's campaign read lease excludes restores. World history
                 // can switch its active timeline independently, so both directions use the
                 // timeline verified at admission and the day captured in the report.
+                HashSet<string> playerIds;
                 using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
+                {
                     scopeError = CompletedActionRelationshipScopeError(connection, payload, timelineId, scoped);
+                    playerIds = LoadNativeRelationPlayerHeroIds(connection);
+                }
                 if (scopeError.Length > 0) return changes;
 
-                List<int> nativeDeltas = new List<int>();
-                foreach (Dictionary<string, object> direction in directions)
-                {
-                    Dictionary<string, object> evaluation = RelationshipEvaluateApiLocked(direction);
-                    int delta = ReadInt(evaluation, "nativeRelationDelta", 0);
-                    if (delta != 0 && !ReadBool(evaluation, "idempotent", false)) nativeDeltas.Add(delta);
-                }
-                int sharedDelta = CompletedActionSharedDelta(nativeDeltas);
+                var evaluations = directions.Select(RelationshipEvaluateApiLocked).ToList();
+                int sharedDelta = CompletedActionNativeDelta(evaluations, playerIds);
                 if (sharedDelta != 0)
                 {
                     changes.Add(new Dictionary<string, object> { ["subjectId"] = ReadString(directions[0], "subjectId", ""), ["targetId"] = ReadString(directions[0], "targetId", ""), ["delta"] = sharedDelta, ["eventId"] = "action_relationship_" + ReadString(directions[0], "actionId", "") });
@@ -731,13 +736,23 @@ namespace ReignBetaServer
         internal static int CompletedActionSharedDelta(List<int> nativeDeltas) => nativeDeltas.Count == 0 ? 0
             : Clamp((int)Math.Round(nativeDeltas.Average(), MidpointRounding.AwayFromZero), -25, 15);
 
+        private static int CompletedActionNativeDelta(List<Dictionary<string,object>> evaluations, HashSet<string> playerIds)
+        {
+            // Bannerlord has a single slot for the pair. The player-facing value belongs to the NPC.
+            var towardPlayer = evaluations.FirstOrDefault(row => playerIds.Contains(ReadString(row, "targetId", ""))
+                && !playerIds.Contains(ReadString(row, "subjectId", "")));
+            if (towardPlayer != null)
+                return ReadBool(towardPlayer, "idempotent", false) ? 0 : ReadInt(towardPlayer, "nativeRelationDelta", 0);
+            return CompletedActionSharedDelta(evaluations.Where(row => !ReadBool(row, "idempotent", false))
+                .Select(row => ReadInt(row, "nativeRelationDelta", 0)).Where(delta => delta != 0).ToList());
+        }
+
         // Opt-in terminal reports only: both directional evaluations and their
         // idempotency rows join the caller's transaction. The caller has verified
         // that no directional row predates the protocol, so none is idempotent here.
         internal static int EvaluateCompletedActionRelationshipsInTransaction(ReignDbConnection connection,
             List<Dictionary<string, object>> directions, List<Dictionary<string, object>> evaluations)
         {
-            List<int> nativeDeltas = new List<int>();
             foreach (Dictionary<string, object> direction in directions)
             {
                 Dictionary<string, object> evaluation = RelationshipEvaluateCore(connection, direction,
@@ -746,10 +761,8 @@ namespace ReignBetaServer
                 if (ReadBool(evaluation, "idempotent", false))
                     throw new InvalidOperationException("A protocol terminal report found a pre-existing directional relationship receipt.");
                 evaluations.Add(evaluation);
-                int delta = ReadInt(evaluation, "nativeRelationDelta", 0);
-                if (delta != 0) nativeDeltas.Add(delta);
             }
-            return CompletedActionSharedDelta(nativeDeltas);
+            return CompletedActionNativeDelta(evaluations, LoadNativeRelationPlayerHeroIds(connection));
         }
 
         internal static bool IsTemporaryPartyGuestLifecycleAction(string actionType)

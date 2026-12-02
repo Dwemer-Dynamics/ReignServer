@@ -41,6 +41,21 @@ namespace ReignBetaServer
         internal static void BindTemporaryGuestActionTerms(string command, Dictionary<string, object> terms,
             Dictionary<string, object> payload, Dictionary<string, object> hero)
         {
+            if (command == "accept_temporary_party_guest")
+            {
+                var release = ReadDictionary(payload, "rescueContext");
+                string speaker = FirstNonEmpty(ReadFirstString(payload, "speakerHeroStringId", "heroStringId", "heroId"), ReadString(hero, "heroStringId", ""));
+                string player = ReadFirstString(payload, "playerHeroStringId", "playerId");
+                if (ReadString(release, "kind", "") == Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind
+                    && speaker.Length > 0 && ReadString(release, "heroId", "") == speaker && player.Length > 0
+                    && ReadString(release, "playerId", "") == player && !string.IsNullOrWhiteSpace(ReadString(release, "eventId", "")))
+                {
+                    terms["termKind"] = "fixed";
+                    terms["durationDays"] = Reign.Core.Contracts.Actions.ReignNegotiatedRelease.GuestDays;
+                    terms["deferStart"] = false;
+                }
+                return;
+            }
             if (command != "renew_temporary_party_guest" && command != "end_temporary_party_guest") return;
             var guest = CurrentSpeakerGuest(payload, hero);
             if (guest == null) return;

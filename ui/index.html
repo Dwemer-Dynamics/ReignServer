@@ -1073,6 +1073,8 @@
       </div>
       <div id='worldTestCards'>
         <div id='worldTestRelationshipCard'></div>
+        <div id='worldTestPlayerGainCard'></div>
+        <div id='worldTestWitnessCard'></div>
         <div id='worldTestKingdomLeadersCard'></div>
         <div id='worldTestPoliticalPressureCard'></div>
         <div id='worldTestClanConflictCard'></div>
@@ -1098,13 +1100,19 @@
           <label>Subsystem
             <select id='worldTestSubsystem' onchange='loadWorldTestDetails()'>
               <option value='relationships'>Relationships</option><option value='kingdom leaders'>Kingdom Leaders</option><option value='political pressures'>Political Pressures</option><option value='clan conflicts'>Clan Conflicts</option><option value='diplomacy'>Diplomacy</option>
-              <option value='rumors'>Rumors</option><option value='rebellions'>Rebellions</option>
+              <option value='witnessed incidents'>Witnessed incidents</option><option value='ruler correspondence'>Ruler correspondence</option><option value='court attention'>Court attention</option><option value='spymaster intelligence'>Spymaster intelligence</option><option value='rumors'>Legacy rumors</option><option value='rebellions'>Rebellions</option>
               <option value='actions'>Actions</option><option value='trends'>Daily trends</option>
             </select>
           </label>
           <label>NPC / kingdom / text <input id='worldTestSearch' oninput='scheduleWorldTestDetailFilter()'></label>
           <label>Status <input id='worldTestStatusFilter' oninput='scheduleWorldTestDetailFilter()' placeholder='pending, failed, active...'></label>
           <label>Tag / band / event type <input id='worldTestTypeFilter' oninput='scheduleWorldTestDetailFilter()'></label>
+        </div>
+        <div id='worldTestWitnessFilters' hidden>
+          <label>Incident number <input id='worldTestWitnessNumber' type='number' min='1' step='1' oninput='scheduleWorldTestDetailFilter()'></label>
+          <label>Observer ID <input id='worldTestWitnessObserver' oninput='scheduleWorldTestDetailFilter()'></label>
+          <button id='worldTestWitnessPrevious' onclick='pageWorldTestWitness(-1)'>Previous page</button>
+          <button id='worldTestWitnessNext' onclick='pageWorldTestWitness(1)'>Next page</button>
         </div>
         <div id='worldTestDetails'>No detail records loaded.</div>
       </div>
@@ -2249,7 +2257,24 @@
     function renderSocialRumorCard(row){return `<article class='socialStandingCard ${editorEscape(row.classification||'neutral')}'><h4>${editorEscape(row.label||'Rumor')}</h4><p>${editorEscape(row.description||'')}</p><p><strong>What happened:</strong> ${editorEscape(row.incidentDescription||'No incident description was recorded.')}</p><div class='socialStandingMeta'>Earned day ${socialDay(row.world_day)} · Expires day ${socialDay(row.expires_day)} · ${editorEscape(socialSourceLabel(row))}</div></article>`;}
     function renderSocialReputationCard(row){return `<article class='socialStandingCard ${editorEscape(row.classification||'neutral')}'><h4>${editorEscape(row.label||'Reputation')}</h4><p>${editorEscape(row.description||'')}</p><p><strong>Event that established it:</strong> ${editorEscape(row.incidentDescription||row.description||'No event was recorded.')}</p><div class='socialStandingMeta'>Established day ${socialDay(row.acquired_day)}</div></article>`;}
     function renderPublicStandingTrait(trait){trait=trait||{};const value=Number(trait.standingValue||0),classification=value>0?'positive':value<0?'negative':'neutral',sources=trait.sources||[];return `<div class='card'><div class='socialStandingHeader'><div><h3>Public Standing: ${value>0?'+':''}${editorEscape(value)}</h3><p class='hint'>Combined public effect of this character's active Rumors and Reputations after their current Charm mitigation.</p></div><span class='pill'>Revision ${editorEscape(trait.revision||1)}</span></div><div class='socialStandingCard ${classification}'><div class='socialStandingMeta'>Subject ${editorEscape(trait.subjectId||characterEditorState.heroId)} · Last changed campaign day ${socialDay(trait.lastChangedCampaignDay)}</div>${sources.length?`<ul>${sources.map(source=>`<li><strong>${editorEscape(source.label||'Social standing')}</strong> · ${editorEscape(editorLabel(source.sourceType||'source'))} · contribution ${Number(source.effectiveContribution||0)>0?'+':''}${editorEscape(Number(source.effectiveContribution||0).toLocaleString(undefined,{maximumFractionDigits:2}))}</li>`).join('')}</ul>`:'<p class="hint">No active Rumor or Reputation sources.</p>'}</div></div>`;}
-    function renderCharacterSocialStanding(){const standing=characterEditorState.data?.socialStanding||{},rumors=standing.activeRumors||[],reputations=standing.activeReputations||[];return `${renderPublicStandingTrait(standing.publicStanding)}<div class='card'><h2>Rumors &amp; Reputations</h2><p class='hint'>These are this character's current social marks. Rumors are temporary; Reputations are established and retain the event that made them known.</p><div class='socialStandingGrid'><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Active Rumors (${rumors.length})</h3><button class='socialAddButton' title='Add Rumor' onclick='openCharacterSocialDialog("rumor")'>+</button></div>${rumors.map(renderSocialRumorCard).join('')||'<div class="hint">No active Rumors.</div>'}</section><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Reputations (${reputations.length})</h3><button class='socialAddButton' title='Add Reputation' onclick='openCharacterSocialDialog("reputation")'>+</button></div>${reputations.map(renderSocialReputationCard).join('')||'<div class="hint">No active Reputations.</div>'}</section></div></div><dialog id='characterSocialDialog' class='socialDialog'><form onsubmit='submitCharacterSocialAddition(event)'><h3 id='characterSocialDialogTitle'>Add social standing</h3><p id='characterSocialDialogHint' class='hint'></p><label>Rumor or Reputation<select id='characterSocialChoice' required></select></label><label>Incident description<textarea id='characterSocialIncident' minlength='10' maxlength='500' required placeholder='Describe the specific event that caused this social standing.'></textarea></label><div class='actions'><button type='submit'>Add</button><button type='button' onclick='document.getElementById("characterSocialDialog").close()'>Cancel</button></div></form></dialog>`;}
+    function renderWitnessCharacterProfile(standing) {
+      function accountCard(row) {
+        const title = `#${row.number} · ${row.label}`;
+        return `<article class='socialStandingCard'><h4>${editorEscape(title)}</h4><p>${editorEscape(row.description)}</p><div class='hint'>Learned on day ${editorEscape(Math.floor(row.knownDay))} · Version ${editorEscape(row.version)}</div></article>`;
+      }
+      function reports(title, entries) {
+        const content = entries.length ? entries.map(accountCard).join('') : `<p class='hint'>No known accounts.</p>`;
+        return `<section class='socialStandingColumn'><h3>${editorEscape(title)}</h3>${content}</section>`;
+      }
+      const archive = standing.archive || [];
+      const history = archive.length ? `<details class='card'><summary>Earlier campaign records</summary>${archive.map(row => `<article class='socialStandingCard'><h4>${editorEscape(row.label)} · Day ${editorEscape(Math.floor(row.day))}</h4><p>${editorEscape(row.description)}</p></article>`).join('')}</details>` : '';
+      return `<div class='card'><h2>Rumors &amp; Reputations</h2><div class='socialStandingGrid'>${reports('Accounts this character knows', standing.knownToCharacter || [])}${reports('What you have heard about them', standing.knownToPlayer || [])}</div></div>${history}`;
+    }
+    function renderCharacterSocialStanding(){
+      const standing = characterEditorState.data?.socialStanding || {};
+      if (standing.policy === 'witnessed') return renderWitnessCharacterProfile(standing);
+      const rumors = standing.activeRumors || [], reputations = standing.activeReputations || [];
+      return `${renderPublicStandingTrait(standing.publicStanding)}<div class='card'><h2>Rumors &amp; Reputations</h2><p class='hint'>These are this character's current social marks. Rumors are temporary; Reputations are established and retain the event that made them known.</p><div class='socialStandingGrid'><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Active Rumors (${rumors.length})</h3><button class='socialAddButton' title='Add Rumor' onclick='openCharacterSocialDialog("rumor")'>+</button></div>${rumors.map(renderSocialRumorCard).join('')||'<div class="hint">No active Rumors.</div>'}</section><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Reputations (${reputations.length})</h3><button class='socialAddButton' title='Add Reputation' onclick='openCharacterSocialDialog("reputation")'>+</button></div>${reputations.map(renderSocialReputationCard).join('')||'<div class="hint">No active Reputations.</div>'}</section></div></div><dialog id='characterSocialDialog' class='socialDialog'><form onsubmit='submitCharacterSocialAddition(event)'><h3 id='characterSocialDialogTitle'>Add social standing</h3><p id='characterSocialDialogHint' class='hint'></p><label>Rumor or Reputation<select id='characterSocialChoice' required></select></label><label>Incident description<textarea id='characterSocialIncident' minlength='10' maxlength='500' required placeholder='Describe the specific event that caused this social standing.'></textarea></label><div class='actions'><button type='submit'>Add</button><button type='button' onclick='document.getElementById("characterSocialDialog").close()'>Cancel</button></div></form></dialog>`;}
     function openCharacterSocialDialog(kind){const dialog=document.getElementById('characterSocialDialog'),standing=characterEditorState.data?.socialStanding||{},choices=standing.catalogChoices?.[kind==='rumor'?'rumors':'reputations']||[];dialog.dataset.kind=kind;document.getElementById('characterSocialDialogTitle').textContent=kind==='rumor'?'Add Rumor':'Add Reputation';document.getElementById('characterSocialDialogHint').textContent=kind==='rumor'?'This bypasses exposure, lasts normally, and counts toward promotion.':'This establishes the Reputation immediately and queues its reason story.';document.getElementById('characterSocialChoice').innerHTML=choices.map((item,index)=>`<option value='${index}'>${editorEscape(item.label||'Unnamed')} — ${editorEscape(item.description||'')}</option>`).join('');document.getElementById('characterSocialIncident').value='';if(!choices.length){editorStatus('No eligible catalog entries are available.','error');return;}dialog.showModal();}
     function characterSocialIdempotency(){return globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(16).slice(2)}`;}
     async function submitCharacterSocialAddition(event){event.preventDefault();const dialog=document.getElementById('characterSocialDialog'),kind=dialog.dataset.kind||'rumor',standing=characterEditorState.data?.socialStanding||{},choices=standing.catalogChoices?.[kind==='rumor'?'rumors':'reputations']||[],choice=choices[Number(document.getElementById('characterSocialChoice').value)],incident=document.getElementById('characterSocialIncident').value.trim();if(!choice)return;editorStatus(`Adding ${kind}...`);const payload={campaignId:editorCampaign(),timelineId:standing.timelineId||'main',heroStringId:characterEditorState.heroId,incidentDescription:incident,idempotencyKey:characterSocialIdempotency()};if(kind==='rumor'){payload.archetypeId=choice.archetypeId;payload.role=choice.role;}else payload.tagId=choice.tagId;const response=await fetch(kind==='rumor'?'/character-editor/social/rumor/add':'/character-editor/social/reputation/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!data.ok){editorStatus(data.error||`Could not add ${kind}.`,'error');return;}characterEditorState.data.socialStanding=data.socialStanding||characterEditorState.data.socialStanding;dialog.close();renderCharacterEditorPanel();editorStatus(`${editorLabel(kind)} added.`,'good');}
@@ -3400,7 +3425,8 @@
       if(!campaign){
         worldTestState.overview=null;worldTestState.details=[];worldTestState.rumors=[];worldTestState.rumorTotal=0;worldTestState.selectedRumorId='';worldTestState.rumorReceipts=[];
         summary.innerHTML=`<div><strong>No observed campaign yet</strong> ${worldTestStatus('insufficient_data')}</div><div class='hint'>Start or load a real Bannerlord campaign and let its first native heartbeat arrive. World Test will remain read-only and will not create placeholder campaign data.</div>`;
-        ['worldTestRelationshipCard','worldTestKingdomLeadersCard','worldTestPoliticalPressureCard','worldTestClanConflictCard','worldTestRomanceFamilyCard','worldTestRumorCard','worldTestDiplomacyCard','worldTestRebellionCard','worldTestWarEconomyCard','worldTestPipelineCard','worldTestNativeContextCard'].forEach(id=>{const card=document.getElementById(id);if(card)card.innerHTML='';});
+        ['worldTestRelationshipCard','worldTestPlayerGainCard','worldTestKingdomLeadersCard','worldTestPoliticalPressureCard','worldTestClanConflictCard','worldTestRomanceFamilyCard','worldTestRumorCard','worldTestDiplomacyCard','worldTestRebellionCard','worldTestWarEconomyCard','worldTestPipelineCard','worldTestNativeContextCard'].forEach(id=>{const card=document.getElementById(id);if(card)card.innerHTML='';});
+        document.getElementById('worldTestWitnessCard').replaceChildren();
         const details=document.getElementById('worldTestDetails');if(details)details.innerHTML=`<div class='hint'>No campaign detail records are available.</div>`;
         scheduleWorldTestRefresh();return;
       }
@@ -3451,6 +3477,8 @@
       document.getElementById('worldTestRelationshipCard').innerHTML=worldTestSystemCard('relationships',r,
         [worldTestMetric('Unique NPCs',r.uniqueNpcCount),worldTestMetric('Pairs',r.pairCount),worldTestMetric('Directional edges',r.directionalEdgeCount),worldTestMetric('Political-required pairs',political.activeRequiredPairs),worldTestMetric('Missing political pairs',political.missingRequiredPairs),worldTestMetric('Standing recalculations',standing.revisionCount),worldTestMetric('Standing invalidation pairs',standing.invalidationPairsRemaining),worldTestMetric('Native targets',r.nativeSync?.pending),worldTestMetric('Native failures',r.nativeSync?.failed)],
         `<div class='grid2'><div><h3>Opening relationship seed</h3>${worldTestPairsTable({'Status':opening.status||'not observed','Candidates':opening.candidate_pairs||0,'Completed':opening.completed_pairs||0,'Skipped':opening.skipped_pairs||0,'Failed':opening.failed_pairs||0,'Co-location pairs':opening.co_location_pairs||0,'Spouse pairs':opening.spouse_pairs||0,'Family pairs':opening.family_pairs||0,'Kingdom leadership':opening.kingdom_leadership_pairs||0,'Ruler network':opening.ruler_network_pairs||0,'Positive directions':opening.positive_directions||0,'Negative directions':opening.negative_directions||0,'Average delta':opening.averageDelta||0,'Median delta':opening.medianDelta||0,'Minimum delta':opening.minimumDelta||0,'Maximum delta':opening.maximumDelta||0,'Missing MBTI':opening.missing_mbti||0,'Duration ms':opening.duration_ms||0})}<h3>Starting bands</h3>${worldTestPairsTable(opening.startingBands)}<h3>Resulting bands</h3>${worldTestPairsTable(opening.resultingBands)}</div><div><h3>Personal affinity bands</h3><table class='worldTestTable'><thead><tr><th>Band</th><th>NPCs</th><th>Edges</th><th>Pairs</th></tr></thead><tbody>${bandRows}</tbody></table></div><div><h3>Effective-attitude bands</h3><table class='worldTestTable'><thead><tr><th>Band</th><th>Directional views</th></tr></thead><tbody>${effectiveBandRows}</tbody></table></div><div><h3>Personal tags</h3><table class='worldTestTable'><thead><tr><th>Tag</th><th>NPCs</th><th>Edges</th><th>Pairs</th></tr></thead><tbody>${tagRows}</tbody></table></div><div><h3>Public Standing</h3>${worldTestPairsTable({'Characters':standing.characterCount||0,'Average':standing.average||0,'Median':standing.median||0,'Minimum':standing.minimum||0,'Maximum':standing.maximum||0,'Positive':standing.positiveCount||0,'Negative':standing.negativeCount||0,'Failed':standing.errorCount||0,'Stale':standing.staleCount||0,'Affected observers':standing.affectedObserverCount||0})}</div><div><h3>Standing sources</h3>${worldTestPairsTable(standing.sourceCategories)}</div><div><h3>Political network</h3>${worldTestPairsTable({'Required pairs':political.activeRequiredPairs||0,'Kingdom leader pairs':political.kingdomLeadershipPairs||0,'Ruler network pairs':political.rulerNetworkPairs||0,'Missing required pairs':political.missingRequiredPairs||0})}</div></div><div class='grid2'><div><h3>Notable MBTI types</h3>${worldTestPairsTable(mbti.types)}</div><div><h3>Notable native sync</h3>${worldTestPairsTable(mbti.nativeSyncStatuses,'Status','Notables')}</div></div>`);
+      renderWorldTestPlayerGains(r.playerGainBudget);
+      renderWorldTestWitnesses(u.witnessed);
       const leaderIds=[...new Set((k.matrix||[]).flatMap(x=>[x.observerId,x.targetId]))],leaderNames=Object.fromEntries((k.matrix||[]).flatMap(x=>[[x.observerId,x.observerName||x.observerId],[x.targetId,x.targetName||x.targetId]]));
       const leaderCells=new Map((k.matrix||[]).map(x=>[`${x.observerId}|${x.targetId}`,x]));
       const leaderMatrix=leaderIds.length?`<div style='overflow:auto'><table class='worldTestTable'><thead><tr><th>Observer → target</th>${leaderIds.map(id=>`<th>${worldTestEsc(leaderNames[id]||id)}</th>`).join('')}</tr></thead><tbody>${leaderIds.map(observer=>`<tr><th>${worldTestEsc(leaderNames[observer]||observer)}</th>${leaderIds.map(target=>{if(observer===target)return `<td aria-label='same ruler'>—</td>`;const cell=leaderCells.get(`${observer}|${target}`);if(!cell)return `<td>missing</td>`;const attitude=Number(cell.effectiveAttitude||0),surface=Math.abs(attitude)>=50?'var(--panelActive)':'var(--panelStandard)',ink=attitude>0?'var(--goldHighlight)':attitude<0?'var(--semanticDanger)':'var(--textSecondary)';return `<td style='background:${surface};color:${ink};cursor:pointer;min-width:150px' onclick='openKingdomLeaderPair(${JSON.stringify(observer)},${JSON.stringify(target)})' title='${worldTestEsc(cell.contextLabel||'')}'><strong>${attitude>0?'+':''}${worldTestEsc(attitude)}</strong> ${worldTestEsc(cell.band||'neutral')}<br><span class='hint'>personal ${worldTestEsc(cell.personalAffinity||0)} / standing ${worldTestEsc(cell.publicStanding||0)} (context only)<br>${cell.remoteRollExpected?`1d3 ${cell.lastDelta>0?'+':''}${worldTestEsc(cell.lastDelta||0)}`:'event-driven'} ${cell.queuedOpportunity?`· ${worldTestEsc(cell.opportunityPolarity)} queued`:''}</span></td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`:`<div class='hint'>No ruler matrix is available yet.</div>`;
@@ -3502,6 +3530,77 @@
       } else {
         document.getElementById('worldTestBaselineComparison').textContent=`${observedCampaigns}/3 observed campaigns are available. ${comparison?.reason||comparison?.error||'Comparison remains gated until three compatible one-year reports share the same configuration manifest.'}`;
       }
+    }
+
+    function renderWorldTestWitnesses(data) {
+      const card=document.getElementById('worldTestWitnessCard');
+      if(!data){card.replaceChildren();return;}
+      const entries=(data.recent||[]).map(row=>{
+        const number=Number(row.incident_no);
+        if(!Number.isSafeInteger(number)||number<=0)return '';
+        return `<button type='button' class='worldTestRumorRow' onclick='openWorldTestWitness(${number})'><strong>#${number} · ${worldTestEsc(row.summary)}</strong><span>Day ${worldTestNum(row.world_time)} · ${worldTestEsc(row.source_kind)}</span></button>`;
+      }).join('');
+      card.innerHTML=worldTestSystemCard('witnessed_incidents',
+        {name:'Witnessed incidents',status:data.incidents?'observed':'insufficient_data',latestSuccessfulDay:data.recent?.[0]?.world_time},
+        [worldTestMetric('Numbered incidents',data.incidents),worldTestMetric('Knowledge receipts',data.learned),
+         worldTestMetric('Protected confidences',data.silent),worldTestMetric('Applied relation changes',data.applied)],
+        `<p class='hint'>Campaign days ${worldTestNum(data.fromDay)}–${worldTestNum(data.toDay)}</p>${entries||"<p class='hint'>No witnessed incidents recorded in this period.</p>"}<button onclick='openWorldTestWitness(0)'>Browse receipts</button>`);
+      if(data.intelligence){
+        const intel=data.intelligence;
+        card.insertAdjacentHTML('beforeend',worldTestSystemCard('spymaster_intelligence',
+          {name:'Spymaster intelligence',status:intel.orders||intel.resolved?'observed':'insufficient_data'},
+          [worldTestMetric('Issued orders',intel.orders),worldTestMetric('Funded assignments',intel.funded),worldTestMetric('Confirmed outcomes',intel.resolved),worldTestMetric('Discoveries',intel.discoveries)],
+          "<button onclick=\"openWorldTestWitness(0,'spymaster intelligence')\">Investigations and reports</button>"));
+      }
+      if(data.court){
+        const court=data.court;
+        card.insertAdjacentHTML('beforeend',worldTestSystemCard('court_relationships',
+          {name:'Court relationships',status:court.weekly_rolls||court.attention_rolls?'observed':'insufficient_data'},
+          [worldTestMetric('Weekly ruler rolls',court.weekly_rolls),worldTestMetric('Political inputs missing',court.missing_politics),
+           worldTestMetric('Favoritism rolls',court.attention_rolls),worldTestMetric('Favoritism losses',court.attention_losses)],
+          "<button onclick=\"openWorldTestWitness(0,'ruler correspondence')\">Weekly rolls</button> <button onclick=\"openWorldTestWitness(0,'court attention')\">Favoritism rolls</button>"));
+      }
+    }
+
+    function openWorldTestWitness(number,subsystem='witnessed incidents') {
+      document.getElementById('worldTestSubsystem').value=subsystem;
+      document.getElementById('worldTestWitnessNumber').value=number||'';
+      worldTestState.witnessPage=1;
+      loadWorldTestDetails();
+      document.getElementById('worldTestDetails').scrollIntoView({behavior:'smooth',block:'start'});
+    }
+
+    function pageWorldTestWitness(change) {
+      worldTestState.witnessPage=Math.max(1,(worldTestState.witnessPage||1)+change);
+      loadWorldTestDetails();
+    }
+
+    function renderWorldTestPlayerGains(gains) {
+      const card=document.getElementById('worldTestPlayerGainCard');
+      if(!gains){card.innerHTML='';return;}
+      const recent=Array.isArray(gains.recent)?gains.recent:[];
+      const native=Array.isArray(gains.nativeChanges)?gains.nativeChanges:[];
+      const rows=recent.map(x=>`<tr><td>${worldTestNum(x.world_day)}</td><td>${worldTestEsc(x.observer_id)}</td>
+        <td>${worldTestEsc(x.source)}</td><td>${worldTestDelta(x.requested_gain)}</td>
+        <td>${worldTestDelta(x.budgeted_gain)}</td><td>${worldTestDelta(x.applied_gain)}</td><td>${worldTestNum(x.prior_affinity)}</td>
+        <td>${worldTestNum(x.prior_applied_gain)}</td><td>${worldTestNum(x.daily_allowance)}</td>
+        <td>${x.used_large_gain===1?'Yes':'—'}</td><td><code>${worldTestEsc(x.source_id)}</code></td></tr>`).join('');
+      const table=rows?`<div style='overflow:auto'><table class='worldTestTable'>
+        <thead><tr><th>Day</th><th>Observer</th><th>Source</th><th>Requested</th><th>Within budget</th><th>Applied</th>
+        <th>Prior direct affinity</th><th>Earlier gains</th><th>Allowance</th><th>Large gain</th><th>Receipt</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`:`<div class='hint'>No direct gain decisions recorded in this period.</div>`;
+      const nativeRows=native.map(x=>`<tr><td>${worldTestNum(x.world_time)}</td><td>${worldTestEsc(x.observer_id)}</td>
+        <td>${worldTestNum(x.native_before)}</td><td>${worldTestNum(x.native_after)}</td><td>${worldTestDelta(x.requested)}</td>
+        <td>${worldTestDelta(x.applied)}</td><td><code>${worldTestEsc(x.event_id)}</code></td></tr>`).join('');
+      const nativeTable=nativeRows?`<h4>Bannerlord relation changes</h4><div style='overflow:auto'><table class='worldTestTable'>
+        <thead><tr><th>Day</th><th>Observer</th><th>Native before</th><th>Native after</th><th>Requested</th>
+        <th>Applied to direct affinity</th><th>World History receipt</th></tr></thead><tbody>${nativeRows}</tbody></table></div>`:'';
+      card.innerHTML=worldTestSystemCard('player_gains',
+        {name:'Player Relationship Gain',status:gains.decisions||native.length?'observed':'insufficient_data',latestSuccessfulDay:
+          recent.length||native.length?Math.max(Number(recent[0]?.world_day??0),Number(native[0]?.world_time??0)):undefined},
+        [worldTestMetric('Gain decisions',gains.decisions),worldTestMetric('Limited by daily budget',gains.reduced),
+          worldTestMetric('Limited by maximum affinity',gains.capacityLimited),worldTestMetric('Large gains used',gains.largeGains)],
+        `<p class='hint'>Most recent ${worldTestNum(gains.days)} campaign days. Each table shows up to 20 receipts from this timeline.</p>${table}${nativeTable}`);
     }
 
     function renderWorldTestLegacy(data) {
@@ -3685,21 +3784,50 @@
 
     async function loadWorldTestDetails() {
       const output=document.getElementById('worldTestDetails');if(!output)return;
+      const read=(worldTestState.detailRead||0)+1;worldTestState.detailRead=read;
+      const subsystem=document.getElementById('worldTestSubsystem')?.value;
+      const witnesses=subsystem==='witnessed incidents';
+      const numbered=witnesses||subsystem==='spymaster intelligence';
+      const paged=numbered||['ruler correspondence','court attention'].includes(subsystem);
+      document.getElementById('worldTestWitnessFilters').hidden=!paged;
+      document.getElementById('worldTestWitnessNumber').closest('label').hidden=!numbered;
       if(!(document.getElementById('worldTestCampaign')?.value||'')){worldTestState.details=[];output.innerHTML=`<div class='hint'>No campaign detail records are available.</div>`;return;}
       const p=worldTestQuery();p.set('subsystem',document.getElementById('worldTestSubsystem')?.value||'relationships');p.set('pageSize','100');
       if((document.getElementById('worldTestSubsystem')?.value||'')==='kingdom leaders'&&worldTestState.selectedLeaderPair)p.set('pair',worldTestState.selectedLeaderPair);
       const search=document.getElementById('worldTestSearch')?.value||'',status=document.getElementById('worldTestStatusFilter')?.value||'',type=document.getElementById('worldTestTypeFilter')?.value||'';
       if(search)p.set('search',search);if(status)p.set('status',status);if(type)p.set('type',type);
+      if(paged){
+        if(numbered)p.set('incident',document.getElementById('worldTestWitnessNumber').value||'0');
+        p.set('observer',document.getElementById('worldTestWitnessObserver').value.trim());
+        p.set('pageSize','25');const key=p.toString();
+        if(key!==worldTestState.witnessKey){worldTestState.witnessKey=key;worldTestState.witnessPage=1;}
+        p.set('page',String(worldTestState.witnessPage||1));
+      }
       try {
-        const data=await (await fetch('/world-test/details?'+p.toString())).json();worldTestState.details=Array.isArray(data.rows)?data.rows:[];
+        const data=await (await fetch('/world-test/details?'+p.toString())).json();
+        if(read!==worldTestState.detailRead)return;
+        if(!data.ok)throw new Error(data.error||'Records are unavailable.');
+        worldTestState.details=Array.isArray(data.rows)?data.rows:[];
+        if(paged){
+          document.getElementById('worldTestWitnessPrevious').disabled=Number(data.page||1)<=1;
+          document.getElementById('worldTestWitnessNext').disabled=!data.hasMore;
+          const rows=worldTestState.details.map(row=>row.record?{kind:row.kind,observer:row.person,day:row.day,...row.record}:row);
+          const courtColumns=subsystem==='ruler correspondence'
+            ? ['world_day','observer_id','target_id','mbti_chance','political_basis','political_score','chance','roll','requested','applied','prior_affinity','week_key']
+            : subsystem==='court attention'
+              ? ['world_day','observer_id','target_id','jealousy','ambition','last_contact','neglect','chance','draw','requested','actual','exchange_id'] : null;
+          output.innerHTML=data.coverage==='schema_unavailable'?"<p class='hint'>This snapshot predates these records.</p>":
+            `<div class='hint'>Page ${Number(data.page)||1} · ${rows.length} records</div>`+worldTestObjectTable(rows,courtColumns);
+          return;
+        }
         output.innerHTML=`<div class='hint'>Showing ${worldTestState.details.length.toLocaleString()} of ${Number(data.total||0).toLocaleString()} matching records.</div>${worldTestObjectTable(worldTestState.details)}`;
-      } catch(e){output.textContent='Detail query failed: '+e.message;}
+      } catch(e){if(read===worldTestState.detailRead){worldTestState.details=[];output.textContent='Detail query failed: '+e.message;}}
     }
 
-    function worldTestObjectTable(rows) {
+    function worldTestObjectTable(rows,fields=null) {
       if(!rows?.length)return `<div class='hint'>No matching records.</div>`;
       const preferred=['world_day','last_day','created_day','rolledDay','status','stage','kind','command','pair_key','rumor_id','movementId','hero_a_id','hero_b_id','claim','summary'];
-      const all=[...new Set(rows.flatMap(x=>Object.keys(x||{})))];const columns=[...preferred.filter(x=>all.includes(x)),...all.filter(x=>!preferred.includes(x))].slice(0,10);
+      const all=[...new Set(rows.flatMap(x=>Object.keys(x||{})))];const columns=fields||[...preferred.filter(x=>all.includes(x)),...all.filter(x=>!preferred.includes(x))].slice(0,10);
       return `<div style='overflow:auto'><table class='worldTestTable'><thead><tr>${columns.map(x=>`<th>${worldTestEsc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(k=>`<td>${worldTestEsc(typeof row[k]==='object'?JSON.stringify(row[k]):row[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     }
 

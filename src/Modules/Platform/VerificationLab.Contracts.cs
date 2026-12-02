@@ -1369,15 +1369,16 @@ namespace ReignBetaServer
             string socialEventApproachServerPath = VerificationSourceLocator.ResolveUnique(serverRoot, "SocialEventApproaches.cs", "src");
             string socialEventApproachServerText = File.Exists(socialEventApproachServerPath) ? File.ReadAllText(socialEventApproachServerPath) : "";
             string socialEventTurnClientText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
-            bool localFirstRosterValid = socialEventBehaviorText.Contains("MaxEventAttendees = 25")
+            bool localFirstRosterValid = socialEventBehaviorText.Contains("MaxEventAttendees = 50")
                 && socialEventBehaviorText.Contains("party.MemberRoster.GetTroopRoster()")
-                && socialEventBehaviorText.Contains("OrderByDescending(x => x.Hero.IsLord)")
+                && socialEventBehaviorText.Contains("OrderByDescending(x => x.Hero == town.OwnerClan?.Leader)")
+                && socialEventBehaviorText.Contains("ThenByDescending(x => x.Score)")
                 && socialEventBehaviorText.Contains("ReignConversationEligibility.IsAdultLivingNpc(hero)")
                 && conversationEligibilityText.Contains("!hero.IsChild")
                 && conversationEligibilityText.Contains("HeroComesOfAge")
                 && socialEventBehaviorText.Contains("party?.CurrentSettlement != settlement");
             AddVerificationCheck(checks, "contracts.social_event_local_first_roster", "conversation_modes", localFirstRosterValid,
-                localFirstRosterValid ? "Social events collect up to 25 physically present attendees and rank present lords first." : "Local-first social-event roster contract is incomplete.", null);
+                localFirstRosterValid ? "Social events collect up to 50 physically present attendees and rank the present host first, then other eligible attendees by invitation score." : "Local-first social-event roster contract is incomplete.", null);
 
             bool persistentGroupValid = socialEventSessionText.Contains("MaxActiveParticipants = 5")
                 && socialEventSessionText.Contains("TurnsPerAutomaticPhase = 7")

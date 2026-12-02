@@ -794,7 +794,7 @@ namespace ReignBetaServer
             };
         }
 
-        private static Dictionary<string, object> ConversationSceneSnapshot(string mode, Dictionary<string, object> payload)
+        internal static Dictionary<string, object> ConversationSceneSnapshot(string mode, Dictionary<string, object> payload)
         {
             Dictionary<string, object> opportunity = ReadDictionary(payload, "opportunitySnapshot") ?? ReadDictionary(payload, "playerOpportunitySnapshot") ?? new Dictionary<string, object>();
             Dictionary<string, object> supplied = ReadDictionary(payload, "sceneOpportunity") ?? ReadDictionary(payload, "scene") ?? ReadDictionary(opportunity, "scene") ?? new Dictionary<string, object>();

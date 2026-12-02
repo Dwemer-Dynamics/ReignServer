@@ -29,6 +29,9 @@ namespace ReignBetaServer
             private HashSet<string> playerIds;
             private bool standingStale;
             private bool rosterStale;
+            private bool? witnessPolicy;
+            private HashSet<string> opinionHeroes;
+            private readonly Dictionary<(string Observer,string Subject),Dictionary<string,object>> opinions = new();
             // Present only on a file-input scope. Such a scope answers file-derived
             // relationship inputs strictly from its snapshot; its database reads
             // pass through unchanged (For skips it), so standing/roster stay transactional.
@@ -94,8 +97,24 @@ namespace ReignBetaServer
                 List<string> ids = heroIds.Where(id => !string.IsNullOrWhiteSpace(id))
                     .Distinct(standing.Comparer).ToList();
                 if (ids.Count == 0) return;
-                PrefetchStanding(standingStale ? standing.Keys.Concat(ids) : ids);
+                if (WitnessPolicy)
+                {
+                    opinionHeroes=ids.ToHashSet(StringComparer.Ordinal);
+                    opinions.Clear();
+                    foreach (var row in ReputationStore.ReadWitnessDirections(connection,ids))
+                        opinions[((string)row["observer_id"],(string)row["subject_id"])]=row;
+                }
+                else PrefetchStanding(standingStale ? standing.Keys.Concat(ids) : ids);
                 PrefetchRoster(rosterStale ? roster.Keys.Concat(ids) : ids);
+            }
+
+            internal bool WitnessPolicy => witnessPolicy ??= ReputationStore.WitnessPolicyActive(connection,timelineId);
+
+            internal Dictionary<string,object> ReadOpinion(string observer,string subject)
+            {
+                if (opinions.TryGetValue((observer,subject),out var row)) return row;
+                if (opinionHeroes?.Contains(observer)==true && opinionHeroes.Contains(subject)) return null;
+                return opinions[(observer,subject)] = ReputationStore.ReadWitnessDirection(connection,observer,subject);
             }
 
             private void PrefetchStanding(IEnumerable<string> heroIds)
@@ -177,6 +196,10 @@ namespace ReignBetaServer
             public void Invalidate(string sql)
             {
                 if (previous != null && ReferenceEquals(previous.connection, connection)) previous.Invalidate(sql);
+                if (sql.IndexOf("witness_policy_markers",StringComparison.OrdinalIgnoreCase)>=0) witnessPolicy=null;
+                if (witnessPolicy==true && (sql.IndexOf("relationship_pair_chemistry",StringComparison.OrdinalIgnoreCase)>=0
+                    || sql.IndexOf("witness_opinion",StringComparison.OrdinalIgnoreCase)>=0))
+                { opinionHeroes=null; opinions.Clear(); }
                 // Retain the participating IDs so the first read after a mutation
                 // reloads this context in one batch. Clearing the dictionaries
                 // silently restored thousands of point reads for the rest of a day.
@@ -327,6 +350,7 @@ namespace ReignBetaServer
             string subjectId)
         {
             RelationshipStandingContext context = RelationshipStandingContext.For(connection, campaignId, timelineId);
+            if (WitnessOpinionsActive(connection,campaignId,timelineId)) return null;
             if (context != null) return context.ReadStanding(subjectId);
             ReputationService.EnsurePublicStandingSchema(connection);
             return RelationshipsStore.SelectCharacterPublicStanding5(connection, new Dictionary<string, object>
@@ -343,10 +367,22 @@ namespace ReignBetaServer
                 subjectId), "standing_value", 0);
         }
 
+        internal static bool WitnessOpinionsActive(ReignDbConnection connection, string campaign, string timeline) =>
+            RelationshipStandingContext.For(connection,campaign,timeline)?.WitnessPolicy
+                ?? ReputationStore.WitnessPolicyActive(connection,timeline);
+
         internal static Dictionary<string, object> ResolveObserverPublicStanding(
             ReignDbConnection connection, string campaignId, string timelineId,
             string observerId, string subjectId, Dictionary<string, object> standing = null)
         {
+            if (WitnessOpinionsActive(connection,campaignId,timelineId))
+            {
+                var opinionContext = RelationshipStandingContext.For(connection,campaignId,timelineId);
+                var opinion = opinionContext==null ? ReputationStore.ReadWitnessDirection(connection,observerId,subjectId) : opinionContext.ReadOpinion(observerId,subjectId);
+                return new() { ["value"] = ReadInt(opinion,"effective",0)-ReadInt(opinion,"last_direct",0),
+                    ["scope"]="observer_knowledge", ["revision"]=ReadInt(opinion,"revision",0),
+                    ["day"]=ReadDouble(opinion,"last_news_day",0) };
+            }
             standing = standing ?? ReadPublicStandingRow(connection, campaignId, timelineId, subjectId);
             int stored = ReadInt(standing, "standing_value", 0);
             RelationshipStandingContext context = RelationshipStandingContext.For(connection, campaignId, timelineId);
@@ -434,8 +470,8 @@ namespace ReignBetaServer
             ReignDbConnection connection, string campaignId, string timelineId, string observerId, string targetId,
             string context, string pairKey, Dictionary<string, object> pair, List<string> provenance)
         {
-            Dictionary<string, object> standing = ReadPublicStandingRow(connection,
-                campaignId, timelineId, targetId);
+            bool witnessPolicy = WitnessOpinionsActive(connection,campaignId,timelineId);
+            Dictionary<string, object> standing = witnessPolicy ? null : ReadPublicStandingRow(connection,campaignId,timelineId,targetId);
             bool hasPair = pair != null;
             bool observerIsA = hasPair && ReadString(pair, "hero_a_id", "")
                 .Equals(observerId, StringComparison.OrdinalIgnoreCase);
@@ -443,11 +479,11 @@ namespace ReignBetaServer
                 observerIsA ? "affinity_a_to_b" : "affinity_b_to_a", 0);
             int reversePersonal = !hasPair ? 0 : ReadInt(pair,
                 observerIsA ? "affinity_b_to_a" : "affinity_a_to_b", 0);
-            Dictionary<string, object> standingResolution = hasPair
+            Dictionary<string, object> standingResolution = hasPair || witnessPolicy
                 ? ResolveObserverPublicStanding(connection, campaignId, timelineId, observerId, targetId, standing)
                 : new Dictionary<string, object> { ["value"] = 0 };
             int standingValue = ReadInt(standingResolution, "value", 0);
-            int effective = hasPair ? Clamp(personal + standingValue, -100, 100) : 0;
+            int effective = Clamp(personal + standingValue, -100, 100);
             return new Dictionary<string, object>
             {
                 ["observerId"] = observerId, ["targetId"] = targetId,
@@ -456,8 +492,8 @@ namespace ReignBetaServer
                 ["targetPublicStanding"] = standingValue,
                 ["publicStandingBreakdown"] = standingResolution,
                 ["effectiveAttitude"] = effective,
-                ["publicStandingRevision"] = ReadInt(standing, "revision", 1),
-                ["publicStandingDay"] = ReadDouble(standing, "last_changed_day", 0d),
+                ["publicStandingRevision"] = witnessPolicy ? ReadInt(standingResolution,"revision",0) : ReadInt(standing, "revision", 1),
+                ["publicStandingDay"] = witnessPolicy ? ReadDouble(standingResolution,"day",0) : ReadDouble(standing, "last_changed_day", 0d),
                 ["personalBand"] = RelationshipBand(personal),
                 ["effectiveBand"] = RelationshipBand(effective),
                 ["personalTag"] = hasPair
@@ -475,6 +511,12 @@ namespace ReignBetaServer
         {
             Dictionary<string, object> attitude = ResolveEffectiveAttitude(connection,
                 campaignId, timelineId, observerId, targetId, context);
+            if (ReadString(ReadDictionary(attitude,"publicStandingBreakdown"),"scope","") == "observer_knowledge")
+            {
+                attitude["publicStandingApplied"] = false;
+                attitude["attitudeBasis"] = "observer_knowledge";
+                return attitude;
+            }
             int personal = ReadInt(attitude, "personalAffinity", 0);
             attitude["effectiveAttitude"] = personal;
             attitude["effectiveBand"] = RelationshipBand(personal);
@@ -488,6 +530,7 @@ namespace ReignBetaServer
             double worldDay)
         {
             EnsureWorldRelationshipSchema(connection);
+            if (WitnessOpinionsActive(connection,campaignId,timelineId)) return;
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             int affected = ReadInt(RelationshipsStore.CountRelationshipPairChemistry6(connection, new Dictionary<string, object> { ["subject"] = subjectId })
                 .FirstOrDefault(), "count", 0);
@@ -556,6 +599,15 @@ namespace ReignBetaServer
             string cursor = ReadString(job, "pair_cursor", "");
             int revision = ReadInt(job, "standing_revision", 1);
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (ReputationStore.HasWitnessOpinionPolicy(connection))
+            {
+                RelationshipsStore.UpdatePublicStandingInvalidations(connection,new()
+                {
+                    ["status"]="completed", ["cursor"]=cursor, ["processed"]=ReadInt(job,"processed_pairs",0),
+                    ["ts"]=ts, ["campaign"]=campaignId, ["timeline"]=timelineId, ["subject"]=subjectId, ["revision"]=revision
+                });
+                return;
+            }
             List<Dictionary<string, object>> pairs = RelationshipsStore.SelectRelationshipPairChemistry25(connection, PublicStandingInvalidationBatchSize,                new Dictionary<string, object>
                 {
                     ["subject"] = subjectId, ["cursor"] = cursor
@@ -576,7 +628,7 @@ namespace ReignBetaServer
                 });
         }
 
-        private static int RefreshEffectivePairProjectionsBulk(
+        internal static int RefreshEffectivePairProjectionsBulk(
             ReignDbConnection connection,
             string campaignId,
             string timelineId,
@@ -641,9 +693,9 @@ namespace ReignBetaServer
                     string pairKey = ReadString(pair, "pair_key", "");
                     string heroA = ReadString(pair, "hero_a_id", "");
                     string heroB = ReadString(pair, "hero_b_id", "");
-                    int standingA = ReadInt(ResolveObserverPublicStanding(connection,
+                    int standingA = standingContext.WitnessPolicy ? ReadInt(pair,"social_modifier_b_to_a",0) : ReadInt(ResolveObserverPublicStanding(connection,
                         campaignId, timelineId, heroB, heroA), "value", 0);
-                    int standingB = ReadInt(ResolveObserverPublicStanding(connection,
+                    int standingB = standingContext.WitnessPolicy ? ReadInt(pair,"social_modifier_a_to_b",0) : ReadInt(ResolveObserverPublicStanding(connection,
                         campaignId, timelineId, heroA, heroB), "value", 0);
                     int effectiveAB = Clamp(
                         ReadInt(pair, "affinity_a_to_b", 0) + standingB,

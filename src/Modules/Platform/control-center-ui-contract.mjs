@@ -204,6 +204,29 @@ try {
     await page.locator('#characterEditorPanel').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-character.png`), fullPage: true });
     await page.evaluate(() => {
+      characterEditorState.data.socialStanding = {
+        policy: 'witnessed',
+        knownToCharacter: [{number: 23, label: 'Witnessed', description: 'The gate held <at dawn>.', knownDay: 17, version: 2}],
+        knownToPlayer: [{number: 31, label: 'Heard report', description: 'A merchant delivered grain.', knownDay: 19, version: 1}],
+        archive: [{label: 'Martial renown', day: 9, description: 'A record from before conversion.'}]
+      };
+      document.getElementById('characterEditorPanel').innerHTML = renderCharacterSocialStanding();
+    });
+    const panel = page.locator('#characterEditorPanel');
+    const columns = panel.locator('.socialStandingColumn');
+    assert.equal(await columns.count(), 2);
+    assert.match(await columns.first().innerText(), /Accounts this character knows[\s\S]*#23[\s\S]*The gate held <at dawn>\./);
+    assert.match(await columns.last().innerText(), /What you have heard about them[\s\S]*#31[\s\S]*Heard report/);
+    assert.doesNotMatch(await columns.first().innerText(), /#31/);
+    assert.doesNotMatch(await columns.last().innerText(), /#23/);
+    assert.equal(await panel.locator('.socialAddButton, at').count(), 0);
+    assert.equal(await panel.locator('details').getAttribute('open'), null);
+    await panel.locator('summary').click();
+    assert.match(await panel.locator('details').innerText(), /record from before conversion/);
+    await auditStyle(`${width}-witnessed-character`);
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({path: path.join(outputDirectory, `${width}-witnessed-character.png`), fullPage: true});
+    await page.evaluate(() => {
       selectControlCenterTab('worldtest');
       renderWorldTest({ campaignId: 'preview', timelineId: 'main', overallStatus: 'healthy', firstObservedDay: 1, latestObservedDay: 8,
         kingdomLeaders: { status: 'warning', activeKingdoms: 2, matrix: [
@@ -238,6 +261,7 @@ try {
   const report = { schema: 'reign-control-center-navigation-ui-v1', ok: true, isolated: true, sourceHash,
     source: path.resolve(fixtureDirectory), results, styleResults, palette, errors, interceptedRequests: requests,
     rememberedPage: true, keyboardAccess: true, unsavedDraftsPreserved: true, retiredClientRemoved: true, logPaging: true,
+    witnessedProfiles: { widths: [1672, 1024, 600], distinctObservers: true, readOnlyArchive: true },
     coverage: 'Navigation/loader dispatch and rendered empty-state matrix. Providers, campaigns and backend tool execution are outside this fixture.',
     fidelityScope: 'All Control Center CSS uses frozen palette tokens, with computed-style audits, populated renderer fixtures and control-state checks; existing logo/portrait bytes, native shells and Bannerlord adapters are unchanged.' };
   await fs.writeFile(path.join(outputDirectory, 'ui-report.json'), JSON.stringify(report, null, 2));

@@ -97,6 +97,8 @@ namespace ReignBetaServer
             bool isPlayer, double? honor, double? judgment, bool useExistingTransaction,
             Dictionary<string, object> socialCatalog = null)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                return new() { ["ok"]=true,["retired"]=true,["exposed"]=false,["promoted"]=false };
             if (string.IsNullOrWhiteSpace(campaignId) || string.IsNullOrWhiteSpace(timelineId)
                 || string.IsNullOrWhiteSpace(subjectId) || string.IsNullOrWhiteSpace(townId)
                 || string.IsNullOrWhiteSpace(eventId) || eventId.EndsWith(":", StringComparison.Ordinal)
