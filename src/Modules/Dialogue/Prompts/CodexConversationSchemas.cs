@@ -287,6 +287,7 @@ namespace ReignBetaServer
                 ["gossipSignals"] = Array(GossipSignal()),
                 ["publicWitnessSignals"] = Array(Object(new Dictionary<string, object> {
                     ["topic"] = String(new[] { "shared_activity", "relationship", "politics", "gift", "conversation" }),
+                    ["source"] = String(new[] { "player", "reply" }), ["subjectName"] = String(),
                     ["conduct"] = String(new[] { "none", "public_familiarity", "improper_flirtation", "reciprocal_married_flirtation",
                         "sovereign_humiliation", "public_commendation", "public_accusation" }),
                     ["reciprocalQuote"] = String(),

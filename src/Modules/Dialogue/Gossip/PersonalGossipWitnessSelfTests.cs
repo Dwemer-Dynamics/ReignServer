@@ -11,6 +11,7 @@ namespace ReignBetaServer
         {
             if (!ReignPostgreSqlStorage.Options.IsValidation || string.IsNullOrWhiteSpace(Program.CampaignsRootOverride.Value))
                 throw new InvalidOperationException("Witness fixtures require isolated Verification Lab state.");
+            CheckPublicSpeechSources(check);
             var priorSettings = LlmProviderService.CodexPerformanceSettings.Value;
             string campaign = "__gossip_test_witness_" + Guid.NewGuid().ToString("N");
             var settings = SettingsService.DefaultSettings();
@@ -296,6 +297,11 @@ namespace ReignBetaServer
                 PersonalGossipTickApi(numericClock);
                 check("news_waits_for_native_generation_even_when_prose_is_off", !KnowsReport(), null);
                 numericClock["gossipClockEpoch"]=ReadString(numericReady,"clockEpoch","");
+                using (var tx = c.BeginTransaction())
+                {
+                    ReputationStore.InheritWitnessStream(c,tx,"main","delivery_before_retry");
+                    tx.Commit();
+                }
                 target["isPrisoner"]=true;
                 PersonalGossipTickApi(numericClock);
                 check("news_defers_an_unavailable_recipient", !KnowsReport(), null);
@@ -306,6 +312,7 @@ namespace ReignBetaServer
                 var repeat=PersonalGossipTickApi(numericClock);
                 check("passive_prose_setting_preserves_numeric_arrival_and_idempotence", KnowsReport()
                     && ReadInt(dueResult,"witnessArrivals",0)>=1 && ReadInt(repeat,"witnessArrivals",0)==0,dueResult);
+                CheckDeliveryDiagnosticDays(c, deliveryId, check);
                 CheckWitnessOpinionLedger(c,campaign,check);
                 CheckNamedWitnessConversation(c,campaign,check);
                 CheckNativeWitnessOutcomes(c, campaign, check);
@@ -315,6 +322,62 @@ namespace ReignBetaServer
             }
             catch (Exception ex) { check("witness_fixture_completed", false, ex.ToString()); }
             finally { LlmProviderService.CodexPerformanceSettings.Value = priorSettings; ReignPostgreSqlStorage.DropCampaign(campaign); }
+        }
+
+        private static void CheckDeliveryDiagnosticDays(ReignDbConnection c, long incident, Action<string,bool,object> check)
+        {
+            Dictionary<string,object> Query(string result, double from, double to, string observer="target", string timeline="main") =>
+                GossipFields("incident",incident,"timeline",timeline,"from",from,"to",to,"observer",observer,"result",result,"limit",100,"offset",0);
+            bool Listed(Dictionary<string,object> query) => ReputationStore.RecentWitnessIncidents(c,query)
+                .Any(row => ReadLong(row,"incident_no",0)==incident);
+            Dictionary<string,object> Record(Dictionary<string,object> row) => TryParseJsonObject(ReadString(row,"record","{}"));
+            var pending = Query("pending",80,80.19);
+            var blocked = Query("blocked",80.19,80.21);
+            var schedule = ReputationStore.WitnessIncidentReceipts(c,pending).SingleOrDefault();
+            var deferral = ReputationStore.WitnessIncidentReceipts(c,blocked).SingleOrDefault();
+            var sent = Record(schedule);
+            var retry = Record(deferral);
+            long intent = ReadLong(sent,"intent_id",0);
+            check("world_test_lists_pending_and_observed_retry_before_recipient_knows", intent>0 && Listed(pending) && Listed(blocked)
+                && ReadString(sent,"status","")=="pending" && ReadString(deferral,"kind","")=="delivery_deferral"
+                && ReadString(retry,"status","")=="blocked" && ReadLong(retry,"intent_id",0)==intent
+                && ReadDouble(deferral,"day",-1)==80.2 && ReadDouble(retry,"observed_time",-1)==80.2
+                && Math.Abs(ReadDouble(retry,"retry_time",-1)-80.45)<0.000001
+                && !Listed(Query("blocked",80.19,80.21,"witness")),retry);
+            var inherited = Query("pending",80,80.19,"target","delivery_before_retry");
+            var excluded = Query("blocked",80.19,80.21,"target","delivery_before_retry");
+            check("world_test_frozen_schedule_excludes_later_parent_deferral",
+                Listed(inherited) && ReputationStore.WitnessIncidentReceipts(c,inherited).Count==1
+                && !Listed(excluded) && ReputationStore.WitnessIncidentReceipts(c,excluded).Count==0,null);
+
+            var completed = ReputationStore.WitnessIncidentReceipts(c,Query("",80.59,80.61))
+                .FirstOrDefault(row => ReadString(row,"kind","")=="delivery_result" && ReadLong(Record(row),"intent_id",0)==intent);
+            string outcome = ReadString(Record(completed),"outcome","");
+            var terminal = Query(outcome,80.59,80.61);
+            check("world_test_keeps_delivery_outcome_separate_from_earlier_block", intent>0 && outcome.StartsWith("delivered",StringComparison.Ordinal)
+                && ReadString(Record(completed),"status","")==outcome && Listed(terminal)
+                && ReputationStore.WitnessIncidentReceipts(c,terminal).Count==1
+                && ReputationStore.WitnessIncidentReceipts(c,Query("blocked",80.59,80.61)).Count==0,completed);
+
+            // Exercise both persistence shapes without leaving extra arrivals for other cases.
+            using var tx = c.BeginTransaction();
+            var next = GossipFields("incident",incident,"timeline","main","version",1,"sender","target","recipient","diagnostic_friend",
+                "audience","friends","time",81d,"due",82d,"recipientRealm","empire");
+            next["seq"] = ReputationStore.NextWitnessSequence(c,next);
+            ReputationStore.EnqueueWitnessContact(c,next);
+            next["recipient"] = "diagnostic_legacy";
+            ReputationStore.InsertWitnessDelivery(c,next);
+            var later = Query("pending",81,81,"diagnostic_friend");
+            var legacy = Query("pending",80,80,"diagnostic_legacy");
+            var laterRow = ReputationStore.WitnessIncidentReceipts(c,later).SingleOrDefault();
+            var legacyRow = ReputationStore.WitnessIncidentReceipts(c,legacy).SingleOrDefault();
+            check("world_test_dates_onward_intent_at_schedule_and_null_legacy_at_incident", Listed(later) && Listed(legacy)
+                && ReadDouble(laterRow,"day",-1)==81 && ReadDouble(Record(laterRow),"scheduled_at",-1)==81
+                && ReadDouble(legacyRow,"day",-1)==80 && Record(legacyRow).TryGetValue("scheduled_at",out var legacyDay) && legacyDay==null
+                && ReputationStore.WitnessIncidentReceipts(c,Query("pending",80,80,"diagnostic_friend")).Count==0
+                && ReputationStore.WitnessIncidentReceipts(c,Query("pending",81,81,"diagnostic_legacy")).Count==0,
+                GossipFields("onward",laterRow,"legacy",legacyRow));
+            tx.Rollback();
         }
 
         private static void CheckPrivateVisitVows(ReignDbConnection c,string campaign,Action<string,bool,object> check)

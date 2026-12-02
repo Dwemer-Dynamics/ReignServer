@@ -222,32 +222,49 @@ ORDER BY world_time DESC,incident_no DESC LIMIT 1) i;", new() { ["timeline"] = t
 (SELECT COUNT(*) FROM witness_reactions r JOIN visible v ON v.owner=r.timeline_id AND v.through_seq>=r.seq
  WHERE r.world_time BETWEEN $from AND $to AND r.actual<>0) AS applied;", p).Single();
 
-        internal static List<Dictionary<string, object>> RecentWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p) =>
-            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.* FROM witness_incidents i
+        // These are states at the time of each immutable receipt. A later result does not rewrite its schedule or retry.
+        // Schedules created before scheduled_at was recorded retain the original incident day as their fallback.
+        private const string WitnessDeliveryReceipts = @", deliveries(kind,person,day,owner,seq,incident_no,result,payload) AS NOT MATERIALIZED (
+SELECT 'delivery',d.recipient_id,COALESCE(d.scheduled_at,i.world_time),d.timeline_id,d.seq,d.incident_no,'pending',to_jsonb(d)
+ FROM witness_delivery_intents d JOIN witness_incidents i USING(incident_no)
+UNION ALL SELECT 'delivery_deferral',d.recipient_id,f.observed_time,f.timeline_id,f.seq,d.incident_no,'blocked',to_jsonb(f)
+ FROM witness_delivery_deferrals f JOIN witness_delivery_intents d USING(intent_id)
+UNION ALL SELECT 'delivery_result',d.recipient_id,r.world_time,r.timeline_id,r.seq,d.incident_no,r.outcome,to_jsonb(r)
+ FROM witness_delivery_results r JOIN witness_delivery_intents d USING(intent_id)) ";
+
+        internal static List<Dictionary<string, object>> RecentWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p)
+        {
+            if (p["result"] is string { Length: > 0 })
+                return ReignDatabase.QuerySql(c, WitnessScope + WitnessDeliveryReceipts + @", matching(incident_no) AS (
+SELECT r.incident_no FROM witness_reactions r JOIN visible v ON v.owner=r.timeline_id AND v.through_seq>=r.seq
+ WHERE r.status=$result AND r.world_time BETWEEN $from AND $to AND ($observer='' OR r.observer_id=$observer)
+UNION SELECT d.incident_no FROM deliveries d JOIN visible v ON v.owner=d.owner AND v.through_seq>=d.seq
+ WHERE d.result=$result AND d.day BETWEEN $from AND $to AND ($observer='' OR d.person=$observer))
+SELECT i.* FROM matching m JOIN witness_incidents i USING(incident_no) JOIN visible v ON v.owner=i.timeline_id AND v.through_seq>=i.seq
+ORDER BY i.world_time DESC,i.incident_no DESC LIMIT $limit OFFSET $offset;", p);
+
+            return ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.* FROM witness_incidents i
 JOIN visible v ON v.owner=i.timeline_id AND v.through_seq>=i.seq WHERE i.world_time BETWEEN $from AND $to
 AND ($observer='' OR EXISTS (SELECT 1 FROM witness_knowledge k JOIN visible s ON s.owner=k.timeline_id AND s.through_seq>=k.seq
  WHERE k.observer_id=$observer AND k.incident_no=i.incident_no AND k.world_time<=$to))
-AND ($result='' OR EXISTS (SELECT 1 FROM witness_reactions r JOIN visible s ON s.owner=r.timeline_id AND s.through_seq>=r.seq
- WHERE r.incident_no=i.incident_no AND r.status=$result AND ($observer='' OR r.observer_id=$observer) AND r.world_time<=$to))
 ORDER BY i.world_time DESC,i.incident_no DESC LIMIT $limit OFFSET $offset;", p);
+        }
 
         internal static List<Dictionary<string, object>> WitnessIncidentReceipts(ReignDbConnection c, Dictionary<string, object> p) =>
-            ReignDatabase.QuerySql(c, WitnessScope + @", events(kind,person,day,owner,seq,payload) AS (
+            ReignDatabase.QuerySql(c, WitnessScope + WitnessDeliveryReceipts + @", events(kind,person,day,owner,seq,payload) AS (
 SELECT 'version','',world_time,timeline_id,seq,to_jsonb(z) FROM witness_versions z WHERE incident_no=$incident
 UNION ALL SELECT 'knowledge',observer_id,world_time,timeline_id,seq,to_jsonb(k) FROM witness_knowledge k WHERE incident_no=$incident
 UNION ALL SELECT 'reaction',observer_id,world_time,timeline_id,seq,to_jsonb(r) FROM witness_reactions r WHERE incident_no=$incident
 UNION ALL SELECT 'gossip_roll',g.observer_id,i.world_time,g.timeline_id,g.seq,to_jsonb(g)
  FROM witness_gossip_rolls g JOIN witness_incidents i USING(incident_no) WHERE g.incident_no=$incident
-UNION ALL SELECT 'delivery',d.recipient_id,i.world_time,d.timeline_id,d.seq,to_jsonb(d)
- FROM witness_delivery_intents d JOIN witness_incidents i USING(incident_no) WHERE d.incident_no=$incident
+UNION ALL SELECT d.kind,d.person,d.day,d.owner,d.seq,d.payload || jsonb_build_object('status',d.result)
+ FROM deliveries d WHERE d.incident_no=$incident
 UNION ALL SELECT 'spymaster_discovery',d.contact_id,d.world_time,d.timeline_id,d.seq,to_jsonb(d)
  FROM witness_spymaster_discoveries d WHERE d.incident_no=$incident
 UNION ALL SELECT 'confirmation_roll',d.recipient_id,a.world_time,a.timeline_id,a.seq,to_jsonb(a)
  FROM witness_confirmation_attempts a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident
 UNION ALL SELECT 'confirmation_result',d.recipient_id,a.world_time,a.timeline_id,a.seq,to_jsonb(a)
- FROM witness_confirmation_results a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident
-UNION ALL SELECT 'delivery_result',d.recipient_id,r.world_time,r.timeline_id,r.seq,to_jsonb(r)
- FROM witness_delivery_results r JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident)
+ FROM witness_confirmation_results a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident)
 SELECT kind,person,day,payload::text AS record FROM events e
 JOIN visible v ON v.owner=e.owner AND v.through_seq>=e.seq WHERE e.day BETWEEN $from AND $to
 AND ($observer='' OR e.person=$observer OR kind='version')
@@ -263,7 +280,7 @@ JOIN witness_incidents source ON source.incident_no=k.incident_no
 WHERE k.observer_id=$observer AND k.world_time<=$to
 AND ($subject='' OR source.subject_id=$subject OR source.second_subject=$subject)
 ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), accounts AS (
-SELECT i.incident_no,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
+SELECT i.incident_no,i.source_kind,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
 FROM known k JOIN witness_incidents i ON i.incident_no=k.incident_no
 JOIN witness_versions z ON z.incident_no=k.incident_no AND z.version=k.version
 JOIN visible v ON v.owner=z.timeline_id AND v.through_seq>=z.seq "

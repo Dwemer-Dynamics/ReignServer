@@ -164,7 +164,8 @@ namespace ReignBetaServer
             if (!PublishesWitnessedConduct(unit)) return null;
             var signals = ReadDictionaryList(unit.Parsed, "publicWitnessSignals").Take(2).Where(SupportedPublicSignal)
                 .Where(s => ReadString(s, "conduct", "none") != "none").ToList();
-            if (signals.Count == 0) return null;
+            if (signals.Count == 0 && !MightContainDirectWitnessWords(unit.PlayerText)
+                && !MightContainDirectWitnessWords(unit.Reply)) return null;
             var people = ReadDictionaryList(ReadDictionary(unit.Payload, "gossipPresence"), "people");
             var listeners = EligiblePublicWitnesses(unit.Payload, unit.Hero, unit.Player, people);
             if (listeners.Count == 0) return null;
@@ -191,30 +192,51 @@ namespace ReignBetaServer
             var present = ReadDictionaryList(unit.Payload, "sceneParticipants").GroupBy(CampaignFileService.CharacterIdFrom,
                 StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             var reciprocalTurns = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var signal in hearing.Signals.OrderByDescending(s => ReadString(s, "conduct", "") == "reciprocal_married_flirtation"))
+            var candidates = new List<(Dictionary<string,object> Signal, Dictionary<string,object> Turn, bool Direct)>();
+            foreach (var signal in hearing.Signals)
             {
                 string quote = ReadString(signal, "evidenceQuote", "").Trim();
-                var matches = turns.Where(t => PublicGossipQuoteSupported(quote, t)).ToList();
-                if (matches.Count != 1 || quote.Length > 480) continue;
-                var turn = matches[0];
+                if (quote.Length is 0 or >480) continue;
+                string source = ReadString(signal,"source","");
+                var matches = turns.Where(t => PublicGossipQuoteSupported(quote,t)).ToList();
+                if (matches.Count!=1) continue;
+                string author=ReadString(matches[0],"speaker_id","");
+                if (source=="" || (source=="player" && GossipSameId(author,unit.Player))
+                    || (source=="reply" && GossipSameId(author,unit.Hero))) candidates.Add((signal,matches[0],false));
+            }
+            var originals = sourceRows.GroupBy(row => ReadString(row,"turn_id",""),StringComparer.Ordinal)
+                .Where(g => g.Count()==1).ToDictionary(g => g.Key,g =>
+                {
+                    var row=g.Single();
+                    string words=ReadString(row,"text","");
+                    return GossipSameId(ReadString(row,"speaker_id",""),unit.Hero)
+                        ? words[ConversationVenueHeadingLength(words)..] : words;
+                },StringComparer.Ordinal);
+            var directActs = new Dictionary<string,DirectWitnessWords>(StringComparer.Ordinal);
+            foreach (var turn in turns)
+            {
+                string id=ReadString(turn,"turn_id","");
+                if (!originals.TryGetValue(id,out string words)) continue;
+                var direct = DirectPublicWords(words,CurrentWitnessCounterpart(unit,ReadString(turn,"speaker_id","")),byId);
+                if (direct==null || WitnessPrivacyVeto(unit.Parsed,direct.Quote)) continue;
+                directActs[id]=direct;
+                int salience=candidates.Where(x=>x.Turn==turn && ReadString(x.Signal,"conduct","")==direct.Conduct
+                        && direct.Quote.Contains(ReadString(x.Signal,"evidenceQuote",""),StringComparison.Ordinal))
+                    .Select(x=>GossipFeeling(x.Signal,"salience")).DefaultIfEmpty(25).Max();
+                candidates.Add((GossipFields("conduct",direct.Conduct,"evidenceQuote",direct.Quote,"salience",salience),turn,true));
+            }
+            var recordedTurns = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (signal,turn,direct) in candidates.OrderByDescending(x => ReadString(x.Signal,"conduct","")=="reciprocal_married_flirtation")
+                .ThenByDescending(x => x.Direct))
+            {
+                string quote = ReadString(signal,"evidenceQuote","").Trim();
                 string author = ReadString(turn, "speaker_id", ""), turnId = ReadString(turn, "turn_id", "");
-                if (turnId.Length == 0 || !byId.ContainsKey(author)) continue;
+                if (turnId.Length == 0 || !byId.ContainsKey(author) || recordedTurns.Contains(turnId)
+                    || !originals.TryGetValue(turnId,out string original)) continue;
                 if (reciprocalTurns.Contains(turnId) && ReadString(signal, "conduct", "") is "improper_flirtation" or "public_familiarity")
                     continue;
-                string counterpart = GossipSameId(author, unit.Player) ? unit.Hero : unit.Player;
-                bool group = unit.GroupConversation || unit.EventType == "social_event_turn";
-                if (group)
-                {
-                    // The floor knows whom a player addressed. A group speaker can react to an
-                    // attributed prior contribution. Neither makes every guest an addressee.
-                    var addressed = ReadStringList(ReadDictionary(unit.Payload, "groupTurnPlan"), "addressedHeroStringIds");
-                    string reaction = ReadString(unit.Parsed, "reactionTargetHeroStringId", "");
-                    bool prior = ReadDictionaryList(unit.Payload, "groupTurnResponses")
-                        .Any(row => GossipSameId(ReadFirstString(row, "heroStringId", "speakerHeroStringId"), reaction));
-                    if (GossipSameId(author, unit.Player)) counterpart = addressed.Count == 1 ? addressed[0] : "";
-                    else if (prior) counterpart = reaction;
-                    else if (!(addressed.Count == 1 && GossipSameId(addressed[0], author))) counterpart = "";
-                }
+                string counterpart = CurrentWitnessCounterpart(unit,author);
+                directActs.TryGetValue(turnId,out var directAct);
                 string conduct = ReadString(signal, "conduct", ""), otherSubject = "", subject = author;
                 string sourceKey = turnId, receipt = turnId, hash = ReadString(turn, "projectionHash", "");
                 bool addressedHere = byId.ContainsKey(counterpart) && present.ContainsKey(counterpart)
@@ -224,7 +246,13 @@ namespace ReignBetaServer
                 string label;
                 switch (conduct)
                 {
-                    case "public_familiarity": baseline = -4; label = "A familiar address in public"; break;
+                    case "public_familiarity":
+                        if ((direct || Regex.IsMatch(quote,@"\blove\b",RegexOptions.IgnoreCase))
+                            && (!addressedHere || directAct?.Conduct!="public_familiarity"
+                                || !FormalCourtAddress(unit,author,counterpart,byId,present)
+                                || WitnessPrivacyVeto(unit.Parsed,quote))) continue;
+                        baseline = -4; label = direct ? "A familiar address to another attendee on the public court floor" : "A familiar address in public";
+                        break;
                     case "improper_flirtation": baseline = -18; label = "Open flirtation"; break;
                     case "reciprocal_married_flirtation":
                         string response = ReadString(signal, "reciprocalQuote", "").Trim();
@@ -247,11 +275,9 @@ namespace ReignBetaServer
                         baseline = -36; label = "Public humiliation of a ruler"; break;
                     case "public_commendation":
                     case "public_accusation":
-                        if (!addressedHere) continue;
-                        var mentions = GossipMentionedIds(quote, GossipFields(), GossipFields(), people);
-                        if (mentions.Count == 1 && byId.ContainsKey(mentions[0])) counterpart = mentions[0];
-                        else if (mentions.Count > 0 || !Regex.IsMatch(quote, @"\byou(?:r|rs|rself|'ve|'re)?\b", RegexOptions.IgnoreCase)) continue;
-                        subject = counterpart; baseline = 0;
+                        subject = ExactPublicClaimSubject(signal,quote,original,counterpart,addressedHere,byId,directAct);
+                        if (!byId.ContainsKey(subject) || WitnessPrivacyVeto(unit.Parsed,quote)) continue;
+                        baseline = 0;
                         label = conduct == "public_commendation" ? "Words of public commendation" : "An accusation voiced in public";
                         break;
                     default: continue;
@@ -265,6 +291,7 @@ namespace ReignBetaServer
                         ? ReadString(secondProfile,"clanId","") : "");
                 var heard = BuildPublicWitnessAudience(c, fact, unit, hearing, byId, present);
                 long number = ReputationService.RecordWitnessedFact(c, fact, heard);
+                if (conduct!="reciprocal_married_flirtation") recordedTurns.Add(turnId);
                 if (!incidents.Contains(number)) incidents.Add(number);
             }
             return incidents;
