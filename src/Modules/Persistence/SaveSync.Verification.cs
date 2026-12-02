@@ -364,6 +364,17 @@ namespace ReignBetaServer
                 const string sample = "isolated native transport receipt";
                 request["witnessRollbackCopy"] = TestDict("campaignId",campaign,"savePointId",id,"sha256",
                     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sample))),"bytes",Encoding.UTF8.GetByteCount(sample));
+                MarkSaveSyncActiveStateClean(campaign, SaveSyncPoint(ReadSaveSyncLedger(campaign), id));
+                Dictionary<string,object> stalled = null;
+                RejectFixtureActiveStatePublication(SaveSyncActiveStatePath(campaign), () => stalled = Policy());
+                var preparedPin = ReadDictionary(SaveSyncPoint(ReadSaveSyncLedger(campaign), id), WitnessRollbackKey);
+                string heldReceipt = ReadString(preparedPin, "receipt", "");
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                    add("witness_cutover_failed_dirty_marker_precedes_database_activation",
+                        ReadString(stalled, "status", "") == "retry" && ReadString(preparedPin, "stage", "") == "prepared"
+                        && heldReceipt.Length > 0 && !ReputationStore.WitnessPolicyActive(check, timeline)
+                        && IsSaveSyncActiveStateCleanForPoint(campaign, id),
+                        "A failed durable dirty marker leaves the old opinion policy and a retryable protected checkpoint.");
                 var activated = Policy();
                 var replay = Policy();
                 var saved = SaveSyncPoint(ReadSaveSyncLedger(campaign),id);
@@ -372,10 +383,25 @@ namespace ReignBetaServer
                 using (var before = ReignPostgreSqlStorage.OpenUtilityConnection(ReignPostgreSqlStorage.SnapshotSchemaName(campaign,SaveSyncPostgreSqlSnapshotPointId(saved))))
                     add("witness_cutover_keeps_original_snapshot_and_activates_once",
                         ReadString(activated,"status","") == "activated" && ReadString(replay,"status","") == "active"
+                        && ReadString(activated,"checkpointReceipt","") == heldReceipt && ReadString(replay,"checkpointReceipt","") == heldReceipt
+                        && ReadString(activated,"rollbackSavePointId","") == id && ReadString(replay,"rollbackSavePointId","") == id
                         && ReadString(pin,"stage","") == "active" && ReadString(pin,"receipt","") == ReputationStore.WitnessPolicyReceipt(live,timeline)
                         && !ReputationStore.WitnessPolicyActive(before,timeline)
                         && !ReputationStore.HasAppliedWitnessCredit(before) && !ReputationStore.HasAppliedWitnessCredit(live),
                         "The same receipt activates once, holds its original database checkpoint, and gives no historical opinion hits.");
+                var reload = new Dictionary<string,object>(checkpoint) {
+                    ["loadSessionId"] = Guid.NewGuid().ToString("N"), ["editorNativeOwnerVersion"] = 1
+                };
+                var restored = SaveSyncLoadApi(reload, false);
+                string restoredGeneration = ReadString(restored, "restoreGeneration", "");
+                var staleFinalize = Policy();
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                    add("witness_cutover_restores_preconversion_policy_and_rejects_old_finalize",
+                        ReadString(restored, "result", "") == "rolled_back" && ReadBool(restored, "databaseRestored", false)
+                        && restoredGeneration.Length > 0 && restoredGeneration != generation
+                        && ReadString(staleFinalize, "status", "") == "boundary_changed"
+                        && !ReputationStore.WitnessPolicyActive(check, timeline) && !ReputationStore.HasAppliedWitnessCredit(check),
+                        "Loading the original checkpoint restores the prior opinion policy. A finalize from the previous load cannot reactivate it.");
             }
             finally
             {

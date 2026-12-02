@@ -64,7 +64,12 @@ namespace ReignBetaServer
                     pin["stage"] = "active";
                     WriteSaveSyncLedger(campaign,ledger);
                 }
-                return ConfirmedState("active");
+                var active = ConfirmedState("active");
+                active["checkpointReceipt"] = activeReceipt;
+                var original = ReadDictionaryList(ledger, "points").FirstOrDefault(candidate =>
+                    ReadString(ReadDictionary(candidate, WitnessRollbackKey), "receipt", "") == activeReceipt);
+                if (original != null) active["rollbackSavePointId"] = ReadString(original, "savePointId", "");
+                return active;
             }
             if (ReadString(ledger,"lastRegisteredPointId","") != id || !WorldSimulationService.MatchesOwnedJusticeSaveBoundary(
                 campaign, timeline, ReadString(boundary,"restoreGeneration",""), ReadString(boundary,"nativeLoadSessionId",""),
@@ -124,6 +129,8 @@ namespace ReignBetaServer
                 "nativeSha256",hash.ToLowerInvariant(),"nativeBytes",ReadLong(copy,"bytes",0));
             // Publish retention first. A crash can leave a protected checkpoint, never a converted database without rollback.
             WriteSaveSyncLedger(campaign,ledger);
+            // A load of the pre-conversion point must restore its snapshot even if the process exits just after SQL commits.
+            MarkSaveSyncActiveStateDirty(campaign);
             using var write = EnterCampaignWorkLock(RelationshipsService.CampaignRelationshipWriteLock(campaign));
             int revised;
             using (var tx = live.BeginTransaction())
@@ -133,11 +140,11 @@ namespace ReignBetaServer
                 tx.Commit();
             }
             RelationshipsService.InvalidateRelationshipPairStateCache(campaign);
-            MarkSaveSyncActiveStateDirty(campaign);
             pin["stage"] = "active";
             WriteSaveSyncLedger(campaign,ledger);
             var result = ConfirmedState("activated");
             result["checkpointReceipt"] = receipt;
+            result["rollbackSavePointId"] = id;
             result["reprojectedPairs"] = revised;
             AppendSaveSyncAudit(campaign,"witness_policy.activated",result);
             return result;
