@@ -6,14 +6,21 @@ namespace ReignBetaServer
 {
     internal static partial class ReputationStore
     {
-        internal static Dictionary<string,object> CourtRevisionSource(ReignDbConnection c, Dictionary<string,object> p) =>
-            ReignDatabase.QuerySql(c,WitnessScope + @" SELECT i.incident_no,i.conduct,i.base_delta,i.evidence,i.policy_version,
+        internal static Dictionary<string,object> CourtRevisionSource(ReignDbConnection c, Dictionary<string,object> p)
+        {
+            var rows = ReignDatabase.QuerySql(c,WitnessScope + @" SELECT i.incident_no,i.conduct,i.base_delta,i.evidence,i.policy_version,
+i.source_key,i.source_kind,i.subject_id,i.second_subject,i.author_id,i.evidence AS original_evidence,i.summary AS original_summary,i.base_delta AS original_base,
 (SELECT MAX(z.version) FROM witness_versions z JOIN visible v ON v.owner=z.timeline_id AND z.seq<=v.through_seq
  WHERE z.incident_no=i.incident_no) AS latest,
 EXISTS(SELECT 1 FROM witness_versions z JOIN visible v ON v.owner=z.timeline_id AND z.seq<=v.through_seq
  WHERE z.incident_no=i.incident_no AND z.source_receipt=$receipt) AS repeated
 FROM witness_incidents i JOIN visible v ON v.owner=i.timeline_id AND i.seq<=v.through_seq
-WHERE i.source_kind='public_court_record' AND i.source_key=$sourceKey AND i.subject_id=$subject LIMIT 1;",p).FirstOrDefault();
+WHERE i.source_kind='public_court_record' AND i.source_key=$sourceKey AND i.subject_id=$subject LIMIT 1;",p);
+            ReadHistoricalNobleJudgments(c,rows);
+            var source = rows.FirstOrDefault();
+            if (ReadBool(source,"historical_noble_judgment",false)) source["base_delta"]=0;
+            return source;
+        }
 
         internal static Dictionary<(string Observer,string Subject),Dictionary<string,object>> EarliestWitnessJudgments(
             ReignDbConnection c,string timeline,long incident,IEnumerable<string> observers)

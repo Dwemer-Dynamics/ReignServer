@@ -27,6 +27,33 @@ namespace ReignBetaServer
             _ => ""
         };
 
+        private static bool HasPublicSignedCharge(Dictionary<string,object> payload, string campaign, string timeline,
+            string matter, string subject, IReadOnlyCollection<string> listeners)
+        {
+            var entry = ReadDictionary(payload,"publicSignedCharge");
+            if (entry == null || ReadString(entry,"templateId","") != ReignWitnessOutcomeRules.FalseChargeTemplate
+                || ReadString(payload,"role","") != "subject" || ReadString(payload,"publicFindingEvidence","") != "authoritative"
+                || ReadString(entry,"campaignId","") != campaign || ReadString(entry,"timelineId","") != timeline
+                || ReadString(entry,"matterId","") != matter || !NativeDocketId(matter,"noble_matter_")
+                || !NativeDocketId(ReadString(entry,"activationReceiptId",""),"noble_activation_")
+                || ReadString(entry,"ruling","") != "side_a" || ReadString(entry,"evidenceId","") != ReignWitnessOutcomeRules.SignedChargeEvidence
+                || ReadString(entry,"ruledAgainstHeroId","") != subject || ReadString(entry,"implicatesHeroId","") != subject) return false;
+            string claimant = ReadString(entry,"ruledForHeroId","");
+            string claimantName = ReadString(entry,"claimantName",""), accuserName = ReadString(entry,"accuserName","");
+            if (claimant == subject || !NativeWitnessId(claimant) || !listeners.Contains(claimant)
+                || ReadString(entry,"sourceHeroId","") != claimant || string.IsNullOrWhiteSpace(claimantName)
+                || string.IsNullOrWhiteSpace(accuserName) || claimantName.Length > 192 || accuserName.Length > 192
+                || string.Equals(claimantName,accuserName,StringComparison.OrdinalIgnoreCase)) return false;
+            string record = ReignWitnessOutcomeRules.SignedChargeEntry(accuserName,claimantName);
+            return ReadString(entry,"publishedExcerpt","") == ReignWitnessOutcomeRules.SignedChargeExcerpt(claimantName)
+                && ReadString(entry,"canonicalTruthHash","") == Sha256Hex(matter+"|"+record)
+                && ReadString(payload,"provenanceSummary","") == ReignWitnessOutcomeRules.SignedChargeFinding(accuserName,claimantName);
+        }
+
+        private static bool NativeDocketId(string id, string prefix) =>
+            id.StartsWith(prefix,StringComparison.Ordinal) && Guid.TryParseExact(id.Substring(prefix.Length),"N",out var guid)
+            && guid != Guid.Empty && id == prefix + guid.ToString("N");
+
         internal static long AcceptNativeWitnessOutcome(ReignDbConnection c, string campaign, string timeline,
             Dictionary<string, object> payload, string eventId, double day, RelationshipsService.RelationshipFileSnapshot files)
         {
@@ -44,6 +71,16 @@ namespace ReignBetaServer
             if (archetype.StartsWith("witness_court_",StringComparison.Ordinal)
                 && (access != "official_result" || matter.Length == 0 || matter.Length > 192 || matter.Contains('|')
                     || source != (conduct == "court_correction" ? "noble_reversal|" : "noble_judgment|") + matter + "|" + subject)) return 0;
+            // These three codes came exclusively from the ordinary noble docket. Its generic
+            // disclosed chain supports a principal's claim; it never identifies a proven offense.
+            // A queued legacy decision can acknowledge its old number without creating another hit.
+            if (archetype is "witness_court_abuse" or "witness_court_treason" or "witness_court_deception")
+            {
+                var previous = ReputationStore.FindWitnessSource(c,new() { ["timeline"]=timeline,
+                    ["sourceKind"]="public_court_record", ["sourceKey"]=source });
+                return ReadString(previous,"subject_id","")==subject && ReadString(previous,"conduct","")==conduct
+                    && ReadInt(previous,"base_delta",0)==delta ? ReadLong(previous,"incident_no",0) : 0;
+            }
             var rows = ReadDictionaryList(packet, "people");
             var listeners = ReadStringList(packet, "listeners");
             var edges = ReadDictionaryList(packet, "contacts");
@@ -52,6 +89,8 @@ namespace ReignBetaServer
             if (people.Any(group => !NativeWitnessId(group.Key) || group.Count() != 1)) return 0;
             var byId = people.ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             if (!byId.TryGetValue(subject, out var subjectRow) || listeners.Any(id => !byId.ContainsKey(id))) return 0;
+            if (archetype == ReignWitnessOutcomeRules.SignedChargeOutcome
+                && !HasPublicSignedCharge(payload,campaign,timeline,matter,subject,listeners)) return 0;
             if (source.StartsWith("combat_", StringComparison.Ordinal))
             {
                 var parts = source.Split('|');
@@ -117,7 +156,8 @@ namespace ReignBetaServer
                 : ReadString(payload,"publicFindingEvidence","") == "corroborated" ? "corroborated" : "authoritative";
             var fact = new WitnessedFact(campaign, timeline, day, kind, source,
                 eventId, DialogueService.PromptHash(string.Join("|", source, subject, conduct, summary)), conduct,
-                subject, "", subject, summary, delta, conduct == "public_accusation" ? .65 : Math.Abs(delta) / 60d, proof,
+                subject, "", archetype is "witness_court_accusation" or ReignWitnessOutcomeRules.SignedChargeOutcome ? "" : subject, summary, delta,
+                conduct == "public_accusation" ? .65 : Math.Abs(delta) / 60d, proof,
                 ReadString(subjectRow, "kingdomId", ""), ReadString(subjectRow, "clanId", ""));
             return conduct == "court_correction" ? CorrectCourtFinding(c,fact,"noble_judgment|" + matter + "|" + subject,exposure)
                 : RecordWitnessedFact(c, fact, exposure);

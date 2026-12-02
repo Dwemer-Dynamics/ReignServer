@@ -247,7 +247,8 @@ namespace ReignBetaServer
                 nativeWorldHistory = DialogueService.LoadKnownWorldHistoryForDialogue(connection,
                     ReadString(routeContext, "timelineId", ""), ReadDouble(routeContext, "worldDay", 0d),
                     knowledge, topic, retrievalRoute, semanticRetrieval,
-                    ReadBool(ReadDictionary(routeContext, "identityView"), "knowsIdentity", false));
+                    ReadBool(ReadDictionary(routeContext, "identityView"), "knowsIdentity", false),
+                    NamedPublicInquirySubjects(npcId, routeContext));
                 timingPhases["nativeWorldHistoryMs"] = phaseTimer.ElapsedMilliseconds;
                 recentWindow = DialogueService.LoadRecentConversationWindow(connection, DialogueService.PlanMemoryQuery(npcId, playerId, precisionQuery, routeContext),
                     routeContext, knowledge, settings, recentWindowDiagnostics);

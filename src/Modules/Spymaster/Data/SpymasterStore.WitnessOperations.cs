@@ -134,8 +134,13 @@ RETURNING incident_no,version;",p);
 
         // List only versions learned by this office. No replacement version or later
         // correction is disclosed by the operation picker without an investigation.
-        internal static List<Dictionary<string,object>> WitnessIntelligence(ReignDbConnection c, Dictionary<string,object> p, bool currentOnly) =>
-            ReignDatabase.QuerySql(c,ReputationStore.WitnessScope + @", owned AS (
+        internal static List<Dictionary<string,object>> WitnessIntelligence(ReignDbConnection c, Dictionary<string,object> p, bool currentOnly)
+        {
+            var parameters = new Dictionary<string,object>(p);
+            List<Dictionary<string,object>> ReadPage(int skip)
+            {
+                parameters["skip"]=skip;
+                return ReignDatabase.QuerySql(c,ReputationStore.WitnessScope + @", owned AS (
  SELECT DISTINCT ON (d.incident_no,d.version) d.* FROM witness_spymaster_discoveries d JOIN visible v
  ON v.owner=d.timeline_id AND d.seq<=v.through_seq JOIN witness_incidents i USING(incident_no)
  WHERE d.office_id=$office AND (i.subject_id=$target OR i.second_subject=$target) AND d.world_time<=$time
@@ -143,7 +148,7 @@ RETURNING incident_no,version;",p);
  ORDER BY d.incident_no,d.version,d.world_time,d.mission_id)
 SELECT d.incident_no,d.version,d.mission_id,d.world_time,z.summary,z.base_delta,z.reason,z.evidence,
  d.contact_id,d.contact_evidence,i.origin_realm,i.origin_clan,i.subject_id,i.second_subject,i.conduct,
- i.source_kind,i.base_delta AS original_base,i.summary AS original_summary,
+ i.source_kind,i.source_key,i.author_id,i.evidence AS original_evidence,i.base_delta AS original_base,i.summary AS original_summary,
  COALESCE((SELECT MAX(CASE e.audience WHEN 'friends' THEN 0 WHEN 'clan' THEN 1 WHEN 'kingdom' THEN 2 WHEN 'allies' THEN 3 WHEN 'further' THEN 4 ELSE 0 END)
  FROM witness_delivery_intents e JOIN visible q ON q.owner=e.timeline_id AND e.seq<=q.through_seq WHERE e.incident_no=d.incident_no),0) AS reach,
  EXISTS(SELECT 1 FROM witness_versions prior JOIN visible q ON q.owner=prior.timeline_id AND prior.seq<=q.through_seq
@@ -153,6 +158,17 @@ JOIN visible v ON v.owner=z.timeline_id AND z.seq<=v.through_seq " + (currentOnl
 WHERE z.base_delta<0 AND z.reason NOT IN ('correction','disproved','retracted','mitigated') AND z.evidence<>'disproved'
 AND ($mitigation OR (i.source_kind<>'fabrication' AND z.evidence<>'fabricated')) AND NOT EXISTS(SELECT 1 FROM witness_versions newer JOIN visible q ON q.owner=newer.timeline_id AND newer.seq<=q.through_seq
  WHERE newer.incident_no=d.incident_no AND newer.version>d.version)" : "") +
-                " ORDER BY d.world_time DESC,d.incident_no DESC LIMIT 48;",p);
+                " ORDER BY d.world_time DESC,d.incident_no DESC,d.version DESC LIMIT 48 OFFSET $skip;",parameters);
+            }
+            var result = new List<Dictionary<string,object>>();
+            for (int skip=0; result.Count<48; skip+=48)
+            {
+                var page = ReadPage(skip);
+                ReputationStore.ReadHistoricalNobleJudgments(c,page);
+                result.AddRange(page.Where(row => !currentOnly || !ReadBool(row,"historical_noble_judgment",false)).Take(48-result.Count));
+                if (page.Count<48) break;
+            }
+            return result;
+        }
     }
 }

@@ -8,6 +8,13 @@ namespace ReignBetaServer
 {
     internal static partial class DialogueService
     {
+        private const string BattlefieldRuling = "Halthdar has ruled in favor of Skylfing. Hrafnvik leaves court embittered, and the feud between the houses remains unresolved.";
+        private const string MineRuling = "Raganvad has ruled in favor of Isyaroving. Svarovich leaves court embittered, and the feud between the houses remains unresolved.";
+        private const string CouncilGrant = "The recorded decision: Give the village a relief grant.";
+        private const string TournamentWin = "Halthdar won the tournament at Thronderlag.";
+        private const string SalonClaim = "I have heard of his decisions — the mine dispute, the grant to the Sturgian village — but the particulars of his rule, the way he governs the people between the proclamations, has not come to me.";
+        private const string SalonRepeat = "As for the rest, I have heard of the mine dispute, the village grant, and that Caladog was taken and then released.";
+
         private static void CheckNamedWitnessPromptMessages(string campaign, string timeline, string observer,
             string outsider, string question, string report, Action<string, bool, object> check)
         {
@@ -84,6 +91,42 @@ namespace ReignBetaServer
                             && writer.Reference.Contains("decline to share") && writer.Reference.Contains("corrected or withdrawn")
                             && writer.Reference.Contains("style examples and unrelated facts supply no evidence")),
                         TestDict("informed", PromptHash(informedReports.Reference), "outside", PromptHash(outsideReports.Reference)));
+
+                    const string single = "What reports, if any, have reached you about Halthdar’s rule, and what did they say?";
+                    const string both = "What have you heard about the rulings of Halthdar and Raganvad?";
+                    var publicQuestion = Writer(outsider, single, group, includePublicHistory: true, legacyMemory: !group);
+                    var twoPeople = Writer(outsider, both, group, includePublicHistory: true);
+                    var generalNews = Writer(outsider, "What news has reached the court?", group, includePublicHistory: true);
+                    check("named_inquiry_public_news_matches_the_deciding_person_" + mode,
+                        publicQuestion.Budgeted && publicQuestion.Reference.Contains("Halthdar — you have no report to share.")
+                        && publicQuestion.Reference.Contains(BattlefieldRuling) && publicQuestion.Reference.Contains(TournamentWin)
+                        && !publicQuestion.All.Contains(MineRuling) && !publicQuestion.All.Contains(CouncilGrant)
+                        && !publicQuestion.All.Contains("salon_raganvad_mine") && !publicQuestion.All.Contains("salon_veche_grant"),
+                        TestDict("reference", PromptHash(publicQuestion.Reference), "legacyMemory", !group));
+                    check("named_inquiry_multiple_rulers_keep_both_public_sources_" + mode,
+                        twoPeople.Budgeted && twoPeople.Reference.Contains(BattlefieldRuling) && twoPeople.Reference.Contains(MineRuling)
+                        && !twoPeople.All.Contains(CouncilGrant), TestDict("reference", PromptHash(twoPeople.Reference)));
+                    check("ordinary_news_retains_other_ruler_and_council_bulletins_" + mode,
+                        generalNews.Budgeted && generalNews.Reference.Contains(MineRuling) && generalNews.Reference.Contains(CouncilGrant)
+                        && !generalNews.Reference.Contains("PEOPLE THE PLAYER ASKED ABOUT"), TestDict("reference", PromptHash(generalNews.Reference)));
+
+                    if (group)
+                    {
+                        var floor = Writer(outsider, single, true, includePublicHistory: true, floorLines: new()
+                        {
+                            FloorLine("salon_amenon", "lord_1_35", "Amenon", SalonClaim),
+                            FloorLine("salon_byram", "CharacterObject_2657", "Byram of the Forest People", SalonRepeat)
+                        });
+                        bool Original(string turn, string speaker, string quote) => floor.OtherSpeakers.Any(message =>
+                            message.Contains("\"turnId\":\"" + turn + "\"") && message.Contains("\"actor\":\"witness_" + PromptHash(speaker)[..16] + "\"")
+                            && message.Contains(quote));
+                        check("named_inquiry_floor_repetition_keeps_its_sources_without_corroboration",
+                            floor.Budgeted && Original("salon_amenon", "lord_1_35", SalonClaim)
+                            && Original("salon_byram", "CharacterObject_2657", SalonRepeat)
+                            && floor.Reference.Contains(BattlefieldRuling) && !floor.All.Contains(MineRuling) && !floor.All.Contains(CouncilGrant)
+                            && floor.Reference.Contains("Repetition supplies no independent confirmation."),
+                            TestDict("reference", PromptHash(floor.Reference), "floor", floor.OtherSpeakers.Select(PromptHash).ToArray()));
+                    }
                 }
                 var winter = Writer(observer, "What have you heard about Ildra's winter reports?", false, worldDay: 110d);
                 check("named_inquiry_final_writer_preserves_adverse_report_scope", winter.Budgeted
@@ -120,8 +163,13 @@ namespace ReignBetaServer
                 return profile;
             }
 
-            (string Reference, string Latest, string All, bool Budgeted) Writer(string hero, string input, bool group,
-                bool includePublicHistory = false, double worldDay = 104d)
+            Dictionary<string,object> FloorLine(string turn, string id, string name, string words) =>
+                TestDict("turnId", turn, "role", "npc", "speakerHeroStringId", id, "speaker", name, "text", words,
+                    "exchangeId", turn, "sessionId", "inquiry_writer", "worldDay", 106d, "visibility", "public");
+
+            (string Reference, string Latest, string All, bool Budgeted, string[] OtherSpeakers) Writer(
+                string hero, string input, bool group, bool includePublicHistory = false, double worldDay = 104d,
+                bool legacyMemory = false, List<Dictionary<string,object>> floorLines = null)
             {
                 var speaker = hero == observer ? informed : uninformed;
                 string mode = group ? "social_event" : "dialogue";
@@ -144,7 +192,7 @@ namespace ReignBetaServer
                     1, false, new string('x', 96000));
                 if (includePublicHistory)
                 {
-                    var offline = TestDict("legacyMemoryMode", false, "enableSemanticMemory", false,
+                    var offline = TestDict("legacyMemoryMode", legacyMemory, "enableSemanticMemory", false,
                         "enableMinimeMemoryWorker", false, "enableMinimeMemoryReranking", false);
                     var memory = BuildNpcMemoryPacket(campaign, hero, "inquiry_player", "", words, 2500, payload, offline);
                     archive = ReadString(memory, "memoryPacket", "") + "\n\n" + archive;
@@ -154,7 +202,7 @@ namespace ReignBetaServer
                 var envelope = group
                     ? BuildEventPromptEnvelope(campaign, "inquiry_event", hero, name, "Traveler", "Traveler", words,
                         scene, payload, speaker, PromptParityCharacteristics(), PromptParityState(), empty, empty,
-                        lines, lines, lines, lines, PromptParityIdentity(), archive, "")
+                        floorLines ?? lines, lines, lines, lines, PromptParityIdentity(), archive, "")
                     : BuildDialoguePromptEnvelope(campaign, hero, name, "Traveler", "Traveler", words,
                         scene, speaker, PromptParityCharacteristics(), PromptParityState(), empty, empty,
                         lines, lines, lines, lines, PromptParityIdentity(), payload, archive, "");
@@ -162,7 +210,8 @@ namespace ReignBetaServer
                     words, group, group ? "inquiry_event" : "");
                 var body = LlmProviderService.BuildChatRequestBody(settings, request, ReadDictionaryList(request, "messages"),
                     ActionPipelineService.ModelForRequest(settings, mode));
-                var contents = ReadDictionaryList(body, "messages").Select(m => ReadString(m, "content", "")).ToList();
+                var messages = ReadDictionaryList(body, "messages");
+                var contents = messages.Select(m => ReadString(m, "content", "")).ToList();
                 var budget = ReadDictionary(envelope.Diagnostics, "promptBudgetCompaction");
                 bool evicted = ReadDictionaryList(budget, "actions").Any(a => ReadString(a, "sourceId", "") == archiveId
                     && !ReadBool(a, "retained", true));
@@ -171,7 +220,8 @@ namespace ReignBetaServer
                     && ReadBool(ReadDictionary(envelope.Diagnostics, "continuityPreflight"), "requiredSourceCoverageComplete", false);
                 return (contents.SingleOrDefault(s => s.StartsWith("REFERENCE CONTEXT —", StringComparison.Ordinal)) ?? "",
                     contents.SingleOrDefault(s => s.StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal)) ?? "",
-                    wireText, budgeted);
+                    wireText, budgeted, messages.Where(m => ReadString(m, "role", "") == "user").Select(m => ReadString(m, "content", ""))
+                        .Where(content => content.StartsWith("HISTORICAL OTHER CHARACTER / NARRATOR ", StringComparison.Ordinal)).ToArray());
             }
         }
 
@@ -219,6 +269,38 @@ namespace ReignBetaServer
                     "entities", i == 0 ? new[] { TestDict("entityId", ruler, "entityType", "hero", "name", "Ildra",
                         "role", "announcement subject") } : Array.Empty<Dictionary<string,object>>()));
             }
+            // Reproduce the competing public offices on the Zeonica salon's original final wire.
+            // The native clan notice records both disputants under actor/target, while its text names the arbiter.
+            const string halthdar = "salon_halthdar", raganvad = "salon_raganvad";
+            foreach (var (id, name) in new[] { (halthdar, "Halthdar"), (raganvad, "Raganvad") })
+                DialogueSelfTestStore.ExecuteSql(c, "INSERT INTO identity_roster(hero_id,canonical_name) VALUES($id,$name);",
+                    TestDict("id", id, "name", name), tx);
+            var notices = new[]
+            {
+                new ReignNewsArticle { Id = "salon_halthdar_order", Category = ReignNewsCategories.ClanRulings,
+                    Title = "News from the Royal Court", Body = "Halthdar of Nords has heard a dispute between Skylfing and Hrafnvik. Two commanders dispute responsibility for a costly battlefield order.",
+                    Consequences = BattlefieldRuling, ActorId = "skylfing_leader", ActorName = "Skylfing", TargetId = "hrafnvik_leader", TargetName = "Hrafnvik" },
+                new ReignNewsArticle { Id = "salon_raganvad_mine", Category = ReignNewsCategories.ClanRulings,
+                    Title = "News from the Royal Court", Body = "Raganvad of Sturgians has heard a dispute between Isyaroving and Svarovich. The clans dispute their shares of revenue from a productive mine.",
+                    Consequences = MineRuling, ActorId = "isyaroving_leader", ActorName = "Isyaroving", TargetId = "svarovich_leader", TargetName = "Svarovich" },
+                new ReignNewsArticle { Id = "salon_veche_grant", Category = ReignNewsCategories.Government,
+                    Title = "The Reign Herald", Body = "Sturgia — Grand Veche. DECIDED — Relieve an impoverished village. " + CouncilGrant,
+                    ActorId = raganvad, ActorName = "Raganvad" }
+            };
+            for (int i = 0; i < notices.Length; i++)
+            {
+                var article = notices[i];
+                article.PublicationDay = article.WorldDay = 101 + i;
+                var participants = new[] { (article.ActorId, article.ActorName), (article.TargetId, article.TargetName) }
+                    .Where(person => person.Item1.Length > 0).Select(person => TestDict("entityId", person.Item1,
+                        "entityType", "hero", "name", person.Item2, "role", "announcement subject")).ToArray();
+                entries.Add(TestDict("eventId", article.Id, "sequence", 91 + i, "worldDay", article.PublicationDay,
+                    "eventType", "public_announcement", "source", "reign_public_news", "disseminationClass", "major_world",
+                    "summary", article.Text, "payload", ReignPublicNews.Snapshot(article), "entities", participants));
+            }
+            entries.Add(TestDict("eventId", "salon_thronderlag_result", "sequence", 94, "worldDay", 100d,
+                "eventType", "tournament_finished", "source", "bannerlord_native", "disseminationClass", "ordinary",
+                "summary", TournamentWin, "entities", new[] { TestDict("entityId", halthdar, "entityType", "hero", "name", "Halthdar", "role", "winner") }));
             var events = entries.Select(entry => PersistenceService.PrepareWorldHistoryEvent(entry,
                 DateTimeOffset.UtcNow.ToString("O"))).ToList();
             if (PersistenceService.InsertWorldHistoryPostgreSqlBulk(c, tx, campaign, timeline, events) != events.Count)

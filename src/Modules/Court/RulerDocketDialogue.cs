@@ -232,6 +232,7 @@ namespace ReignBetaServer
                     .Where(x => !string.IsNullOrWhiteSpace(x)),
                 StringComparer.OrdinalIgnoreCase);
             var revealed = new List<object>();
+            var quotes = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (Dictionary<string, object> claim in ReadDictionaryList(raw,
                          "evidenceReveals"))
             {
@@ -241,7 +242,11 @@ namespace ReignBetaServer
                     || (visibleReply ?? string.Empty).IndexOf(quote,
                         StringComparison.OrdinalIgnoreCase) < 0) continue;
                 if (!revealed.OfType<string>().Any(x => string.Equals(x, id,
-                        StringComparison.OrdinalIgnoreCase))) revealed.Add(id);
+                        StringComparison.OrdinalIgnoreCase)))
+                {
+                    revealed.Add(id);
+                    quotes[id] = quote;
+                }
             }
 
             // The visible in-world reply is authoritative. Never trust a model's
@@ -276,6 +281,7 @@ namespace ReignBetaServer
             }
             result["accepted"] = true;
             result["revealedEvidenceIds"] = revealed;
+            result["revealedEvidenceQuotes"] = quotes;
             result["acceptanceTier"] = tier;
             result["immediateTerms"] = terms;
             return result;

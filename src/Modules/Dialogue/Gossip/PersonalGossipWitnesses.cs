@@ -16,7 +16,7 @@ namespace ReignBetaServer
 
         // These are separate speech spans. Never join across narration: doing so
         // would manufacture a quotation that no one actually spoke together.
-        private static List<string> PublicGossipSpeechSpans(string text)
+        private static List<string> PublicGossipSpeechSpans(string text, List<string> leadingActions = null)
         {
             text ??= "";
             // Ambiguous bold/nested markup is not an ordinary speech record.
@@ -33,28 +33,30 @@ namespace ReignBetaServer
                     || Regex.IsMatch(action, @"\b(?:speak(?:s|ing)?|spoke|say(?:s|ing)?|said|tell(?:s|ing)?|told|voice)\b", RegexOptions.IgnoreCase)
                         && Regex.IsMatch(action, @"\b(?:quietly|softly|low|lower(?:s|ing)?|hushed|pitched)\b", RegexOptions.IgnoreCase);
             })) return new List<string>();
-            return GossipSpeechSpans(text, blocks);
+            return GossipSpeechSpans(text, blocks, leadingActions);
         }
 
         internal static List<string> AcceptedRelationshipSpeech(string text) =>
             string.IsNullOrWhiteSpace(text) || text.Contains("**", StringComparison.Ordinal)
                 ? new List<string>() : GossipSpeechSpans(text, InputNarrationBlocks(text));
 
-        private static List<string> GossipSpeechSpans(string text, List<Dictionary<string, object>> blocks)
+        private static List<string> GossipSpeechSpans(string text, List<Dictionary<string, object>> blocks, List<string> leadingActions = null)
         {
             var spans = new List<string>();
             int cursor = 0;
+            string action = "";
             foreach (var block in blocks)
             {
                 int start = ReadInt(block, "outerStart", 0);
                 if (start < cursor || start > text.Length || ReadInt(block, "outerLength", -1) < 0
                     || start + ReadInt(block, "outerLength", 0) > text.Length) return new List<string>();
                 string words = text.Substring(cursor, start - cursor).Trim();
-                if (words.Length > 0) spans.Add(words);
+                if (words.Length > 0) { spans.Add(words); leadingActions?.Add(action); }
                 cursor = start + ReadInt(block, "outerLength", 0);
+                action = ReadString(block, "text", "");
             }
             string final = text.Substring(cursor).Trim();
-            if (final.Length > 0) spans.Add(final);
+            if (final.Length > 0) { spans.Add(final); leadingActions?.Add(action); }
             return spans;
         }
 
@@ -199,7 +201,7 @@ namespace ReignBetaServer
                 if (quote.Length is 0 or >480) continue;
                 string source = ReadString(signal,"source","");
                 var matches = turns.Where(t => PublicGossipQuoteSupported(quote,t)).ToList();
-                if (matches.Count!=1) continue;
+                if (matches.Count!=1 || WitnessPrivacyVeto(unit.Parsed,quote)) continue;
                 string author=ReadString(matches[0],"speaker_id","");
                 if (source=="" || (source=="player" && GossipSameId(author,unit.Player))
                     || (source=="reply" && GossipSameId(author,unit.Hero))) candidates.Add((signal,matches[0],false));
@@ -217,7 +219,9 @@ namespace ReignBetaServer
             {
                 string id=ReadString(turn,"turn_id","");
                 if (!originals.TryGetValue(id,out string words)) continue;
-                var direct = DirectPublicWords(words,CurrentWitnessCounterpart(unit,ReadString(turn,"speaker_id","")),byId);
+                string author=ReadString(turn,"speaker_id","");
+                var direct = DirectPublicWords(words,CurrentWitnessCounterpart(unit,author),byId,GossipSameId(author,unit.Hero),
+                    unit.GroupConversation || unit.EventType=="social_event_turn");
                 if (direct==null || WitnessPrivacyVeto(unit.Parsed,direct.Quote)) continue;
                 directActs[id]=direct;
                 int salience=candidates.Where(x=>x.Turn==turn && ReadString(x.Signal,"conduct","")==direct.Conduct
@@ -238,6 +242,9 @@ namespace ReignBetaServer
                 string counterpart = CurrentWitnessCounterpart(unit,author);
                 directActs.TryGetValue(turnId,out var directAct);
                 string conduct = ReadString(signal, "conduct", ""), otherSubject = "", subject = author;
+                bool familiarWords = conduct=="public_familiarity" && directAct?.Conduct=="public_familiarity"
+                    && directAct.Quote.Contains(quote,StringComparison.Ordinal);
+                if (familiarWords) counterpart=directAct.Addressee;
                 string sourceKey = turnId, receipt = turnId, hash = ReadString(turn, "projectionHash", "");
                 bool addressedHere = byId.ContainsKey(counterpart) && present.ContainsKey(counterpart)
                     && (GossipSameId(counterpart, unit.Player) || GossipSameId(counterpart, unit.Hero)
@@ -248,9 +255,10 @@ namespace ReignBetaServer
                 {
                     case "public_familiarity":
                         if ((direct || Regex.IsMatch(quote,@"\blove\b",RegexOptions.IgnoreCase))
-                            && (!addressedHere || directAct?.Conduct!="public_familiarity"
-                                || !FormalCourtAddress(unit,author,counterpart,byId,present)
-                                || WitnessPrivacyVeto(unit.Parsed,quote))) continue;
+                            && (!familiarWords || !addressedHere
+                                || !UnrelatedAdultWitnessPair(author,counterpart,byId,present))) continue;
+                        if (direct && !FormalCourtAddress(unit,author,counterpart,byId,present)) continue;
+                        if (byId.TryGetValue(counterpart,out var partner) && GossipFamily(byId[author],partner)) continue;
                         baseline = -4; label = direct ? "A familiar address to another attendee on the public court floor" : "A familiar address in public";
                         break;
                     case "improper_flirtation": baseline = -18; label = "Open flirtation"; break;
@@ -258,7 +266,7 @@ namespace ReignBetaServer
                         string response = ReadString(signal, "reciprocalQuote", "").Trim();
                         var reciprocal = turns.Where(t => PublicGossipQuoteSupported(response, t)).ToList();
                         if (!addressedHere || reciprocal.Count != 1 || !GossipSameId(ReadString(reciprocal[0], "speaker_id", ""), counterpart)
-                            || response.Length > 480 || GossipSameId(author, counterpart)) continue;
+                            || response.Length > 480 || WitnessPrivacyVeto(unit.Parsed,response) || GossipSameId(author, counterpart)) continue;
                         string spouse = ReadString(byId[author], "spouseId", ""), otherSpouse = ReadString(byId[counterpart], "spouseId", "");
                         if (spouse.Length == 0 || otherSpouse.Length == 0 || GossipSameId(spouse, counterpart)
                             || GossipSameId(otherSpouse, author) || GossipSameId(spouse, otherSpouse)) continue;

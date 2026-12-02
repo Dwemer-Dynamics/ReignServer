@@ -199,13 +199,14 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             bool inquiry = !ReadBool(eventPayload, "officialMemoryFirewall", false) && inquiryWords.Length>0;
             var builder = new StringBuilder();
             var inquirySubjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var publicInquirySubjects = new List<Dictionary<string,object>>();
             bool namedInquiry = false;
             List<string> historyMentions = mentionedIds;
             if (inquiry)
             {
                 using var lookup = ReignDatabase.OpenCampaignConnection(campaignId);
                 namedInquiry = ReputationService.AppendWitnessInquiry(builder, inquirySubjects, lookup, campaignId,
-                    speakerHeroId, playerId, eventPayload, inquiryWords);
+                    speakerHeroId, playerId, eventPayload, inquiryWords, publicInquirySubjects);
                 if (mentionedIds.Any(inquirySubjects.Contains))
                     historyMentions = mentionedIds.Where(id => !inquirySubjects.Contains(id)
                         || CharactersService.IdentityStateVerified(CharactersService.ReadAcquaintance(lookup, speakerHeroId, id))).ToList();
@@ -329,6 +330,7 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 ["observerId"] = speakerHeroId,
                 ["namedWitnessInquiry"] = namedInquiry,
                 ["inquirySubjectIds"] = inquirySubjects.ToList(),
+                ["publicInquirySubjects"] = publicInquirySubjects,
                 ["targets"] = diagnostics,
                 ["targetCount"] = diagnostics.Count,
                 ["peoplePresentBesidesSpeaker"] = audience.Count,
