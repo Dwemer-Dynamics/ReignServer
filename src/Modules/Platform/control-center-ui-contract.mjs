@@ -41,6 +41,19 @@ try {
   });
   await page.goto('http://reign-preview.invalid/preview');
   await page.waitForLoadState('networkidle');
+  const witnessReads = [];
+  await page.route('**/world-test/details?**', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('incident') !== '42') return route.fallback();
+    witnessReads.push({ method: route.request().method(), pageSize: query.get('pageSize') });
+    await route.fulfill({ json: { ok: true, coverage: 'observed', page: 1, hasMore: false, rows: [
+      { kind: 'reaction', person: 'listener', day: 18, record: { incident_no: 42, version: 1, seq: 21,
+        observer_id: 'listener', subject_id: 'courtier', world_time: 18, evidence_weight: 0.75,
+        stake: 1, temperament: 1, judged_base: -18, prior_credit: -7, actual: -7, confirmation: true } },
+      { kind: 'confirmation_result', person: 'listener', day: 18, record: { incident_no: 42,
+        independent_witness: 'Eyewitness <at court>', outcome: 'confirmed_independently' } }
+    ] } });
+  });
   const permittedColors = await page.evaluate(tokens => {
     const probe = document.createElement('span'); probe.style.display = 'none'; document.body.append(probe);
     const colors = Object.values(tokens).map(value => { probe.style.color = value; return getComputedStyle(probe).color; });
@@ -237,6 +250,28 @@ try {
     await auditStyle(`${width}-populated-world`);
     await page.locator('#worldTestKingdomLeadersCard').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-world.png`) });
+    await page.evaluate(async () => {
+      const campaigns = document.getElementById('worldTestCampaign');
+      campaigns.replaceChildren(new Option('Preview', 'preview', true, true));
+      document.getElementById('worldTestSubsystem').value = 'witnessed incidents';
+      document.getElementById('worldTestWitnessNumber').value = '42';
+      await loadWorldTestDetails();
+    });
+    const evidence = page.locator('#worldTestDetails details');
+    assert.equal(await evidence.count(), 2);
+    const beforeExpand = witnessReads.length;
+    await evidence.first().locator('summary').click();
+    assert.match(await evidence.first().innerText(), /judged base\s+-18/);
+    assert.match(await evidence.first().innerText(), /prior credit\s+-7/);
+    assert.match(await evidence.first().innerText(), /evidence weight\s+0\.75/);
+    await evidence.last().locator('summary').click();
+    assert.match(await evidence.last().innerText(), /Eyewitness <at court>/);
+    assert.equal(await evidence.last().locator('at').count(), 0);
+    assert.equal(witnessReads.length, beforeExpand);
+    assert.deepEqual(witnessReads.at(-1), { method: 'GET', pageSize: '25' });
+    await auditStyle(`${width}-witness-receipts`);
+    await page.locator('#worldTestDetails').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(outputDirectory, `${width}-witness-receipts.png`) });
   }
   await page.evaluate(() => selectControlCenterTab('general'));
   await page.locator('#host').focus();

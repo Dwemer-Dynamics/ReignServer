@@ -3817,18 +3817,27 @@
             : subsystem==='court attention'
               ? ['world_day','observer_id','target_id','jealousy','ambition','last_contact','neglect','chance','draw','requested','actual','exchange_id'] : null;
           output.innerHTML=data.coverage==='schema_unavailable'?"<p class='hint'>This snapshot predates these records.</p>":
-            `<div class='hint'>Page ${Number(data.page)||1} · ${rows.length} records</div>`+worldTestObjectTable(rows,courtColumns);
+            `<div class='hint'>Page ${Number(data.page)||1} · ${rows.length} records</div>`+worldTestObjectTable(rows,courtColumns,numbered);
           return;
         }
         output.innerHTML=`<div class='hint'>Showing ${worldTestState.details.length.toLocaleString()} of ${Number(data.total||0).toLocaleString()} matching records.</div>${worldTestObjectTable(worldTestState.details)}`;
       } catch(e){if(read===worldTestState.detailRead){worldTestState.details=[];output.textContent='Detail query failed: '+e.message;}}
     }
 
-    function worldTestObjectTable(rows,fields=null) {
+    function worldTestObjectTable(rows,fields=null,showEvidence=false) {
       if(!rows?.length)return `<div class='hint'>No matching records.</div>`;
       const preferred=['world_day','last_day','created_day','rolledDay','status','stage','kind','command','pair_key','rumor_id','movementId','hero_a_id','hero_b_id','claim','summary'];
       const all=[...new Set(rows.flatMap(x=>Object.keys(x||{})))];const columns=fields||[...preferred.filter(x=>all.includes(x)),...all.filter(x=>!preferred.includes(x))].slice(0,10);
-      return `<div style='overflow:auto'><table class='worldTestTable'><thead><tr>${columns.map(x=>`<th>${worldTestEsc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(k=>`<td>${worldTestEsc(typeof row[k]==='object'?JSON.stringify(row[k]):row[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      const display=value=>worldTestEsc(value==null?'':typeof value==='object'?JSON.stringify(value):value);
+      const body=rows.map(row=>{
+        const cells=columns.map(key=>`<td>${display(row[key])}</td>`).join('');
+        if(!showEvidence)return `<tr>${cells}</tr>`;
+        const evidence=Object.entries(row).map(([key,value])=>
+          `<tr><th scope='row'>${worldTestEsc(key.replaceAll('_',' '))}</th><td>${display(value)}</td></tr>`).join('');
+        return `<tr><td><details><summary>Evidence</summary><table class='worldTestTable'><tbody>${evidence}</tbody></table></details></td>${cells}</tr>`;
+      }).join('');
+      const headings=columns.map(key=>`<th scope='col'>${worldTestEsc(key)}</th>`).join('');
+      return `<div style='overflow:auto'><table class='worldTestTable'><thead><tr>${showEvidence?"<th scope='col'>Receipt</th>":''}${headings}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
 
     function worldTestDownload(name,text,type) {
