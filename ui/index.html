@@ -284,7 +284,7 @@
     @media (max-width:1050px) { .characterEditorShell { grid-template-columns:1fr; } .characterRoster { border-right:0; border-bottom:1px solid var(--line); padding:0 0 12px; } .characterRosterList { max-height:260px; grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media (max-width:720px) { .editorFields,.traitEditorGrid { grid-template-columns:1fr; } .characterRosterList { grid-template-columns:1fr; } .editorHeader { grid-template-columns:90px minmax(0,1fr); } .editorPortrait { width:90px; } .editorTimelineRow { grid-template-columns:1fr; } }
     @media (max-width:980px) { .headerBar { flex-direction:column; align-items:flex-start; } .topActions { justify-content:flex-start; } .brandLogo { height:350px; } }
-    @media (max-width:800px) { label, .grid2, .campaignGrid,.worldTestRumorBrowser,.socialStandingGrid { grid-template-columns:1fr; } .worldTestRumorList,.worldTestRumorDetail { height:300px; } .campaignStats { grid-template-columns:repeat(2,minmax(0,1fr)); } main { padding:10px; } .hero { padding:12px; } }
+    @media (max-width:800px) { .worldTestHeader { position:static; } label, .grid2, .campaignGrid,.worldTestRumorBrowser,.socialStandingGrid { grid-template-columns:1fr; } .worldTestRumorList,.worldTestRumorDetail { height:300px; } .campaignStats { grid-template-columns:repeat(2,minmax(0,1fr)); } main { padding:10px; } .hero { padding:12px; } }
   </style>
 </head>
 <body>
@@ -3363,6 +3363,42 @@
       if(!rows.length)return `<div class='hint'>No records yet.</div>`;
       return `<table class='worldTestTable'><thead><tr><th>${worldTestEsc(left)}</th><th>${worldTestEsc(right)}</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${worldTestEsc(k)}</td><td>${worldTestEsc(typeof v==='object'?JSON.stringify(v):worldTestNum(v))}</td></tr>`).join('')}</tbody></table>`;
     }
+    function worldTestLocalMarket(economy, timeline) {
+      const market=economy.localMarketOpinions;
+      const day=Number.isFinite(economy.observedDay) && economy.observedDay>=0 ? 'game day '+worldTestNum(economy.observedDay) : '';
+      const utc=typeof economy.observedUtc==='string' && Number.isFinite(Date.parse(economy.observedUtc)) ? economy.observedUtc : '';
+      const freshness=typeof economy.evidenceFresh==='boolean' && day && utc ? (economy.evidenceFresh?'fresh':'stale') : 'freshness unreported';
+      const stamp=[day,utc,freshness].filter(Boolean).map(worldTestEsc).join(' · ');
+      let body='';
+      if(market?.schema!=='reign-local-market-opinions-v1') {
+        body="<p class='hint'>No local market observations in this snapshot.</p>";
+      } else if(!timeline || market.timeline!==timeline) {
+        body="<p class='hint'>No local market observations attributed to this timeline.</p>";
+      } else {
+        const counts=[['Buy quotes',market.buyQuotes],['Sell quotes',market.sellQuotes],['Recruitment checks',market.recruitChecks],['Uncached lookups',market.coldReads]]
+          .filter(([,value])=>Number.isSafeInteger(value) && value>=0);
+        if(counts.length) body="<div class='worldTestMetricGrid'>"+counts.map(([label,value])=>worldTestMetric(label,value)).join('')+"</div>";
+        const action=market.lastAction;
+        if(action==='buy' || action==='sell' || action==='recruit') {
+          const recruiting=action==='recruit';
+          const fields=[['Latest observation',recruiting?'Recruitment check':(action==='buy'?'Buy quote':'Sell quote')],
+            ['Settlement',market.lastPlace],['Trader',market.lastTrader]];
+          if(recruiting) fields.push(['Volunteer seller',market.lastNotable]);
+          const input=Number.isSafeInteger(market.lastInput) ? market.lastInput : null;
+          const output=Number.isSafeInteger(market.lastOutput) ? market.lastOutput : null;
+          if(recruiting) {
+            fields.push(['Native relation argument',input===-101?'-101 (native default)':input],['Applied seller opinion',output]);
+          } else {
+            fields.push(['Native price',input==null?null:worldTestNum(input)+' denars'],['Quoted price',output==null?null:worldTestNum(output)+' denars']);
+          }
+          fields.push(['Score source',typeof market.lastControlled==='boolean' ? (market.lastControlled?'Controlled fixture scores':'Ordinary campaign scores') : null]);
+          body+="<dl class='worldTestRumorFields' style='overflow-wrap:anywhere'>"+fields.map(([label,value])=>
+            `<dt>${worldTestEsc(label)}</dt><dd>${worldTestEsc(value==null || value===''?'Unrecorded':value)}</dd>`).join('')+"</dl>";
+        } else body+="<p class='hint'>No priced quote or recruitment check recorded.</p>";
+      }
+      return `<section id='worldTestLocalMarket'><h3>Local market and recruitment</h3><div class='hint'>Native economy snapshot · ${stamp}</div>${body}</section>`;
+    }
+
     function worldTestSystemCard(id,system,metrics,body) {
       return `<div class='card' id='worldTestCard_${worldTestEsc(id)}'><h2>${worldTestEsc(system?.name||id)} ${worldTestStatus(system?.status)}</h2>
         <div class='hint'>Latest successful campaign day: ${worldTestEsc(system?.latestSuccessfulDay ?? 'not observed')}</div>
@@ -3510,6 +3546,7 @@
       const e=data.warEconomy||{}, eo=e.observation||{}, ea=e.accounting||{}, rf=e.raidFood||{};
       document.getElementById('worldTestWarEconomyCard').innerHTML=worldTestSystemCard('war_economy',e,
         [worldTestMetric('Raid food hooks',`${rf.hooksInstalled||0}/${rf.expectedHooks||0}`),worldTestMetric('Raid food evidence current',e.raidFoodEvidenceCurrent?'yes':'no'),worldTestMetric('Fishing holds',rf.currentHolds||0),worldTestMetric('Fish caught / planned',`${rf.catchProduced||0}/${rf.catchPlanned||0}`),worldTestMetric('Unknown raid sources',rf.unsupported||0),worldTestMetric('Food fixture tainted',rf.fixtureTainted?'restore Current':'no'),worldTestMetric('Installed hooks',`${e.patchedHookCount||0}/${e.expectedHookCount||0}`),worldTestMetric('Fresh v2 evidence',e.currentSchemaEvidence&&e.evidenceFresh?'yes':'no'),worldTestMetric('Native acceptance',e.behavioralCoverageComplete?'complete':'incomplete'),worldTestMetric('Natural hearth growth',eo.naturalGrowth),worldTestMetric('Other model growth',eo.otherModelGrowth),worldTestMetric('Actual goods',eo.actualGoods),worldTestMetric('Potential goods',eo.potentialGoods),worldTestMetric('Daily military wages',eo.wagesOwed),worldTestMetric('Observed wages owed since migration',eo.observedWagesOwedSinceMigration),worldTestMetric('Observed wages paid since migration',eo.observedWagesPaidSinceMigration),worldTestMetric('Observed tournament gold since migration',eo.observedTournamentGoldSinceMigration),worldTestMetric('Active economy models',e.allModelsHealthy?'verified':'missing or replaced'),worldTestMetric('Recruitment liabilities',eo.recruitmentLiabilities),worldTestMetric('Unmet food demand',e.currentUnmetFood),worldTestMetric('Pending transactions',ea.pendingTransactions),worldTestMetric('Unsupported recruitment',ea.unsupportedEvents),worldTestMetric('Retinues',e.retinueCreations),worldTestMetric('Retinue troops',e.retinueTroops),worldTestMetric('Duplicate init blocked',e.retinueDuplicateInitializationsBlocked),worldTestMetric('Duplicate retinues',e.retinueDuplicateCreations),worldTestMetric('Recruit requests',e.recruitRequests),worldTestMetric('Recruits granted',e.recruitsGranted),worldTestMetric('Hearth debited',e.recruitHearthDebited),worldTestMetric('Floor blocks',e.recruitFloorBlocks),worldTestMetric('Recovery recruit blocks',e.recruitmentRecoveryBlocks),worldTestMetric('Mobilization strain',e.mobilizationStrain),worldTestMetric('Strained villages',e.mobilizationStrainedVillages),worldTestMetric('Mobilization food penalty',e.mobilizationFoodPenalty),worldTestMetric('Looted villages',e.lootedVillages),worldTestMetric('Recovering villages',e.recoveringVillages),worldTestMetric('Recovery transitions',e.recoveryTransitions),worldTestMetric('Raid food penalty',e.foodPenalty),worldTestMetric('Security penalty',e.securityPenalty),worldTestMetric('Siege shocks',e.siegeShockCount),worldTestMetric('Relief shipments',e.reliefShipmentCount),worldTestMetric('Relief shipped',e.reliefFoodShipped),worldTestMetric('Relief delivered',e.reliefFoodDelivered),worldTestMetric('Relief lost',e.reliefFoodLost),worldTestMetric('Today donors',e.currentReliefDonors),worldTestMetric('Today recipients',e.currentReliefRecipients),worldTestMetric('Today unmet',e.currentReliefUnmet),worldTestMetric('Today shipped',e.currentReliefFoodShipped),worldTestMetric('Today delivered',e.currentReliefFoodDelivered),worldTestMetric('Blocked requests',e.reliefBlockedRequests),worldTestMetric('Active patrols',e.activePatrols),worldTestMetric('Patrol transferred',e.patrolTroopsTransferred),worldTestMetric('Patrol returned',e.patrolTroopsReturned),worldTestMetric('Conservation mismatches',e.patrolConservationMismatches)],
+        worldTestLocalMarket(e,data.timelineId)+
         `<div class='grid2'><div><h3>Recruitment by source</h3>${worldTestPairsTable(Object.fromEntries(Object.entries(ea.sources||{}).map(([key,v])=>[key,`${v.Enlisted||0} enlisted; ${v.Blocked||0} blocked; ${v.Hearth||0} hearths; ${v.CashExpense||0} cash; ${v.Liability||0} liability`])))}<h3>Sponsored hearth changes</h3>${worldTestPairsTable(ea.sponsoredHearth)}<h3>Recovery stages</h3>${worldTestPairsTable(e.recoveryStages)}</div><div><h3>Patched hooks</h3>${worldTestPairsTable(Object.fromEntries((e.patchedHooks||[]).map(x=>[x,'active'])))}</div></div><div class='grid2'><div><h3>Disrupted food capacity</h3>${worldTestPairsTable(Object.fromEntries((e.raidFoodVillages||[]).slice(0,20).map(v=>[v.villageId,`${Math.round(100*v.capacity)}% capacity; ${Math.round(100*v.effectiveRecovery)}% effective; ${v.severity}; ${Number(v.normalDaysToFull||0).toFixed(1)} functioning days at normal speed`])),'Village','Food recovery')}</div><div><h3>Lowest projected reserves: towns and castles</h3>${worldTestPairsTable(Object.fromEntries((e.raidFoodHoldings||[]).slice().sort((a,b)=>(a.foodStocks+7*a.foodChange)/Math.max(1,a.capacity)-(b.foodStocks+7*b.foodChange)/Math.max(1,b.capacity)).slice(0,20).map(h=>[`${h.kind}: ${h.settlementId}`,`${Number(h.foodStocks).toFixed(1)}/${Number(h.capacity).toFixed(1)}; ${Number(h.foodChange).toFixed(1)}/day; garrison ${h.garrison}`])),'Holding','Food and defence')}</div></div><div class='hint'>Food capacity excludes historical population loss. Quiet normal-speed durations double under food/security stress. Hook binding and fresh telemetry do not establish native or human acceptance.</div>`);
       document.getElementById('worldTestPipelineCard').innerHTML=worldTestSystemCard('pipeline',p,
         [worldTestMetric('Pending actions',p.pendingActions),worldTestMetric('Overdue actions',p.overdueActions),worldTestMetric('Failed actions',p.failedActions),worldTestMetric('Relationship lag (days)',p.relationshipProcessingLagDays),worldTestMetric('Relationship input backlog',p.relationshipInputBacklog),worldTestMetric('Native projection lag (days)',p.nativeProjectionLagDays),worldTestMetric('History DB (MB)',Number(p.worldHistoryStorage?.databaseBytes||0)/1048576),worldTestMetric('History WAL (MB)',Number(p.worldHistoryStorage?.walBytes||0)/1048576),worldTestMetric('Compaction backlog',p.worldHistoryStorage?.compactionBacklog)],

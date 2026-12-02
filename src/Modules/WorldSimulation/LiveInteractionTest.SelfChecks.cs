@@ -1046,6 +1046,17 @@ namespace ReignBetaServer
             AddPaidCourtResultRouteChecks(add);
             AddCompletedPartyAgencySendEvidenceChecks(add);
             var economyRun = new Dictionary<string, object>(fakeRun) { ["mode"] = "passive_world" };
+            var market = TestDict("operation", "world_economy_test", "profile", "market_opinion_probe",
+                "partyId", "free-lord", "settlementId", "friendly-town", "campaignTestRunId", "owned-run", "expectedSaveName", "Current");
+            bool marketScope = NormalizeLiveTestCommand(economyRun, market) != null && NormalizeLiveTestCommand(fakeRun, market) == null;
+            foreach (string key in new[] { "partyId", "settlementId", "campaignTestRunId", "expectedSaveName" })
+            {
+                var incomplete = CloneDictionary(market); incomplete.Remove(key);
+                marketScope &= NormalizeLiveTestCommand(economyRun, incomplete) == null;
+            }
+            market["source"] = "set_opinion";
+            add("economy_market_opinion_probe", marketScope && NormalizeLiveTestCommand(economyRun, market) == null,
+                "The fixed native market probe requires both named actors, passive-world enrollment and the exact Current.");
             foreach (string profile in new[] { "civilian_crew_probe", "production_probe", "relief_probe", "market_food_probe", "household_probe" })
             {
                 var probe = TestDict("operation", "world_economy_test", "profile", profile,
