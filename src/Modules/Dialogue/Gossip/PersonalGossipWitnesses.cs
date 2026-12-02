@@ -179,11 +179,28 @@ namespace ReignBetaServer
             return new(signals, people, listeners, traits);
         }
 
+        private static string PublicWitnessGathering(AcceptedConversationUnit unit, List<Dictionary<string, object>> sourceRows)
+        {
+            if (unit.EventType != "social_event_turn" || unit.PrivateWhisper || unit.DelimitedSpeechOnly) return "";
+            string eventId = ReadFirstString(unit.Payload, "eventId", "socialEventId");
+            string template = ReadString(unit.Payload, "templateId", "");
+            string title = ReadString(unit.Payload, "displayName", "").Trim();
+            if (string.IsNullOrWhiteSpace(eventId) || string.IsNullOrWhiteSpace(template)
+                || template is "generated_wilderness" or "party_chat" || title.Length is 0 or >96
+                || title.Any(char.IsControl)) return "";
+
+            // A notice elsewhere in memory cannot identify the occasion of these words.
+            string session = "social_event_" + SafeMemoryKey(eventId);
+            return sourceRows.Count > 0 && sourceRows.All(row => ReadString(row, "channel", "") == "social_event"
+                && ReadString(row, "session_id", "") == session) ? title : "";
+        }
+
         private static List<long> AcceptWitnessedConduct(ReignDbConnection c, AcceptedConversationUnit unit,
             List<Dictionary<string, object>> sourceRows, WitnessHearing hearing)
         {
             var incidents = new List<long>();
             if (hearing == null) return incidents;
+            string gathering = PublicWitnessGathering(unit, sourceRows);
             var people = hearing.People;
             var listeners = hearing.Listeners;
             var byId = people.Where(p => GossipHeroId(p).Length != 0).GroupBy(GossipHeroId, StringComparer.OrdinalIgnoreCase)
@@ -290,6 +307,7 @@ namespace ReignBetaServer
                         break;
                     default: continue;
                 }
+                if (gathering.Length > 0) label += " at “" + gathering + "”";
                 var fact = new ReputationService.WitnessedFact(unit.Campaign, GossipTimeline(unit.Payload),
                     ReadDouble(unit.Payload, "worldDay", 0), "accepted_public_words", sourceKey, receipt, hash, conduct,
                     subject, otherSubject, author, label + " — “" + quote + "”", baseline,

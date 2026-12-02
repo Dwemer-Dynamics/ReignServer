@@ -89,13 +89,12 @@ namespace ReignBetaServer
                 check("salon_second_responder_and_replay_keep_one_number_and_actual_audience",
                     Incidents().Count==1 && ReadStringList(other,"sourceIds").Contains(sourceId)
                     && ReadBool(replay,"idempotentReplay",false) && heard.SetEquals(new[]{player,amenon,caribos,listener}),heard);
-                string Ask(string observer,string usableName)
+                string Ask(string observer,string usableName,string questionText="What have you heard about Rhagaea?")
                 {
                     var text=new StringBuilder();
                     var payload=GossipFields("worldDay",111d,"timelineId",timeline,
                         "identityView",GossipFields("usableName",usableName,"safeLabel","a visiting fighter"));
-                    ReputationService.AppendWitnessInquiry(text,new HashSet<string>(),c,campaign,observer,player,payload,
-                        "What have you heard about Rhagaea?");
+                    ReputationService.AppendWitnessInquiry(text,new HashSet<string>(),c,campaign,observer,player,payload,questionText);
                     return text.ToString();
                 }
                 string known=Ask(listener,"Adram"),unknown=Ask(listener,""),outside=Ask(outsider,"Adram");
@@ -254,6 +253,59 @@ namespace ReignBetaServer
                     && ExactPublicClaimSubject(approval,praisedClause,multiple+praisedClause+" "+praisedClause,amenon,true,people)==""
                     && ExactPublicClaimSubject(approval,praisedClause,multiple+"I heard that "+praisedClause,amenon,true,people)==""
                     && ExactPublicClaimSubject(approval,praisedClause,multiple+"“"+praisedClause+"”",amenon,true,people)=="",null);
+
+                const string namedWords = "I accuse Rhagaea of diverting the town's flour.";
+                const string occasion = "Artisan Salon";
+                const string question = "What have you heard about Rhagaea and the Artisan Salon?";
+                var named = Unit("named_venue", amenon, namedWords, header + defense);
+                named.Payload["conversationSessionId"] = "social_event_public_salon";
+                named.Payload["templateId"] = "fair_empire";
+                named.Payload["displayName"] = occasion;
+                var namedPublished = Publish(named);
+                string namedId = ReadStringList(namedPublished,"sourceIds").Single(id => id.EndsWith("_player",StringComparison.Ordinal));
+                var namedSource = DialogueSelfTestStore.SelectConversationTurns(c,GossipFields("id",namedId)).Single();
+                var namedRow = Incidents().Single(r => ReadString(r,"source_key","") == namedId);
+                string namedSummary = "An accusation voiced in public at “" + occasion + "” — “" + namedWords + "”";
+                check("public_words_carry_the_native_gathering_on_their_exact_accepted_version",
+                    ReadString(namedRow,"summary","") == namedSummary && ReadString(namedRow,"author_id","") == player
+                    && ReadString(namedRow,"subject_id","") == ruler && ReadInt(namedRow,"base_delta",-1) == 0
+                    && ReadString(namedRow,"source_hash","") == ReadString(PublicGossipSource(namedSource),"projectionHash","")
+                    && ReadString(Incidents().Single(r => ReadLong(r,"incident_no",0) == number),"summary","")
+                        == "An accusation voiced in public — “" + salon + "”",namedRow);
+
+                var persistedRows = new List<Dictionary<string,object>> { namedSource };
+                bool With(string key,string value)
+                {
+                    object saved = named.Payload[key];
+                    named.Payload[key] = value;
+                    try { return PublicWitnessGathering(named,persistedRows) != ""; }
+                    finally { named.Payload[key] = saved; }
+                }
+                named.PrivateWhisper = true;
+                bool privateOmitted = PublicWitnessGathering(named,persistedRows) == "";
+                named.PrivateWhisper = false;
+                var mixed = new List<Dictionary<string,object>> { namedSource, GossipFields("channel","social_event","session_id","other") };
+                check("public_gathering_requires_the_same_committed_session_and_a_named_public_event",
+                    privateOmitted && PublicWitnessGathering(named,persistedRows) == occasion
+                    && !With("eventId","other_event") && !With("templateId","generated_wilderness") && !With("templateId","party_chat")
+                    && !With("templateId","") && !With("displayName","") && !With("displayName","Artisan\nSalon")
+                    && PublicWitnessGathering(named,mixed) == "",null);
+
+                string firsthand = Ask(listener,"Adram",question);
+                string uninformed = Ask(outsider,"",question);
+                var relay = GossipFields("timeline",timeline, "incident",ReadLong(namedRow,"incident_no",0), "time",110.5d,
+                    "version",1, "evidence","credible_report", "knowledge",Json.Serialize(new[]{
+                        GossipFields("observer",outsider,"sender",listener,"route","friends","silent",0,"chance",0d,"roll",.5d,"inclination",.5d) }));
+                relay["seq"] = ReputationStore.NextWitnessSequence(c,relay);
+                ReputationStore.InsertWitnessKnowledge(c,relay);
+                string secondhand = Ask(outsider,"",question);
+                check("named_gathering_inquiry_distinguishes_witness_telling_and_uninformed_outsider",
+                    firsthand.Contains("Witnessed (said to or about this person) — " + namedSummary)
+                    && uninformed.Contains("you have no report to share") && !uninformed.Contains(occasion)
+                    && secondhand.Contains("Heard report (said to or about this person) — " + namedSummary)
+                    && secondhand.Contains("Its audience and onward circulation are unspecified.")
+                    && secondhand.Contains("The original speaker was a visiting fighter.") && !secondhand.Contains("Witnessed (")
+                    && secondhand.Contains("Identify a teller, other listeners or further spread only when your sources name them."),null);
             }
             catch (Exception ex) { check("public_speech_source_fixture_completed",false,ex.ToString()); }
             finally { ReignPostgreSqlStorage.DropCampaign(campaign); }
