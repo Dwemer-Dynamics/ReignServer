@@ -43,10 +43,11 @@ WHERE incident_no=$incident AND timeline_id=$timeline AND seq=$seq;",p);
             return row == null ? null : Convert.ToDouble(row["ready_time"]);
         }
 
-        internal static List<Dictionary<string,object>> DueWitnessArrivals(ReignDbConnection c, Dictionary<string,object> p) =>
-            ReignDatabase.QuerySql(c,WitnessScope + @"SELECT d.intent_id,d.incident_no,d.version,d.sender_id,
+        internal static List<Dictionary<string,object>> DueWitnessArrivals(ReignDbConnection c, Dictionary<string,object> p)
+        {
+            var rows = ReignDatabase.QuerySql(c,WitnessScope + @"SELECT d.intent_id,d.incident_no,d.version,d.sender_id,
 d.recipient_id,d.audience,q.ready_time,q.confirming_witness,i.subject_id,i.second_subject,i.conduct,i.author_id,i.origin_realm,i.origin_clan,i.policy_version,
-COALESCE(d.operation_day,i.world_time) AS origin_time,d.operation_day,i.seriousness,i.base_delta AS original_base,
+COALESCE(d.operation_day,i.world_time) AS origin_time,d.operation_day,i.seriousness,i.base_delta AS original_base,i.summary AS original_summary,i.evidence AS original_evidence,
 z.base_delta,z.evidence,z.reason,z.summary,i.source_kind,i.source_key,(pledge.observer_id IS NOT NULL) AS personal_visit_obligation
 FROM (SELECT * FROM witness_arrival_queue WHERE timeline_id=$timeline AND ready_time<=$time ORDER BY ready_time,intent_id LIMIT 24) q
 JOIN witness_delivery_intents d USING(intent_id)
@@ -54,6 +55,14 @@ LEFT JOIN witness_visit_obligations pledge ON pledge.incident_no=d.incident_no A
 JOIN witness_incidents i ON i.incident_no=d.incident_no JOIN witness_versions z
  ON z.incident_no=d.incident_no AND z.version=d.version JOIN visible v ON v.owner=z.timeline_id AND z.seq<=v.through_seq
 ORDER BY q.ready_time,d.intent_id;",p);
+            ReadHistoricalNobleJudgments(c,rows);
+            foreach (var row in rows.Where(r => ReadBool(r,"historical_noble_judgment",false)))
+            {
+                // A queued letter may still carry the ruling. Receiving it supplies no evidence of an offense.
+                row["conduct"]="public_accusation"; row["base_delta"]=0; row["original_base"]=0; row["seriousness"]=0d;
+            }
+            return rows;
+        }
 
         internal static int HighestKnownWitnessVersion(ReignDbConnection c, Dictionary<string,object> p) =>
             Convert.ToInt32(ReignDatabase.QuerySql(c,WitnessScope + @"SELECT COALESCE(MAX(k.version),0) AS version FROM witness_knowledge k

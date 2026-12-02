@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Reign.Core.Contracts.Relationships;
 
 namespace ReignBetaServer
 {
@@ -592,6 +593,8 @@ namespace ReignBetaServer
             const string maireas = "lord_B8_l", nereida = "lord_1_45_3", lethessa = "reign_court_castle_EW2_child_4";
             var files = RelationshipsService.RelationshipFileSnapshot.Capture(campaign, "main",
                 new[] { "native_subject", "native_witness", maireas, nereida, lethessa, "lord_1_7" });
+            WorldSimulationService.EnsureWorldHistorySchema(c);
+            CharactersService.EnsureIdentitySchema(c);
             using var tx = c.BeginTransaction();
             long number = ReputationService.AcceptNativeWitnessOutcome(c, campaign, "main", payload, "event-retreat", 20, files);
             long replay = ReputationService.AcceptNativeWitnessOutcome(c, campaign, "main", payload, "second-intake-receipt", 20, files);
@@ -708,7 +711,126 @@ namespace ReignBetaServer
                 siege > 0 && newSiege > 0 && siege != newSiege && siege != distinct
                 && Battle(gariosSiege, "lord_1_7", "inept_besieger", siegeSummary, "siege-retry") == siege
                 && siegeRows.Select(row => ReadInt(row, "base_delta", 0)).SequenceEqual(new[] { -36, 36 }), new { siege, newSiege });
+            CheckNobleWitnessDocuments(c,campaign,files,check);
             tx.Rollback();
+        }
+
+        private static void CheckNobleWitnessDocuments(ReignDbConnection c, string campaign,
+            RelationshipsService.RelationshipFileSnapshot files, Action<string,bool,object> check)
+        {
+            const string claimant="native_witness", accuser="native_subject", timeline="main";
+            const string matter="noble_matter_12345678123456781234567812345678";
+            const string activation="noble_activation_87654321876543218765432187654321";
+            const string oldMatter="noble_matter_01234567012345670123456701234567";
+            const string oldKey="noble_judgment|"+oldMatter+"|"+accuser, publicKey="noble_judgment|"+matter+"|"+accuser;
+            string excerpt=ReignWitnessOutcomeRules.SignedChargeExcerpt("Claimant");
+            string entry=ReignWitnessOutcomeRules.SignedChargeEntry("Accuser","Claimant");
+            var parsed=GossipFields("nobleDocketTurn",GossipFields("evidenceReveals",new[] {
+                GossipFields("evidenceId",ReignWitnessOutcomeRules.SignedChargeEvidence,"supportingQuote",excerpt),
+                GossipFields("evidenceId","invented_document","supportingQuote",excerpt) }));
+            var docket=GossipFields("conversationMode","noble_docket","discoverableEvidence",new[] {
+                GossipFields("evidenceId",ReignWitnessOutcomeRules.SignedChargeEvidence) });
+            var normalized=CourtService.NormalizeNobleDocketTurn(parsed,docket,entry);
+            var withheld=CourtService.NormalizeNobleDocketTurn(parsed,docket,"The records are inconclusive.");
+            check("noble_document_retains_only_the_named_publicly_disclosed_quote",
+                ReadString(ReadDictionary(normalized,"revealedEvidenceQuotes"),ReignWitnessOutcomeRules.SignedChargeEvidence,"")==excerpt
+                && ReadStringList(normalized,"revealedEvidenceIds").Count==1 && ReadStringList(withheld,"revealedEvidenceIds").Count==0,null);
+
+            if (!ReputationStore.WitnessPolicyActive(c,timeline))
+                ReputationStore.RecordWitnessPolicyActivation(c,timeline,"court-document-isolated-checkpoint");
+            var disclosure=GossipFields("templateId",ReignWitnessOutcomeRules.FalseChargeTemplate,"campaignId",campaign,
+                "timelineId",timeline,"matterId",matter,"activationReceiptId",activation,"ruling","side_a","ruledForHeroId",claimant,
+                "ruledAgainstHeroId",accuser,"sourceHeroId",claimant,"implicatesHeroId",accuser,"claimantName","Claimant",
+                "accuserName","Accuser","evidenceId",ReignWitnessOutcomeRules.SignedChargeEvidence,
+                "canonicalTruthHash",Sha256Hex(matter+"|"+entry),"publishedExcerpt",excerpt);
+            var packet=GossipFields("schema",ReignWitnessOutcomeRules.Schema,"source",publicKey,"subject",accuser,
+                "access","official_result","listeners",new[]{claimant},"people",new[]{GossipTestHero(accuser),GossipTestHero(claimant)});
+            var outcome=GossipFields("archetypeId",ReignWitnessOutcomeRules.SignedChargeOutcome,"subjectId",accuser,
+                "sourceEventId",publicKey,"publicMatterId",matter,"role","subject","publicFindingEvidence","authoritative",
+                "publicSignedCharge",disclosure,"witnessOutcome",packet,"provenanceSummary",ReignWitnessOutcomeRules.SignedChargeFinding("Accuser","Claimant"));
+            long Accept() => ReputationService.AcceptNativeWitnessOutcome(c,campaign,timeline,outcome,"published-register",22,files);
+            bool Denied(string field,string change)
+            {
+                object original=disclosure[field]; disclosure[field]=change; long result=Accept(); disclosure[field]=original; return result==0;
+            }
+            packet["listeners"]=Array.Empty<string>();
+            bool absent=Accept()==0;
+            packet["listeners"]=new[]{claimant};
+            check("noble_charge_rejects_generic_chain_wrong_side_wrong_subject_absent_source_and_unsigned_words",
+                absent && Denied("evidenceId","truth_chain") && Denied("ruling","side_b") && Denied("implicatesHeroId",claimant)
+                && Denied("campaignId","different") && Denied("timelineId","sibling") && Denied("sourceHeroId",accuser)
+                && Denied("publishedExcerpt","The documents support the claimant.") && Denied("canonicalTruthHash","unbound"),null);
+            long proven=Accept();
+            long replay=Accept();
+            var fact=ReputationStore.FindWitnessSource(c,GossipFields("timeline",timeline,"sourceKind","public_court_record","sourceKey",publicKey));
+            check("signed_false_charge_names_its_filer_once_without_presuming_material_damage",proven>0 && replay==proven
+                && ReadString(fact,"subject_id","")==accuser && ReadString(fact,"conduct","")=="false_accusation" && ReadInt(fact,"base_delta",0)==-18,proven);
+
+            outcome.Remove("publicSignedCharge");
+            outcome["publicMatterId"]=oldMatter; packet["source"]=outcome["sourceEventId"]=oldKey;
+            foreach (string obsolete in new[]{"witness_court_deception","witness_court_abuse","witness_court_treason"})
+            {
+                outcome["archetypeId"]=obsolete;
+                check("generic_noble_packet_creates_no_new_"+obsolete,Accept()==0,null);
+            }
+            const string oldSummary="The court heard public evidence of treason by Accuser.";
+            outcome["archetypeId"]="witness_court_treason"; outcome["provenanceSummary"]=oldSummary;
+            const string oldReceipt="generic-docket-event";
+            ReignDatabase.ExecuteSql(c,@"INSERT INTO world_history_events(event_id,campaign_id,timeline_id,sequence,world_day,event_type,phase,
+correlation_id,summary,source,is_complete,payload_json,created_utc)
+VALUES($id,$campaign,$timeline,1,22,'social_outcome','completed',$key,$summary,'reign_social',1,$payload,'verification');",
+                GossipFields("id",oldReceipt,"campaign",campaign,"timeline",timeline,"key",oldKey,"summary",oldSummary,"payload",Json.Serialize(outcome)));
+            var old=new ReputationService.WitnessedFact(campaign,timeline,22,"public_court_record",oldKey,oldReceipt,"generichash",
+                "treason",accuser,"",accuser,oldSummary,-60,1,"authoritative","empire");
+            var hearer=new ReputationService.WitnessExposure(claimant,"official_result",0,0,0,
+                Array.Empty<ReputationService.WitnessStake>(), Array.Empty<ReputationService.WitnessContact>());
+            long historical=ReputationService.RecordWitnessedFact(c,old,new[]{hearer});
+            var known=ReputationStore.KnownWitnessIncidents(c,GossipFields("timeline",timeline,"subject",accuser,"observer",claimant,
+                "to",23d,"limit",20)).Single(r=>ReadLong(r,"incident_no",0)==historical);
+            check("old_noble_judgment_retains_number_and_known_version_without_speaking_for_the_accused",
+                historical>0 && Accept()==historical && ReadInt(known,"version",0)==1 && ReadString(known,"author_id","x")==""
+                && ReadString(known,"summary","").Contains("no independent proof") && !ReadString(known,"summary","").Contains("treason"),historical);
+
+            var independent=old with { Key="noble_judgment|noble_matter_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|"+accuser,
+                Receipt="independent-support",Evidence="corroborated" };
+            long other=ReputationService.RecordWitnessedFact(c,independent,new[]{hearer});
+            var separate=ReputationStore.KnownWitnessIncidents(c,GossipFields("timeline",timeline,"subject",accuser,"observer",claimant,
+                "to",23d,"limit",20)).Single(r=>ReadLong(r,"incident_no",0)==other);
+            check("old_noble_filter_preserves_independently_corroborated_and_other_producers",
+                other!=historical && !ReadBool(separate,"historical_noble_judgment",false) && ReadString(separate,"summary","")==oldSummary,null);
+
+            var pending=GossipFields("timeline",timeline,"incident",historical,"time",22d,"due",22.1d,"version",1,
+                "sender",claimant,"recipient","court_mail_recipient","audience","clan","recipientRealm","empire");
+            pending["seq"]=ReputationStore.NextWitnessSequence(c,pending);
+            ReputationStore.EnqueueWitnessContact(c,pending);
+            var letter=ReputationStore.DueWitnessArrivals(c,GossipFields("timeline",timeline,"time",22.2d))
+                .FirstOrDefault(r=>ReadLong(r,"incident_no",0)==historical && ReadString(r,"recipient_id","")=="court_mail_recipient");
+            check("old_queued_court_finding_carries_the_ruling_with_no_new_offense_credit",
+                letter!=null && ReadInt(letter,"base_delta",-1)==0 && ReadString(letter,"conduct","")=="public_accusation",historical);
+
+            SpymasterStore.ApplyWitnessOperationSchema(c);
+            ReputationStore.ApplyPlayerLogIndexes(c);
+            ReignDatabase.ExecuteSql(c,@"INSERT INTO identity_roster(hero_id,is_alive,is_adult,is_lord,is_player,is_ruler,kingdom_id)
+SELECT 'court_document_ruler',1,1,1,1,1,'empire' WHERE NOT EXISTS(
+ SELECT 1 FROM identity_roster WHERE is_alive=1 AND is_player=1 AND is_ruler=1 AND kingdom_id='empire');");
+            var office=GossipFields("timeline",timeline,"agent","court_documents_agent","target",accuser,"realm","empire",
+                "office","court_documents_office","mission","court_documents_report","time",23d,"source","","incident",0,"mitigation",false);
+            office["seq"]=ReputationStore.NextWitnessSequence(c,office);
+            SpymasterStore.DiscoverWitnessReports(c,office);
+            var discovered=SpymasterStore.WitnessIntelligence(c,office,false);
+            var actionable=SpymasterStore.WitnessIntelligence(c,office,true);
+            check("office_can_find_original_ruling_but_exploits_only_its_independently_proven_signed_charge",
+                discovered.Any(r=>ReadLong(r,"incident_no",0)==historical && ReadString(r,"summary","").Contains("no independent proof"))
+                && actionable.All(r=>ReadLong(r,"incident_no",0)!=historical)
+                && actionable.Any(r=>ReadLong(r,"incident_no",0)==proven && ReadString(r,"contact_id","")=="court_record"),new {historical,proven});
+
+            var revision=old with {Key="noble_reversal|"+oldMatter+"|"+accuser,Receipt="court-withdrawal",Base=0,Summary="The court withdrew its ruling."};
+            long corrected=ReputationService.CorrectCourtFinding(c,revision,oldKey,new[]{hearer});
+            var revisions=ReignDatabase.QuerySql(c,"SELECT version,base_delta,summary FROM witness_versions WHERE incident_no=$id ORDER BY version;",
+                GossipFields("id",historical));
+            check("reversing_generic_noble_judgment_retires_credit_and_preserves_original_receipt",corrected==historical && revisions.Count==2
+                && ReadInt(revisions[0],"base_delta",0)==-60 && ReadInt(revisions[1],"base_delta",-1)==0
+                && !ReadString(revisions[1],"summary","").Contains("public evidence heard"),revisions);
         }
 
         private static void CheckPlayerReputationLog(Action<string,bool,object> check)

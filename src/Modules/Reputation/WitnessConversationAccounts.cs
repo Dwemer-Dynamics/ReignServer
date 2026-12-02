@@ -100,7 +100,8 @@ namespace ReignBetaServer
         }
 
         internal static bool AppendWitnessInquiry(StringBuilder prompt, HashSet<string> subjects, ReignDbConnection c,
-            string campaign, string observer, string player, Dictionary<string,object> payload, string text)
+            string campaign, string observer, string player, Dictionary<string,object> payload, string text,
+            List<Dictionary<string,object>> publicSubjects = null)
         {
             double day = ReadDouble(payload,"worldDay",-1);
             if (!double.IsFinite(day) || day<0) return false;
@@ -109,6 +110,9 @@ namespace ReignBetaServer
             if (string.IsNullOrWhiteSpace(timeline)) timeline = "main";
             if (!RelationshipsService.WitnessOpinionsActive(c,campaign,timeline)) return false;
             var names = ReputationStore.NamedInquirySubjects(c,InquiryNamePhrases(text));
+            // Keep the disambiguated labels from this listener's audible question. Public recall
+            // may cover several named people even when the personal-account block reaches its cap.
+            publicSubjects?.AddRange(names.Where(person => ReadString(person,"hero_id","").Length > 0));
             var lines = new List<(string Text, long OriginalGovernmentReport, string PublicAuthor)>();
             var questionWords = DialogueService.MemoryQueryTerms(text);
             foreach (var person in names)
@@ -133,6 +137,8 @@ namespace ReignBetaServer
                 {
                     string role = ReadString(row,"conduct","") switch
                     {
+                        "public_accusation" when ReadString(row,"sourceKind","")=="public_court_record"
+                            => " (the court's ruling about this person)",
                         "public_familiarity" or "sovereign_humiliation" or "public_accusation" or "public_commendation"
                             => id==ReadString(row,"authorId","") ? " (said by this person)" : " (said to or about this person)",
                         _ => ""
@@ -142,7 +148,10 @@ namespace ReignBetaServer
                     string author=ReadInt(row,"version",0)==1 && ReadString(row,"sourceKind","")=="accepted_public_words"
                         && ReadString(row,"conduct","") is ("public_accusation" or "public_commendation")
                         ? ReadString(row,"authorId","") : "";
-                    lines.Add(("  " + row["label"] + role + " — " + row["description"],original,author));
+                    string telling = ReadString(row,"sourceKind","")=="accepted_public_words"
+                        && ReadString(row,"evidence","")=="credible_report"
+                        ? " You heard this account later. Its audience and onward circulation are unspecified." : "";
+                    lines.Add(("  " + row["label"] + role + " — " + row["description"] + telling,original,author));
                 }
                 if (subjects.Count==3) break;
             }
@@ -178,7 +187,8 @@ namespace ReignBetaServer
                     }
                     prompt.AppendLine(line + (string.IsNullOrEmpty(finding) ? "" : " " + finding) + attribution);
                 }
-                prompt.AppendLine("Speak in your own words. You can be discreet, give your opinion, decline to share, or say which details never reached you. A report can be about someone you have never met. Attribute what you heard, what you witnessed and what was publicly announced to their respective sources.");
+                prompt.AppendLine("Speak in your own words. You can be discreet, give your opinion, decline to share, or say which details never reached you. A report can be about someone you have never met. Attribute what you heard, what you witnessed and what was publicly announced to their respective sources. A gathering named in an account places the original remark there. Identify a teller, other listeners or further spread only when your sources name them.");
+                prompt.AppendLine("Keep each public decision with the ruler or assembly the announcement names. A remark on this floor establishes what its speaker said. Attribute the claim to that speaker even if someone repeats it. Repetition supplies no independent confirmation.");
                 prompt.AppendLine("Each account gives the extent of its information. If only the topic is known, leave its findings unknown. A public announcement elsewhere in your memory can supply public news even when you have no personal report. Keep who did or said what, the direction and scope of the finding, and whether anything remained pending, unresolved, corrected or withdrawn. When a ruling settles one question but leaves a wider dispute open, preserve that distinction. Use the recorded words for a direct quotation. You may speak of ordinary custom as custom. Illustrations, style examples and unrelated facts supply no evidence about this person.");
                 prompt.AppendLine("The version you know sets the level of detail. Keep qualifiers such as one, some or most with the claim. Give a particular place, participant, action or cause only when an account you know supports it. One remark establishes one occasion. You may voice suspicions about its meaning as your own opinion.");
             }

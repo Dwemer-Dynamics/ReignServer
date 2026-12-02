@@ -3351,7 +3351,7 @@
 
     let npcLabTranscriptState = [];
 
-    const worldTestState = { campaigns:[], overview:null, checkpoints:null, comparison:null, details:[], rumors:[], rumorTotal:0, selectedRumorId:'', selectedLeaderPair:'', rumorReceipts:[], rumorScrollTop:0, timer:null, filterTimer:null, initialized:false, timelinePinned:false };
+    const worldTestState = { campaigns:[], overview:null, checkpoints:null, comparison:null, details:[], rumors:[], rumorTotal:0, selectedRumorId:'', selectedLeaderPair:'', rumorReceipts:[], rumorScrollTop:0, rumorArchiveOpen:false, rumorLoaded:false, rumorRead:0, rumorReceiptRead:0, overviewRead:0, scope:'', timer:null, filterTimer:null, initialized:false, timelinePinned:false };
     function worldTestEsc(value) { return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#39;'); }
     function worldTestStatus(value) { const v=String(value||'insufficient_data').toLowerCase(); return `<span class='worldTestStatus ${worldTestEsc(v)}'>${worldTestEsc(v.replaceAll('_',' '))}</span>`; }
     function worldTestNum(value) { const n=Number(value||0); return Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:2}):'0'; }
@@ -3455,20 +3455,59 @@
       if(from)p.set('fromDay',from);if(to)p.set('toDay',to);return p;
     }
 
+    function worldTestScope() {
+      const query=worldTestQuery();
+      return JSON.stringify([query.get('campaignId'),query.get('timelineId')]);
+    }
+
+    function worldTestUsesWitnesses() {
+      return worldTestState.overview?.rumors?.policy==='witnessed';
+    }
+
+    function resetWorldTestRumorInspector() {
+      worldTestState.rumorRead++;
+      worldTestState.rumorReceiptRead++;
+      worldTestState.rumors=[];
+      worldTestState.rumorTotal=0;
+      worldTestState.selectedRumorId='';
+      worldTestState.rumorReceipts=[];
+      worldTestState.rumorScrollTop=0;
+      worldTestState.rumorArchiveOpen=false;
+      worldTestState.rumorLoaded=false;
+    }
+
     async function loadWorldTest() {
       const summary=document.getElementById('worldTestSummary'); if(!summary)return;
-      const campaign=document.getElementById('worldTestCampaign')?.value||'';
+      const params=worldTestQuery(),campaign=params.get('campaignId'),timeline=params.get('timelineId');
+      const scope=worldTestScope(),read=++worldTestState.overviewRead;
+      const current=()=>read===worldTestState.overviewRead && scope===worldTestScope();
+      if(worldTestState.scope!==scope){
+        worldTestState.scope=scope;
+        worldTestState.overview=null;
+        worldTestState.checkpoints=null;
+        worldTestState.details=[];
+        worldTestState.detailRead=(worldTestState.detailRead||0)+1;
+        worldTestState.selectedLeaderPair='';
+        if(worldTestState.filterTimer)clearTimeout(worldTestState.filterTimer);
+        resetWorldTestRumorInspector();
+        const subsystem=document.getElementById('worldTestSubsystem');
+        if(subsystem.value==='rumors')subsystem.value='relationships';
+        document.getElementById('worldTestWitnessNumber').value='';
+        document.getElementById('worldTestWitnessObserver').value='';
+        for(const card of document.getElementById('worldTestCards').children)card.replaceChildren();
+        document.getElementById('worldTestDetails').replaceChildren();
+        document.getElementById('worldTestClockStrip').replaceChildren();
+        document.getElementById('worldTestCheckpointTable').replaceChildren();
+        document.getElementById('worldTestStage').replaceChildren();
+      }
       if(!campaign){
-        worldTestState.overview=null;worldTestState.details=[];worldTestState.rumors=[];worldTestState.rumorTotal=0;worldTestState.selectedRumorId='';worldTestState.rumorReceipts=[];
         summary.innerHTML=`<div><strong>No observed campaign yet</strong> ${worldTestStatus('insufficient_data')}</div><div class='hint'>Start or load a real Bannerlord campaign and let its first native heartbeat arrive. World Test will remain read-only and will not create placeholder campaign data.</div>`;
-        ['worldTestRelationshipCard','worldTestPlayerGainCard','worldTestKingdomLeadersCard','worldTestPoliticalPressureCard','worldTestClanConflictCard','worldTestRomanceFamilyCard','worldTestRumorCard','worldTestDiplomacyCard','worldTestRebellionCard','worldTestWarEconomyCard','worldTestPipelineCard','worldTestNativeContextCard'].forEach(id=>{const card=document.getElementById(id);if(card)card.innerHTML='';});
-        document.getElementById('worldTestWitnessCard').replaceChildren();
-        const details=document.getElementById('worldTestDetails');if(details)details.innerHTML=`<div class='hint'>No campaign detail records are available.</div>`;
+        document.getElementById('worldTestDetails').innerHTML="<div class='hint'>No campaign detail records are available.</div>";
         scheduleWorldTestRefresh();return;
       }
       summary.textContent='Loading campaign telemetry...';
       try {
-        const query=worldTestQuery().toString();
+        const query=params.toString();
         const comparisonSelections=worldTestState.campaigns.filter(x=>x.hasTelemetry).slice(0,3).map(c=>{
           const latest=(c.timelines||[]).slice().sort((a,b)=>Number(b.updated_ts||0)-Number(a.updated_ts||0)||Number(b.latest_day||0)-Number(a.latest_day||0))[0];
           return `${c.campaignId}|${latest?.timeline_id||'main'}`;
@@ -3481,12 +3520,27 @@
           fetch('/world-test/checkpoints?'+query).then(x=>x.json()),
           comparisonRequest
         ]);
-        if(!data.ok)throw new Error(data.error||'World Test query failed.');
+        if(!current())return;
+        if(!data.ok || data.campaignId!==campaign || data.timelineId!==timeline)
+          throw new Error(data.error||'World Test returned a different campaign or timeline.');
+        if(worldTestState.overview && worldTestUsesWitnesses()!==(data.rumors?.policy==='witnessed')){
+          resetWorldTestRumorInspector();
+          worldTestState.detailRead=(worldTestState.detailRead||0)+1;
+          const subsystem=document.getElementById('worldTestSubsystem');
+          if(subsystem.value==='rumors')subsystem.value='relationships';
+          document.getElementById('worldTestDetails').replaceChildren();
+        }
         worldTestState.rumorScrollTop=document.getElementById('worldTestRumorList')?.scrollTop||worldTestState.rumorScrollTop||0;
         worldTestState.overview=data;worldTestState.checkpoints=checkpointData?.ok?checkpointData:null;worldTestState.comparison=comparisonData;
-        renderWorldTest(data); await loadWorldTestRumorInspector(); await loadWorldTestDetails();
-      } catch(e) { summary.textContent='World Test failed: '+e.message; }
-      scheduleWorldTestRefresh();
+        renderWorldTest(data);
+        if(worldTestUsesWitnesses()){
+          if(worldTestState.rumorArchiveOpen && worldTestState.rumorLoaded)renderWorldTestRumorInspector();
+        }else{
+          await loadWorldTestRumorInspector();
+        }
+        if(current())await loadWorldTestDetails();
+      } catch(e) { if(current())summary.textContent='World Test failed: '+e.message; }
+      if(current())scheduleWorldTestRefresh();
     }
 
     function renderWorldTest(data) {
@@ -3506,6 +3560,21 @@
         worldTestMetric('Native confirmed',c.nativeConfirmedDay)+worldTestMetric('Rollups queued',worker.pending);
 
       const r=data.relationships||{},k=data.kingdomLeaders||{},pp=data.politicalPressures||{},cc=data.clanConflicts||{},d=data.diplomacy||{},u=data.rumors||{},b=data.rebellions||{},p=data.pipeline||{},relationshipWorker=p.relationshipWorker||{},dailyMatching=p.relationshipCadence?.latestMatching||{},initialSocial=p.initialSocialWorld||{};
+      const witnessed=u.policy==='witnessed';
+      document.querySelector('#worldTestSubsystem option[value="rumors"]').textContent=witnessed?'Historical legacy rumors':'Legacy rumors';
+      const producerClocks={...p.heartbeats};
+      if(witnessed && Object.hasOwn(producerClocks,'rumors')){
+        producerClocks['witnessed reputation']=producerClocks.rumors;
+        delete producerClocks.rumors;
+      }
+      const initialSocialMetrics={'Ready':initialSocial.ready?'yes':'no','Pending outcomes':initialSocial.pendingSocialOutcomes||0,
+        'Completed outcomes':initialSocial.completedSocialOutcomes||0,'Failed outcomes':initialSocial.failedSocialOutcomes||0,
+        'Active subject lanes':initialSocial.activeSubjectLanes||0,'Configured workers':initialSocial.configuredWorkers||0,
+        'Standing invalidations':initialSocial.standingInvalidations||0,'Native targets':initialSocial.nativeTargets||0};
+      if(!witnessed){
+        initialSocialMetrics['Rumors created']=initialSocial.rumorsCreated||0;
+        initialSocialMetrics['Reputations created']=initialSocial.reputationsCreated||0;
+      }
       const mbti=r.notableMbti||{},life=r.lifecycle||{},standing=r.publicStanding||{},political=r.politicalNetwork||{},opening=r.openingSeed||{};
       const bandRows=Object.entries(r.bands||{}).map(([band,v])=>`<tr><td>${worldTestEsc(band)}</td><td>${worldTestNum(v.uniqueNpcCount)}</td><td>${worldTestNum(v.directionalEdgeCount)}</td><td>${worldTestNum(v.pairCount)}</td></tr>`).join('');
       const effectiveBandRows=Object.entries(r.effectiveBands||{}).map(([band,count])=>`<tr><td>${worldTestEsc(band)}</td><td>${worldTestNum(count)}</td></tr>`).join('');
@@ -3534,7 +3603,7 @@
       document.getElementById('worldTestRomanceFamilyCard').innerHTML=worldTestSystemCard('romance_family',romanceFamily,
         [worldTestMetric('Confirmed romantic marriages',life.romanticMarriages),worldTestMetric('Marriage attempts',life.romanticMarriageAttempts),worldTestMetric('Pregnancy commitment marriages',life.pregnancyCommitmentConfirmedMarriages),worldTestMetric('Unconfirmed completions',life.romanticMarriageUnconfirmedReports),worldTestMetric('Blocked pairs',life.romanticMarriageBlockedPairs),worldTestMetric('Arranged marriages',life.arrangedMarriages),worldTestMetric('Lifecycle incidents',life.incidents),worldTestMetric('Lovers',life.lovers),worldTestMetric('Affair-eligible lovers',life.affairEligibleLovers),worldTestMetric('Affairs',life.activeAffairs),worldTestMetric('Fling rolls',flings.eligibleRolls),worldTestMetric('Fling passes',flings.passes),worldTestMetric('Flings',flings.pairs),worldTestMetric('Short affairs',flings.shortAffairs),worldTestMetric('Fling discoveries',flings.discoveredEncounters),worldTestMetric('Fling conceptions',flings.conceptions),worldTestMetric('Conceptions',conceptionCount),worldTestMetric('Divorces',life.divorced)],
         `<div class='grid2'><div><h3>Marriage funnel</h3>${worldTestPairsTable(r.marriageFunnel,'Outcome','Count')}</div><div><h3>Fling funnel</h3>${worldTestPairsTable({'Judgment maximum':flings.judgmentMaximum||40,'Cooldown days':flings.cooldownDays||7,'Eligible rolls':flings.eligibleRolls||0,'Passed rolls':flings.passes||0,'Unmatched passes':flings.unmatched||0,'Pairs':flings.pairs||0,'Same-sex pairs':flings.sameSexPairs||0,'Opposite-sex pairs':flings.oppositeSexPairs||0,'Short affairs':flings.shortAffairs||0,'Fixed discoveries':flings.fixedDiscoveries||0,'Pregnancy discoveries':flings.pregnancyDiscoveries||0,'Conception attempts':flings.conceptionAttempts||0,'Conceptions':flings.conceptions||0},'Metric','Count')}</div></div>`);
-      document.getElementById('worldTestRumorCard').innerHTML=worldTestSystemCard('rumors',u,
+      document.getElementById('worldTestRumorCard').innerHTML=witnessed?worldTestRumorArchiveCard():worldTestSystemCard('rumors',u,
         [worldTestMetric('Source outcomes',u.sourceOutcomeCount),worldTestMetric('Processed outcomes',u.processedSourceOutcomes),worldTestMetric('Pending ingestion',u.pendingSourceOutcomes),worldTestMetric('Terminal failures',u.failedSourceOutcomes),worldTestMetric('Eligible hooks',u.eligibleHooks),worldTestMetric('Exposure attempts',u.exposureAttempts),worldTestMetric('Exposure passed',u.exposurePassed),worldTestMetric('Occurrences created',u.occurrencesCreated),worldTestMetric('Promotion passed',u.promotionPassed),worldTestMetric('Durable reputations',u.durableReputations),worldTestMetric('Expired active',u.expiredActive)],
         `<div class='grid2'><div><h3>Statuses</h3>${worldTestPairsTable(u.statuses)}</div><div><h3>Sources</h3>${worldTestPairsTable(u.sources)}</div></div><div class='worldTestRumorInspector'><h3>Rumor Population Inspector</h3><div class='hint'>Inspect archetype, provenance, subjects, exposure, streak, promotion, correction, expiration, consequence, and source-ledger evidence.</div><div id='worldTestRumorInspector'><div class='hint'>Loading rumors...</div></div></div>`);
       document.getElementById('worldTestDiplomacyCard').innerHTML=worldTestSystemCard('diplomacy',d,
@@ -3550,7 +3619,7 @@
         `<div class='grid2'><div><h3>Recruitment by source</h3>${worldTestPairsTable(Object.fromEntries(Object.entries(ea.sources||{}).map(([key,v])=>[key,`${v.Enlisted||0} enlisted; ${v.Blocked||0} blocked; ${v.Hearth||0} hearths; ${v.CashExpense||0} cash; ${v.Liability||0} liability`])))}<h3>Sponsored hearth changes</h3>${worldTestPairsTable(ea.sponsoredHearth)}<h3>Recovery stages</h3>${worldTestPairsTable(e.recoveryStages)}</div><div><h3>Patched hooks</h3>${worldTestPairsTable(Object.fromEntries((e.patchedHooks||[]).map(x=>[x,'active'])))}</div></div><div class='grid2'><div><h3>Disrupted food capacity</h3>${worldTestPairsTable(Object.fromEntries((e.raidFoodVillages||[]).slice(0,20).map(v=>[v.villageId,`${Math.round(100*v.capacity)}% capacity; ${Math.round(100*v.effectiveRecovery)}% effective; ${v.severity}; ${Number(v.normalDaysToFull||0).toFixed(1)} functioning days at normal speed`])),'Village','Food recovery')}</div><div><h3>Lowest projected reserves: towns and castles</h3>${worldTestPairsTable(Object.fromEntries((e.raidFoodHoldings||[]).slice().sort((a,b)=>(a.foodStocks+7*a.foodChange)/Math.max(1,a.capacity)-(b.foodStocks+7*b.foodChange)/Math.max(1,b.capacity)).slice(0,20).map(h=>[`${h.kind}: ${h.settlementId}`,`${Number(h.foodStocks).toFixed(1)}/${Number(h.capacity).toFixed(1)}; ${Number(h.foodChange).toFixed(1)}/day; garrison ${h.garrison}`])),'Holding','Food and defence')}</div></div><div class='hint'>Food capacity excludes historical population loss. Quiet normal-speed durations double under food/security stress. Hook binding and fresh telemetry do not establish native or human acceptance.</div>`);
       document.getElementById('worldTestPipelineCard').innerHTML=worldTestSystemCard('pipeline',p,
         [worldTestMetric('Pending actions',p.pendingActions),worldTestMetric('Overdue actions',p.overdueActions),worldTestMetric('Failed actions',p.failedActions),worldTestMetric('Relationship lag (days)',p.relationshipProcessingLagDays),worldTestMetric('Relationship input backlog',p.relationshipInputBacklog),worldTestMetric('Native projection lag (days)',p.nativeProjectionLagDays),worldTestMetric('History DB (MB)',Number(p.worldHistoryStorage?.databaseBytes||0)/1048576),worldTestMetric('History WAL (MB)',Number(p.worldHistoryStorage?.walBytes||0)/1048576),worldTestMetric('Compaction backlog',p.worldHistoryStorage?.compactionBacklog)],
-        `<div class='grid2'><div><h3>Action statuses</h3>${worldTestPairsTable(p.actionStatuses)}</div><div><h3>Producer clocks</h3>${worldTestPairsTable(p.heartbeats,'Producer','Campaign day')}</div><div><h3>Daily random matching</h3>${worldTestPairsTable({'Mode':p.relationshipCadence?.mode||'daily_random_matching','Base magnitude':p.relationshipCadence?.baseMagnitudeDie||p.relationshipCadence?.magnitudeDie||'1d15','Lover magnitude':p.relationshipCadence?.loverMagnitudeDie||'1d20','Social pools':dailyMatching.socialPools||0,'Eligible NPCs':dailyMatching.eligibleNpcs||0,'Selected pairs':dailyMatching.selectedPairs||0,'Paired NPCs':dailyMatching.pairedNpcs||0,'Unpaired NPCs':dailyMatching.unpairedNpcs||0,'Ordinary pair-days':dailyMatching.ordinaryMagnitudePairDays||0,'Lover pair-days':dailyMatching.loverMagnitudePairDays||0,'New pairs':dailyMatching.newPairs||0,'Repeat encounters':dailyMatching.repeatEncounters||0,'Positive directions':dailyMatching.positiveDirections||0,'Negative directions':dailyMatching.negativeDirections||0},'Metric','Value')}</div><div><h3>Initial social-world preparation</h3>${worldTestPairsTable({'Ready':initialSocial.ready?'yes':'no','Pending outcomes':initialSocial.pendingSocialOutcomes||0,'Completed outcomes':initialSocial.completedSocialOutcomes||0,'Failed outcomes':initialSocial.failedSocialOutcomes||0,'Active subject lanes':initialSocial.activeSubjectLanes||0,'Configured workers':initialSocial.configuredWorkers||0,'Standing invalidations':initialSocial.standingInvalidations||0,'Native targets':initialSocial.nativeTargets||0,'Rumors created':initialSocial.rumorsCreated||0,'Reputations created':initialSocial.reputationsCreated||0},'Metric','Value')}</div><div><h3>Relationship CPU / PostgreSQL worker</h3>${worldTestPairsTable({'Logical processors':relationshipWorker.logicalProcessors||0,'Parallel workers':relationshipWorker.parallelWorkers||1,'Parallel work items':relationshipWorker.parallelWorkItems||0,'Parallel compute ms':relationshipWorker.parallelComputeMs||0,'Campaign lock wait ms':relationshipWorker.campaignLockWaitMs||0,'Input load ms':relationshipWorker.inputLoadMs||0,'Payload preparation ms':relationshipWorker.payloadPreparationMs||0,'Schema readiness ms':relationshipWorker.schemaReadinessMs||0,'Progress lookup ms':relationshipWorker.progressLoadMs||0,'Lifecycle load ms':relationshipWorker.lifecycleLoadMs||0,'Hero hydration ms':relationshipWorker.heroHydrationMs||0,'Daily matching ms':relationshipWorker.matchingMs||0,'Personality load ms':relationshipWorker.personalityLoadMs||0,'Command preparation ms':relationshipWorker.commandPreparationMs||0,'Transaction begin ms':relationshipWorker.transactionBeginMs||0,'State load ms':relationshipWorker.stateLoadMs||0,'Pair processing ms':relationshipWorker.pairProcessingMs||0,'Finalization ms':relationshipWorker.finalizationMs||0,'Commit ms':relationshipWorker.commitMs||0,'Unattributed ms':relationshipWorker.unattributedMs||0,'COPY staged rows':relationshipWorker.postgresStagedRows||0,'UPSERT changed rows':relationshipWorker.postgresWrittenRows||0,'Binary COPY ms':relationshipWorker.postgresCopyMs||0,'Set merge ms':relationshipWorker.postgresMergeMs||0,'Final flush ms':relationshipWorker.finalFlushMs||0,'Court popularity ms':relationshipWorker.courtPopularityMs||0,'Non-parallel total ms':relationshipWorker.nonParallelMs||0,'Bottleneck':relationshipWorker.bottleneck||'idle','Evaluations / second':relationshipWorker.evaluationsPerSecond||0,'Queued days':relationshipWorker.queuedDays||0},'Metric','Value')}</div><div><h3>Political roster reconciliation</h3>${worldTestPairsTable({'Changed':p.politicalRosterReconciliation?.changed?'yes':'no','Leaders':p.politicalRosterReconciliation?.leaderCount||0,'Total ms':p.politicalRosterReconciliation?.totalMs||0,'Campaign lock wait ms':p.politicalRosterReconciliation?.campaignLockWaitMs||0,'Identity batch ms':p.politicalRosterReconciliation?.identityBatchMs||0,'Standing ensure ms':p.politicalRosterReconciliation?.standingEnsureMs||0,'Political network ms':p.politicalRosterReconciliation?.politicalNetworkMs||0},'Metric','Value')}</div><div><h3>Raw retention</h3>${worldTestPairsTable(Object.fromEntries((p.worldHistoryStorage?.rawByRetentionClass||[]).map(x=>[x.metric,x.count])),'Class','Events')}</div><div><h3>Rollup worker</h3>${worldTestPairsTable(worker,'Metric','Value')}</div></div>`);
+        `<div class='grid2'><div><h3>Action statuses</h3>${worldTestPairsTable(p.actionStatuses)}</div><div><h3>Producer clocks</h3>${worldTestPairsTable(producerClocks,'Producer','Campaign day')}</div><div><h3>Daily random matching</h3>${worldTestPairsTable({'Mode':p.relationshipCadence?.mode||'daily_random_matching','Base magnitude':p.relationshipCadence?.baseMagnitudeDie||p.relationshipCadence?.magnitudeDie||'1d15','Lover magnitude':p.relationshipCadence?.loverMagnitudeDie||'1d20','Social pools':dailyMatching.socialPools||0,'Eligible NPCs':dailyMatching.eligibleNpcs||0,'Selected pairs':dailyMatching.selectedPairs||0,'Paired NPCs':dailyMatching.pairedNpcs||0,'Unpaired NPCs':dailyMatching.unpairedNpcs||0,'Ordinary pair-days':dailyMatching.ordinaryMagnitudePairDays||0,'Lover pair-days':dailyMatching.loverMagnitudePairDays||0,'New pairs':dailyMatching.newPairs||0,'Repeat encounters':dailyMatching.repeatEncounters||0,'Positive directions':dailyMatching.positiveDirections||0,'Negative directions':dailyMatching.negativeDirections||0},'Metric','Value')}</div><div><h3>Initial social-world preparation</h3>${worldTestPairsTable(initialSocialMetrics,'Metric','Value')}</div><div><h3>Relationship CPU / PostgreSQL worker</h3>${worldTestPairsTable({'Logical processors':relationshipWorker.logicalProcessors||0,'Parallel workers':relationshipWorker.parallelWorkers||1,'Parallel work items':relationshipWorker.parallelWorkItems||0,'Parallel compute ms':relationshipWorker.parallelComputeMs||0,'Campaign lock wait ms':relationshipWorker.campaignLockWaitMs||0,'Input load ms':relationshipWorker.inputLoadMs||0,'Payload preparation ms':relationshipWorker.payloadPreparationMs||0,'Schema readiness ms':relationshipWorker.schemaReadinessMs||0,'Progress lookup ms':relationshipWorker.progressLoadMs||0,'Lifecycle load ms':relationshipWorker.lifecycleLoadMs||0,'Hero hydration ms':relationshipWorker.heroHydrationMs||0,'Daily matching ms':relationshipWorker.matchingMs||0,'Personality load ms':relationshipWorker.personalityLoadMs||0,'Command preparation ms':relationshipWorker.commandPreparationMs||0,'Transaction begin ms':relationshipWorker.transactionBeginMs||0,'State load ms':relationshipWorker.stateLoadMs||0,'Pair processing ms':relationshipWorker.pairProcessingMs||0,'Finalization ms':relationshipWorker.finalizationMs||0,'Commit ms':relationshipWorker.commitMs||0,'Unattributed ms':relationshipWorker.unattributedMs||0,'COPY staged rows':relationshipWorker.postgresStagedRows||0,'UPSERT changed rows':relationshipWorker.postgresWrittenRows||0,'Binary COPY ms':relationshipWorker.postgresCopyMs||0,'Set merge ms':relationshipWorker.postgresMergeMs||0,'Final flush ms':relationshipWorker.finalFlushMs||0,'Court popularity ms':relationshipWorker.courtPopularityMs||0,'Non-parallel total ms':relationshipWorker.nonParallelMs||0,'Bottleneck':relationshipWorker.bottleneck||'idle','Evaluations / second':relationshipWorker.evaluationsPerSecond||0,'Queued days':relationshipWorker.queuedDays||0},'Metric','Value')}</div><div><h3>Political roster reconciliation</h3>${worldTestPairsTable({'Changed':p.politicalRosterReconciliation?.changed?'yes':'no','Leaders':p.politicalRosterReconciliation?.leaderCount||0,'Total ms':p.politicalRosterReconciliation?.totalMs||0,'Campaign lock wait ms':p.politicalRosterReconciliation?.campaignLockWaitMs||0,'Identity batch ms':p.politicalRosterReconciliation?.identityBatchMs||0,'Standing ensure ms':p.politicalRosterReconciliation?.standingEnsureMs||0,'Political network ms':p.politicalRosterReconciliation?.politicalNetworkMs||0},'Metric','Value')}</div><div><h3>Raw retention</h3>${worldTestPairsTable(Object.fromEntries((p.worldHistoryStorage?.rawByRetentionClass||[]).map(x=>[x.metric,x.count])),'Class','Events')}</div><div><h3>Rollup worker</h3>${worldTestPairsTable(worker,'Metric','Value')}</div></div>`);
       const nativeStatus=data.nativeContext&&Object.keys(data.nativeContext).length?'healthy':'insufficient_data';
       document.getElementById('worldTestNativeContextCard').innerHTML=worldTestSystemCard('native_context',
         {name:'Native Bannerlord Context',status:nativeStatus,latestSuccessfulDay:data.latestObservedDay,anomalies:[]},
@@ -3658,9 +3727,9 @@
           `<div class='grid2'><div><h3>Affinity bands</h3><table class='worldTestTable'><thead><tr><th>Band</th><th>NPCs</th><th>Edges</th><th>Pairs</th></tr></thead><tbody>${bandRows}</tbody></table></div><div><h3>Tags</h3><table class='worldTestTable'><thead><tr><th>Tag</th><th>NPCs</th><th>Edges</th><th>Pairs</th></tr></thead><tbody>${tagRows}</tbody></table></div></div>${dailyBody}<div class='grid2'><div><h3>Notable MBTI types</h3>${worldTestPairsTable(mbti.types)}</div><div><h3>Notable native sync</h3>${worldTestPairsTable(mbti.nativeSyncStatuses,'Status','Notables')}</div></div>`)
         +worldTestSystemCard('diplomacy',d,[worldTestMetric('Events',d.eventCount),worldTestMetric('Accepted',d.accepted),worldTestMetric('Refused',d.refused),worldTestMetric('Pending actions',d.pendingActions),worldTestMetric('Failed actions',d.failedActions),worldTestMetric('Events / year',d.eventsPerYear)],
           `<div class='grid2'><div><h3>Commands</h3>${worldTestPairsTable(d.commands)}</div><div><h3>Outcomes</h3>${worldTestPairsTable(d.outcomes)}</div></div>`)
-        +worldTestSystemCard('rumors',u,[worldTestMetric('Source outcomes',u.sourceOutcomeCount),worldTestMetric('Processed outcomes',u.processedSourceOutcomes),worldTestMetric('Pending ingestion',u.pendingSourceOutcomes),worldTestMetric('Terminal failures',u.failedSourceOutcomes),worldTestMetric('Rumor occurrences',u.rumorCount),worldTestMetric('Subject tags',u.subjectTagCount),worldTestMetric('Promotion results',u.promotionResults),worldTestMetric('Promoted',u.promotedOccurrences),worldTestMetric('Durable reputations',u.durableReputations),worldTestMetric('Expired active',u.expiredActive)],
+        +(u.policy==='witnessed'?worldTestRumorArchiveCard():worldTestSystemCard('rumors',u,[worldTestMetric('Source outcomes',u.sourceOutcomeCount),worldTestMetric('Processed outcomes',u.processedSourceOutcomes),worldTestMetric('Pending ingestion',u.pendingSourceOutcomes),worldTestMetric('Terminal failures',u.failedSourceOutcomes),worldTestMetric('Rumor occurrences',u.rumorCount),worldTestMetric('Subject tags',u.subjectTagCount),worldTestMetric('Promotion results',u.promotionResults),worldTestMetric('Promoted',u.promotedOccurrences),worldTestMetric('Durable reputations',u.durableReputations),worldTestMetric('Expired active',u.expiredActive)],
           `<div class='grid2'><div><h3>Statuses</h3>${worldTestPairsTable(u.statuses)}</div><div><h3>Sources</h3>${worldTestPairsTable(u.sources)}</div></div>
-          <div class='worldTestRumorInspector'><h3>Rumor Population Inspector</h3><div class='hint'>Select a rumor to inspect exactly what populated it and who currently carries or received it.</div><div id='worldTestRumorInspector'><div class='hint'>Loading rumors...</div></div></div>`)
+          <div class='worldTestRumorInspector'><h3>Rumor Population Inspector</h3><div class='hint'>Select a rumor to inspect exactly what populated it and who currently carries or received it.</div><div id='worldTestRumorInspector'><div class='hint'>Loading rumors...</div></div></div>`))
         +worldTestSystemCard('rebellions',b,[worldTestMetric('Relation threshold',b.configuredRelationshipThreshold),worldTestMetric('Configured chance %',b.configuredWeeklyChancePercent),worldTestMetric('Weekly rolls',b.weeklyRollCount),worldTestMetric('Missing weekly sets',b.missingWeeklyRollSetCount||0),worldTestMetric('Eligible rolls',b.eligibleRollCount),worldTestMetric('Triggered',b.triggeredRollCount),worldTestMetric('Observed success %',b.observedSuccessPercent),worldTestMetric('Active civil wars',b.activeCivilWars),worldTestMetric('Resolved wars',b.resolvedCivilWars),worldTestMetric('Recognition attempts',b.recognitionAttemptCount||0),worldTestMetric('Recognition accepted',b.recognitionAcceptedCount||0),worldTestMetric('Recognition queue failures',b.recognitionQueueFailureCount||0)],
           `<div class='grid2'><div><h3>Resolution causes</h3>${worldTestPairsTable(b.resolutionCauses)}</div><div><h3>Membership sides</h3>${worldTestPairsTable(b.membershipSides)}</div><div><h3>Recognition statuses</h3>${worldTestPairsTable(b.recognitionStatuses)}</div></div>`)
         +worldTestSystemCard('pipeline',p,[worldTestMetric('Pending actions',p.pendingActions),worldTestMetric('Overdue actions',p.overdueActions),worldTestMetric('Failed actions',p.failedActions),worldTestMetric('Relationship lag (days)',p.relationshipProcessingLagDays),worldTestMetric('Relationship input backlog',p.relationshipInputBacklog),worldTestMetric('Native projection lag (days)',p.nativeProjectionLagDays),worldTestMetric('History DB (MB)',Number(p.worldHistoryStorage?.databaseBytes||0)/1048576),worldTestMetric('History WAL (MB)',Number(p.worldHistoryStorage?.walBytes||0)/1048576),worldTestMetric('Compaction backlog',p.worldHistoryStorage?.compactionBacklog),worldTestMetric('Living heroes',p.population?.livingHeroCount),worldTestMetric('Wars',p.population?.warCount),worldTestMetric('Pregnancies',p.population?.pregnancyCount)],
@@ -3713,30 +3782,74 @@
       return Array.isArray(rows)&&rows.length?rows.join(', '):'None recorded';
     }
 
+    function worldTestRumorArchiveCard() {
+      const open=worldTestState.rumorArchiveOpen;
+      return `<div class='card'><button type='button' id='worldTestRumorArchiveButton' aria-controls='worldTestRumorArchive'
+        aria-expanded='${open}' onclick='toggleWorldTestRumorArchive()'>${open?'Close historical legacy rumors':'View historical legacy rumors'}</button>
+        <div id='worldTestRumorArchive'${open?'':' hidden'}>
+          <p class='hint'>Read-only history. Status values show the last state recorded by the legacy rumor system.</p>
+          <div id='worldTestRumorInspector'><div class='hint'>Loading history...</div></div>
+        </div></div>`;
+    }
+
+    function toggleWorldTestRumorArchive() {
+      if(!worldTestUsesWitnesses())return;
+      const archive=document.getElementById('worldTestRumorArchive');
+      const button=document.getElementById('worldTestRumorArchiveButton');
+      if(!archive || !button)return;
+      if(worldTestState.rumorArchiveOpen){
+        resetWorldTestRumorInspector();
+        document.getElementById('worldTestRumorInspector').textContent='Loading history...';
+      }else{
+        worldTestState.rumorArchiveOpen=true;
+        loadWorldTestRumorInspector();
+      }
+      archive.hidden=!worldTestState.rumorArchiveOpen;
+      button.textContent=archive.hidden?'View historical legacy rumors':'Close historical legacy rumors';
+      button.setAttribute('aria-expanded',String(!archive.hidden));
+    }
+
+    function worldTestRumorResponseMatches(data,query,historical) {
+      return data.campaignId===query.get('campaignId') && data.timelineId===query.get('timelineId')
+        && (data.historical===true)===historical;
+    }
+
     async function loadWorldTestRumorInspector() {
-      const host=document.getElementById('worldTestRumorInspector');
-      const campaign=document.getElementById('worldTestCampaign')?.value||'';
-      if(!host||!campaign)return;
+      const query=worldTestQuery(),scope=worldTestScope(),historical=worldTestUsesWitnesses();
+      if(!document.getElementById('worldTestRumorInspector') || !query.get('campaignId')
+        || (historical && !worldTestState.rumorArchiveOpen))return;
+      const read=++worldTestState.rumorRead;
+      const current=()=>read===worldTestState.rumorRead && scope===worldTestScope()
+        && historical===worldTestUsesWitnesses() && (!historical || worldTestState.rumorArchiveOpen);
       try {
-        const p=worldTestQuery();p.set('subsystem','rumors');p.set('pageSize','200');p.set('page','1');
-        const data=await (await fetch('/world-test/details?'+p.toString())).json();
+        query.set('subsystem','rumors');query.set('pageSize','200');query.set('page','1');
+        const data=await (await fetch('/world-test/details?'+query.toString())).json();
+        if(!current())return;
         if(!data.ok)throw new Error(data.error||'Rumor query failed.');
+        if(!worldTestRumorResponseMatches(data,query,historical))
+          throw new Error('Records are unavailable for the selected campaign and timeline.');
         worldTestState.rumors=Array.isArray(data.rows)?data.rows:[];
         worldTestState.rumorTotal=Number(data.total||worldTestState.rumors.length);
-        if(!worldTestState.rumors.some(x=>worldTestRumorId(x)===worldTestState.selectedRumorId))
+        worldTestState.rumorLoaded=true;
+        if(!worldTestState.rumors.some(x=>worldTestRumorId(x)===worldTestState.selectedRumorId)){
           worldTestState.selectedRumorId=worldTestRumorId(worldTestState.rumors[0]);
+          worldTestState.rumorReceipts=[];
+        }
         renderWorldTestRumorInspector();
         await loadWorldTestRumorReceipts();
-      } catch(e) { host.textContent='Rumor inspector failed: '+e.message; }
+      } catch(e) {
+        const host=document.getElementById('worldTestRumorInspector');
+        if(current() && host)host.textContent='Rumor inspector failed: '+e.message;
+      }
     }
 
     function renderWorldTestRumorInspector() {
       const host=document.getElementById('worldTestRumorInspector');if(!host)return;
-      const rows=worldTestState.rumors||[];
+      const rows=worldTestState.rumors||[],historical=worldTestUsesWitnesses();
       if(!rows.length){host.innerHTML=`<div class='hint'>No rumors have populated for this campaign and timeline.</div>`;return;}
       const list=rows.map((row,index)=>{
         const active=worldTestRumorId(row)===worldTestState.selectedRumorId?' active':'';
-        return `<button class='worldTestRumorRow${active}' onclick='selectWorldTestRumor(${index})'><strong>${worldTestEsc(worldTestRumorClaim(row))}</strong><span>Day ${worldTestNum(worldTestRumorCreatedDay(row))} · ${worldTestEsc(row.status||'unknown')} · ${worldTestEsc(worldTestRumorSource(row))}</span></button>`;
+        return `<button class='worldTestRumorRow${active}' onclick='selectWorldTestRumor(${index})'><strong>${worldTestEsc(worldTestRumorClaim(row))}</strong><span>Day ${worldTestNum(worldTestRumorCreatedDay(row))} · ${historical?'Recorded status: ':''}${worldTestEsc(row.status||'unknown')} · ${worldTestEsc(worldTestRumorSource(row))}</span></button>`;
       }).join('');
       host.innerHTML=`<div class='hint'>Showing ${rows.length.toLocaleString()} of ${worldTestState.rumorTotal.toLocaleString()} rumors.</div><div class='worldTestRumorBrowser'><div id='worldTestRumorList' class='worldTestRumorList'>${list}</div><div id='worldTestRumorDetail' class='worldTestRumorDetail'></div></div>`;
       const listBox=document.getElementById('worldTestRumorList');if(listBox)listBox.scrollTop=worldTestState.rumorScrollTop||0;
@@ -3753,13 +3866,19 @@
     }
 
     async function loadWorldTestRumorReceipts() {
-      const id=worldTestState.selectedRumorId;if(!id){worldTestState.rumorReceipts=[];renderWorldTestRumorDetail();return;}
+      const id=worldTestState.selectedRumorId,scope=worldTestScope(),read=++worldTestState.rumorReceiptRead;
+      const historical=worldTestUsesWitnesses();
+      const current=()=>read===worldTestState.rumorReceiptRead && scope===worldTestScope()
+        && id===worldTestState.selectedRumorId && historical===worldTestUsesWitnesses()
+        && (!historical || worldTestState.rumorArchiveOpen);
+      if(!id){worldTestState.rumorReceipts=[];renderWorldTestRumorDetail();return;}
       try {
         const p=worldTestQuery();p.set('subsystem','rumor_subjects');p.set('search',id);p.set('pageSize','200');p.set('page','1');
         const data=await (await fetch('/world-test/details?'+p.toString())).json();
-        worldTestState.rumorReceipts=Array.isArray(data.rows)?data.rows:[];
-      } catch { worldTestState.rumorReceipts=[]; }
-      renderWorldTestRumorDetail();
+        if(!current())return;
+        worldTestState.rumorReceipts=data.ok && worldTestRumorResponseMatches(data,p,historical) && Array.isArray(data.rows)?data.rows:[];
+      } catch { if(current())worldTestState.rumorReceipts=[]; }
+      if(current())renderWorldTestRumorDetail();
     }
 
     function renderWorldTestRumorDetail() {
@@ -3768,12 +3887,13 @@
       if(!row){box.innerHTML=`<div class='hint'>Select a rumor.</div>`;return;}
       const payload=worldTestRumorPayload(row);
       const receipts=worldTestState.rumorReceipts||[];
+      const historical=worldTestUsesWitnesses(),statusLabel=historical?'Recorded status':'Status';
       const occurrenceSchema=!!row.occurrence_id;
       if(occurrenceSchema) {
         const subjectRows=receipts.length?receipts.map(x=>`<div class='worldTestRumorReceipt'><strong>${worldTestEsc(x.subject_id||'unknown subject')}</strong> · ${worldTestEsc(x.tag_id||'untagged')} · ${worldTestEsc(x.status||'unknown')}<br><span class='hint'>role ${worldTestEsc(x.subject_role||'unknown')} · ${worldTestEsc(x.description||'')}</span></div>`).join(''):`<div class='hint'>No subject reputation tags are recorded for this occurrence.</div>`;
         const archetype=payload.archetype||{};
         box.innerHTML=`<p class='worldTestRumorClaim'>${worldTestEsc(worldTestRumorClaim(row))}</p><dl class='worldTestRumorFields'>
-          <dt>Status</dt><dd>${worldTestEsc(row.status||'unknown')}</dd><dt>Archetype</dt><dd>${worldTestEsc(archetype.label||row.archetype_id||'unknown')}</dd>
+          <dt>${statusLabel}</dt><dd>${worldTestEsc(row.status||'unknown')}</dd><dt>Archetype</dt><dd>${worldTestEsc(archetype.label||row.archetype_id||'unknown')}</dd>
           <dt>Archetype details</dt><dd>${worldTestEsc(archetype.description||'')}</dd><dt>Source event</dt><dd>${worldTestEsc(row.source_event_id||'')}</dd>
           <dt>Occurred / expires</dt><dd>${worldTestNum(row.world_day)} / ${worldTestNum(row.expires_day)}</dd>
           <dt>Exposure chance / roll</dt><dd>${worldTestNum(row.exposure_chance)} / ${worldTestNum(row.exposure_roll)}</dd>
@@ -3788,14 +3908,14 @@
       const lifecycle=payload.relationshipLifecycleKind||payload.lifecycleKind||'';
       const betrayals=Array.isArray(payload.betrayals)&&payload.betrayals.length?JSON.stringify(payload.betrayals,null,2):'None recorded';
       box.innerHTML=`<p class='worldTestRumorClaim'>${worldTestEsc(worldTestRumorClaim(row))}</p><dl class='worldTestRumorFields'>
-        <dt>Status</dt><dd>${worldTestEsc(row.status||'unknown')}</dd><dt>Source</dt><dd>${worldTestEsc(worldTestRumorSource(row))}</dd>
+        <dt>${statusLabel}</dt><dd>${worldTestEsc(row.status||'unknown')}</dd><dt>Source</dt><dd>${worldTestEsc(worldTestRumorSource(row))}</dd>
         <dt>Source key</dt><dd>${worldTestEsc(row.source_key||'')}</dd><dt>Source event</dt><dd>${worldTestEsc(row.source_event_id||'')}</dd>
         <dt>Created / expires</dt><dd>${worldTestNum(row.created_day)} / ${worldTestNum(row.expires_day)}</dd>
         <dt>Confidence</dt><dd>${worldTestNum(row.confidence)}</dd><dt>Reliability</dt><dd>${worldTestNum(row.source_reliability)}</dd>
         <dt>Importance</dt><dd>${worldTestNum(row.importance)}</dd><dt>Sentiment</dt><dd>${worldTestEsc(row.sentiment||'neutral')}</dd>
         <dt>Subjects</dt><dd>${worldTestEsc(worldTestRumorListText(row.subject_ids_json))}</dd><dt>Actors</dt><dd>${worldTestEsc(worldTestRumorListText(row.actor_ids_json))}</dd>
         <dt>Original holders</dt><dd>${worldTestEsc(worldTestRumorListText(row.original_holder_ids_json))}</dd>
-        <dt>Current receipts</dt><dd>${acquired.length} acquired/delivered · ${failed.length} failed · ${receipts.length} total</dd>
+        <dt>${historical?'Recorded receipts':'Current receipts'}</dt><dd>${acquired.length} acquired/delivered · ${failed.length} failed · ${receipts.length} total</dd>
         <dt>Lifecycle kind</dt><dd>${worldTestEsc(lifecycle||'Not lifecycle-generated')}</dd><dt>Pair key</dt><dd>${worldTestEsc(payload.pairKey||'')}</dd>
         <dt>Rumor ID</dt><dd>${worldTestEsc(row.rumor_id||'')}</dd><dt>Chain ID</dt><dd>${worldTestEsc(row.chain_id||'')}</dd>
         <dt>Betrayals / effects</dt><dd>${worldTestEsc(betrayals)}</dd></dl><h3>Carrier and delivery receipts</h3>${receiptRows}`;
@@ -3857,7 +3977,8 @@
             `<div class='hint'>Page ${Number(data.page)||1} · ${rows.length} records</div>`+worldTestObjectTable(rows,courtColumns,numbered);
           return;
         }
-        output.innerHTML=`<div class='hint'>Showing ${worldTestState.details.length.toLocaleString()} of ${Number(data.total||0).toLocaleString()} matching records.</div>${worldTestObjectTable(worldTestState.details)}`;
+        const history=data.historical===true?"<p class='hint'>Read-only legacy history. Status values show the recorded state.</p>":'';
+        output.innerHTML=history+`<div class='hint'>Showing ${worldTestState.details.length.toLocaleString()} of ${Number(data.total||0).toLocaleString()} matching records.</div>${worldTestObjectTable(worldTestState.details)}`;
       } catch(e){if(read===worldTestState.detailRead){worldTestState.details=[];output.textContent='Detail query failed: '+e.message;}}
     }
 

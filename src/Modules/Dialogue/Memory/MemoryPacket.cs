@@ -63,6 +63,7 @@ namespace ReignBetaServer
                 retrievalTrace.Dispose();
                 return precise;
             }
+            var namedPublicInquiry = NamedPublicInquirySubjects(npcId, routeContext);
             Dictionary<string, object> retrievalRoute = DialogueService.BuildMemoryRetrievalRoute(settings, topic, routeContext);
             Dictionary<string, object> semanticRetrieval = DialogueService.TrySemanticMemorySearch(campaignId, precisionQuery, retrievalRoute, settings,
                 null, ReadString(routeContext, "timelineId", ""), npcId);
@@ -247,7 +248,8 @@ namespace ReignBetaServer
                 nativeWorldHistory = DialogueService.LoadKnownWorldHistoryForDialogue(connection,
                     ReadString(routeContext, "timelineId", ""), ReadDouble(routeContext, "worldDay", 0d),
                     knowledge, topic, retrievalRoute, semanticRetrieval,
-                    ReadBool(ReadDictionary(routeContext, "identityView"), "knowsIdentity", false));
+                    ReadBool(ReadDictionary(routeContext, "identityView"), "knowsIdentity", false),
+                    namedPublicInquiry);
                 timingPhases["nativeWorldHistoryMs"] = phaseTimer.ElapsedMilliseconds;
                 recentWindow = DialogueService.LoadRecentConversationWindow(connection, DialogueService.PlanMemoryQuery(npcId, playerId, precisionQuery, routeContext),
                     routeContext, knowledge, settings, recentWindowDiagnostics);
@@ -388,8 +390,21 @@ namespace ReignBetaServer
                 : ReadInt(exactHistory, "rawTurnCount", 0) > 0
                     ? Math.Max(1200, Math.Min(Math.Max(1200, tokenBudget - 400), (int)Math.Ceiling(ReadString(exactHistory, "text", "").Length / 4d))) : 600;
             bool deferAllocation = ReadBool(routeContext, "deferContinuityAllocation", false);
-            string nativeHistoryText = DialogueService.FormatKnownWorldHistoryForDialogue(nativeWorldHistory,
-                deferAllocation ? 24000 : Math.Min(2400, Math.Max(800, tokenBudget * 4 / 3)));
+            int nativeHistoryBudget = deferAllocation ? 24000 : Math.Min(2400, Math.Max(800, tokenBudget * 4 / 3));
+            var namedPublicHistory = namedPublicInquiry == null ? new List<Dictionary<string, object>>()
+                : nativeWorldHistory.Where(row => ReadBool(row, "publicWorldNews", false)
+                    && ReadBool(row, "publicDirectRecall", false)).ToList();
+            string nativeHistoryText = DialogueService.FormatKnownWorldHistoryForDialogue(namedPublicHistory.Count == 0
+                ? nativeWorldHistory : nativeWorldHistory.Except(namedPublicHistory).ToList(), nativeHistoryBudget);
+            if (namedPublicHistory.Count > 0)
+            {
+                // Like the precision packet, protect the public sources selected for the named inquiry.
+                string sources = string.Join(",", namedPublicHistory.Select(row => ReadString(row, "event_id", "")));
+                string history = DialogueService.FormatKnownWorldHistoryForDialogue(namedPublicHistory, nativeHistoryBudget);
+                nativeHistoryText = RenderContinuityRecord(sources, "native_confirmed", npcId,
+                    ReadString(routeContext, "timelineId", ""), namedPublicHistory.Max(row => ReadDouble(row, "world_day", 0d)),
+                    92, true, history) + (nativeHistoryText.Length == 0 ? "" : "\n\n" + nativeHistoryText);
+            }
             int nativeReserve = (int)Math.Ceiling(nativeHistoryText.Length / 4d);
             string packet = BuildMemoryPacketText(npcId, playerId, summaries, memories, relationships, obligations, beliefs, comprehension,
                 warnings, retrievalRoute, Math.Max(400, tokenBudget - exactReserve - nativeReserve), deferAllocation);

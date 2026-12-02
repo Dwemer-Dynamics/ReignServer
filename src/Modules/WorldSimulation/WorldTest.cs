@@ -455,6 +455,7 @@ namespace ReignBetaServer
             int page = query.TryGetValue("page", out string pageText) && int.TryParse(pageText, out int parsedPage) ? Math.Max(1, parsedPage) : 1;
             int pageSize = query.TryGetValue("pageSize", out string sizeText) && int.TryParse(sizeText, out int parsedSize) ? Math.Max(10, Math.Min(200, parsedSize)) : 50;
             List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+            string rumorPolicy = null;
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 EnsureWorldTestSchema(connection);
@@ -470,22 +471,23 @@ namespace ReignBetaServer
                 else if (subsystem == "relationship pair")
                     rows.Add(ReadWorldTestRelationshipPair(connection, campaignId, timelineId,
                         query.TryGetValue("pair", out string exactPair) ? exactPair : ""));
-                else if (subsystem == "rumors")
-                    rows = WorldSimulationStore.SelectRumorOccurrences4(connection);
-                else if (subsystem == "rumor subjects")
+                else if (subsystem is "rumors" or "rumor subjects" or "rumor funnel")
                 {
-                    rows = string.IsNullOrWhiteSpace(search)
-                        ? new List<Dictionary<string, object>>()
-                        : WorldSimulationStore.SelectRumorSubjectTags2(connection, new Dictionary<string, object> { ["id"] = search });
-                    search = string.Empty;
-                }
-                else if (subsystem == "rumor funnel")
-                {
-                    rows = WorldSimulationStore.SelectWorldTestChunkCounters3(connection, new Dictionary<string, object>
+                    rumorPolicy = WorldTestRumorPolicy(connection, timelineId);
+                    var scope = new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId };
+                    if (subsystem == "rumors")
+                        rows = WorldSimulationStore.SelectRumorOccurrences4(connection, scope);
+                    else if (subsystem == "rumor funnel")
+                        rows = WorldSimulationStore.SelectWorldTestChunkCounters3(connection, scope);
+                    else
+                    {
+                        if (!string.IsNullOrWhiteSpace(search))
                         {
-                            ["campaign"] = campaignId,
-                            ["timeline"] = timelineId
-                        });
+                            scope["id"] = search;
+                            rows = WorldSimulationStore.SelectRumorSubjectTags2(connection, scope);
+                        }
+                        search = string.Empty;
+                    }
                 }
                 else if (subsystem == "rebellions")
                     rows = LatestNativeArray(connection, campaignId, timelineId, "rebellions", "movements");
@@ -538,12 +540,18 @@ namespace ReignBetaServer
             if (!string.IsNullOrWhiteSpace(type))
                 filtered = filtered.Where(x => ReadFirstString(x, "kind", "command", "action_type", "event_type", "polarity", "channel", "tag_a_to_b", "source").IndexOf(type, StringComparison.OrdinalIgnoreCase) >= 0);
             List<Dictionary<string, object>> all = filtered.ToList();
-            return new Dictionary<string, object>
+            var response = new Dictionary<string, object>
             {
                 ["ok"] = true, ["campaignId"] = campaignId, ["timelineId"] = timelineId, ["subsystem"] = subsystem,
                 ["page"] = page, ["pageSize"] = pageSize, ["total"] = all.Count,
                 ["rows"] = all.Skip((page - 1) * pageSize).Take(pageSize).ToList()
             };
+            if (rumorPolicy != null)
+            {
+                response["policy"] = rumorPolicy;
+                response["historical"] = rumorPolicy == "witnessed";
+            }
+            return response;
         }
 
         private static Dictionary<string, object> ReadWorldTestRelationshipPair(
@@ -684,9 +692,12 @@ namespace ReignBetaServer
                 Dictionary<string, object> manifest =
                     TryParseJsonObject(ReadString(manifestRow, "manifest_json", "{}"))
                     ?? new Dictionary<string, object>();
+                string rumorPolicy = WorldTestRumorPolicy(connection, timelineId);
+                bool witnessedPolicy = rumorPolicy == "witnessed";
+                double rumorEvidenceDay = ReadWorldTestRumorEvidenceDay(connection, campaignId, timelineId, rumorPolicy);
                 double nativeHeartbeatDay = ReadDouble(latestHeartbeat, "world_day", -1d);
                 double latestDay = Math.Max(nativeHeartbeatDay,
-                    LatestKnownWorldDay(connection, campaignId, timelineId));
+                    LatestKnownWorldDay(connection, campaignId, timelineId, rumorEvidenceDay));
                 if (latestDay < 0d) latestDay = 0d;
                 double firstObservedDay = ReadDouble(firstHeartbeat, "world_day", latestDay);
                 double elapsedObservedDays = Math.Max(0d, latestDay - firstObservedDay);
@@ -707,24 +718,12 @@ namespace ReignBetaServer
                 Dictionary<string, object> diplomacy = BuildWorldTestDiplomacy(
                     connection, campaignId, timelineId, latestDay,
                     elapsedObservedDays, nativePayload);
-                Dictionary<string, object> rumors = BuildWorldTestRumors(
-                    connection, campaignId, timelineId, latestDay);
-                if (TableExists(connection, "witness_incidents"))
-                {
-                    double to = Math.Min(latestDay, toDay);
-                    double from = Math.Clamp(fromDay, to - 30, to);
-                    var p = new Dictionary<string, object> { ["timeline"] = timelineId, ["from"] = from, ["to"] = to,
-                        ["observer"] = "", ["result"] = "", ["offset"] = 0, ["limit"] = 6 };
-                    var witnessed = ReputationStore.ReadWitnessTotals(connection, p);
-                    witnessed["recent"] = ReputationStore.RecentWitnessIncidents(connection, p);
-                    witnessed["fromDay"] = from; witnessed["toDay"] = to;
-                    if (TableExists(connection,"court_attention_rolls")) witnessed["court"] = RelationshipsStore.ReadCourtRuleTotals(connection,p);
-                    if (TableExists(connection,"witness_spy_orders")) witnessed["intelligence"]=SpymasterStore.WitnessOfficeCounts(connection,p);
-                    rumors["witnessed"] = witnessed;
-                }
+                Dictionary<string, object> rumors = BuildWorldTestRumorOverview(
+                    connection, campaignId, timelineId, rumorPolicy, latestDay, rumorEvidenceDay, fromDay, toDay);
                 Dictionary<string, object> rebellions = BuildWorldTestRebellions(connection, campaignId, timelineId, latestDay);
                 Dictionary<string, object> warEconomy = BuildWorldTestWarEconomy(nativePayload, latestDay);
-                Dictionary<string, object> pipeline = BuildWorldTestPipeline(connection, campaignId, timelineId, latestDay, nativePayload);
+                Dictionary<string, object> pipeline = BuildWorldTestPipeline(connection, campaignId, timelineId, latestDay,
+                    nativePayload, witnessedPolicy, rumorEvidenceDay);
                 List<Dictionary<string, object>> systems = new[] { relationships, kingdomLeaders, politicalPressures, clanConflicts, diplomacy, rumors, rebellions, warEconomy, pipeline }.ToList();
                 string overall = WorstWorldTestStatus(systems.Select(x => ReadString(x, "status", "insufficient_data")));
                 List<Dictionary<string, object>> trends = WorldSimulationStore.SelectWorldTestDailyRollups3(connection, Math.Max(10, Math.Min(500, limit)).ToString(CultureInfo.InvariantCulture),                    new Dictionary<string, object> { ["timeline"] = timelineId, ["from"] = fromDay, ["to"] = toDay });
@@ -786,6 +785,53 @@ namespace ReignBetaServer
                     ["sourceLedgers"] = new[] { "PostgreSQL Reign campaign schema", "political pressure incident/action/activity ledgers", "diplomacy/event-queue.json", "actions/action-queue.json", "native daily heartbeat" }
                 };
             }
+        }
+
+        private static string WorldTestRumorPolicy(ReignDbConnection connection, string timelineId) =>
+            TableExists(connection, "witness_policy_markers") && ReputationStore.WitnessPolicyActive(connection, timelineId)
+                ? "witnessed" : "legacy";
+
+        private static double ReadWorldTestRumorEvidenceDay(ReignDbConnection connection, string campaignId, string timelineId, string policy)
+        {
+            var rows = policy == "witnessed"
+                ? WorldSimulationStore.SelectLatestWorldTestWitnessEvidence(connection, timelineId)
+                : WorldSimulationStore.SelectRumorOccurrences3(connection,
+                    new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId });
+            return ReadDouble(rows.FirstOrDefault(), "day", -1d);
+        }
+
+        private static Dictionary<string, object> BuildWorldTestRumorOverview(ReignDbConnection connection,
+            string campaignId, string timelineId, string policy, double latestDay, double evidenceDay, double fromDay, double toDay)
+        {
+            var overview = policy == "witnessed"
+                ? new Dictionary<string, object>
+                {
+                    ["name"] = "Witnessed reputation",
+                    ["status"] = evidenceDay >= 0 ? "healthy" : "insufficient_data",
+                    ["latestSuccessfulDay"] = evidenceDay,
+                    ["anomalies"] = Array.Empty<string>()
+                }
+                : BuildWorldTestRumors(connection, campaignId, timelineId, latestDay);
+            overview["policy"] = policy;
+            if (!TableExists(connection, "witness_incidents")) return overview;
+
+            double to = Math.Min(latestDay, toDay);
+            double from = Math.Clamp(fromDay, to - 30, to);
+            var scope = new Dictionary<string, object>
+            {
+                ["timeline"] = timelineId, ["from"] = from, ["to"] = to,
+                ["observer"] = "", ["result"] = "", ["offset"] = 0, ["limit"] = 6
+            };
+            var evidence = ReputationStore.ReadWitnessTotals(connection, scope);
+            evidence["recent"] = ReputationStore.RecentWitnessIncidents(connection, scope);
+            evidence["fromDay"] = from;
+            evidence["toDay"] = to;
+            if (TableExists(connection, "court_attention_rolls"))
+                evidence["court"] = RelationshipsStore.ReadCourtRuleTotals(connection, scope);
+            if (TableExists(connection, "witness_spy_orders"))
+                evidence["intelligence"] = SpymasterStore.WitnessOfficeCounts(connection, scope);
+            overview["witnessed"] = evidence;
+            return overview;
         }
     }
 }

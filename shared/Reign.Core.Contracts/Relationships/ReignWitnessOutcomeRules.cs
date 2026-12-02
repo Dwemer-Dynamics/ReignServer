@@ -6,6 +6,21 @@ namespace Reign.Core.Contracts.Relationships
     {
         public const string Schema = "reign-witness-outcome-v1";
 
+        public const string FalseChargeTemplate = "grave-false-accusation";
+        public const string SignedChargeEvidence = "signed_charge_and_admission";
+        public const string SignedChargeOutcome = "witness_court_signed_false_charge";
+
+        public static string SignedChargeExcerpt(string claimantName) =>
+            "I knew my accusation against " + claimantName + " was false before I filed it.";
+
+        public static string SignedChargeEntry(string accuserName, string claimantName) =>
+            "The original sworn complaint against " + claimantName + " bears " + accuserName
+            + "'s seal. A later dated admission under the same seal reads, \"" + SignedChargeExcerpt(claimantName) + "\"";
+
+        public static string SignedChargeFinding(string accuserName, string claimantName) =>
+            "The court ruled that " + accuserName + " knowingly filed a false charge against " + claimantName + ". "
+            + SignedChargeEntry(accuserName,claimantName);
+
         public static string BreachedAgreement(string kind) => kind switch
         {
             "trade_agreement" or "trade" => "witness_trade_breach",
@@ -25,6 +40,7 @@ namespace Reign.Core.Contracts.Relationships
                 case "witness_repeated_visits" when source?.StartsWith("house_visit|",StringComparison.Ordinal) == true: return ("repeated_house_visit",-4);
                 case "witness_obligation_visits" when source?.StartsWith("house_visit|",StringComparison.Ordinal) == true: return ("broken_personal_obligation",-18);
                 case "witness_court_accusation" when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("public_accusation",0);
+                case SignedChargeOutcome when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("false_accusation",-18);
                 case "witness_court_murder" when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("confirmed_murder",-60);
                 case "witness_court_treason" when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("treason",-60);
                 case "witness_court_abuse" when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("abuse_of_office",-36);

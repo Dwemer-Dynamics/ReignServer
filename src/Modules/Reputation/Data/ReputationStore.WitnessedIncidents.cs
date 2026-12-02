@@ -148,7 +148,7 @@ SELECT $child,owner,through_seq FROM visible WHERE through_seq>0 ON CONFLICT DO 
 ON CONFLICT(timeline_id) DO UPDATE SET head=witness_streams.head+1 RETURNING head;", p).Single()["head"]);
 
         internal static Dictionary<string, object> FindWitnessSource(ReignDbConnection c, Dictionary<string, object> p) =>
-            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.incident_no,i.conduct,i.subject_id FROM witness_incidents i
+            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT i.incident_no,i.conduct,i.subject_id,i.base_delta FROM witness_incidents i
 JOIN visible v ON v.owner=i.timeline_id AND v.through_seq>=i.seq
 WHERE i.source_kind=$sourceKind AND i.source_key=$sourceKey LIMIT 1;", p).FirstOrDefault();
 
@@ -272,15 +272,17 @@ AND ($result='' OR COALESCE(payload->>'status',payload->>'outcome','')=$result)
 ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
 
         internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p,
-            bool forConversation = false) =>
-            ReignDatabase.QuerySql(c, WitnessScope + @", known AS (
+            bool forConversation = false)
+        {
+            var rows = ReignDatabase.QuerySql(c, WitnessScope + @", known AS (
 SELECT DISTINCT ON (k.incident_no) k.incident_no,k.version,k.evidence AS learned_evidence,k.route,k.world_time AS learned_day,k.protective_silence FROM witness_knowledge k
 JOIN visible vis ON vis.owner=k.timeline_id AND vis.through_seq>=k.seq
 JOIN witness_incidents source ON source.incident_no=k.incident_no
 WHERE k.observer_id=$observer AND k.world_time<=$to
 AND ($subject='' OR source.subject_id=$subject OR source.second_subject=$subject)
 ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), accounts AS (
-SELECT i.incident_no,i.source_kind,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
+SELECT i.incident_no,i.source_kind,i.source_key,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,
+ i.base_delta AS original_base,i.summary AS original_summary,i.evidence AS original_evidence,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
 FROM known k JOIN witness_incidents i ON i.incident_no=k.incident_no
 JOIN witness_versions z ON z.incident_no=k.incident_no AND z.version=k.version
 JOIN visible v ON v.owner=z.timeline_id AND v.through_seq>=z.seq "
@@ -293,6 +295,96 @@ JOIN visible v ON v.owner=z.timeline_id AND v.through_seq>=z.seq "
  FROM scored s)
 SELECT * FROM ranked ORDER BY relevance DESC, within_kind, learned_day DESC, incident_no DESC LIMIT $limit;"
                     : ") SELECT * FROM accounts ORDER BY learned_day DESC,incident_no DESC LIMIT $limit;"), p);
+            ReadHistoricalNobleJudgments(c,rows);
+            return rows;
+        }
+
+        // Old ordinary court records conflated the documented winner's case with misconduct.
+        // Keep their numbers, learned versions and completed orders. Only this retired producer's
+        // original court finding has this matter key, conduct, base, subject-author and source text.
+        internal static void ReadHistoricalNobleJudgments(ReignDbConnection c, List<Dictionary<string,object>> rows)
+        {
+            var candidates = new Dictionary<long,(string Code,string Name)>();
+            foreach (var row in rows)
+            {
+                string subject = ReadString(row,"subject_id",""), key = ReadString(row,"source_key","");
+                if (ReadString(row,"source_kind","") != "public_court_record" || subject.Length == 0
+                    || ReadString(row,"author_id","") != subject || ReadString(row,"second_subject","") != ""
+                    || !key.StartsWith("noble_judgment|noble_matter_",StringComparison.Ordinal)) continue;
+                string[] parts = key.Split('|');
+                if (parts.Length != 3 || parts[2] != subject || !Guid.TryParseExact(parts[1].Substring("noble_matter_".Length),"N",out var matter)
+                    || matter == Guid.Empty || parts[1] != "noble_matter_" + matter.ToString("N")) continue;
+                string text = ReadString(row,"original_summary","");
+                var (code, name) = LegacyCourtClaim(ReadString(row,"conduct",""),ReadInt(row,"original_base",0),text);
+                string expectedEvidence = code == "witness_court_accusation" ? "allegation" : "authoritative";
+                if (code.Length > 0 && ReadString(row,"original_evidence","") == expectedEvidence)
+                    candidates[ReadLong(row,"incident_no",0)] = (code,name);
+            }
+            if (candidates.Count == 0) return;
+            // When history exists, a different or independently documented source wins over the old
+            // surface signature. A pruned receipt leaves only that precisely identifiable ruling.
+            if (WorldSimulationService.TableExists(c,"world_history_events"))
+            {
+                var events = ReignDatabase.QuerySql(c,@"SELECT i.incident_no,e.source,e.event_type,e.phase,e.is_complete,
+ e.timeline_id=i.timeline_id AND e.correlation_id=i.source_key AND e.summary=i.summary AS linked,
+ CAST(e.payload_json AS jsonb)->>'archetypeId' AS archetype,
+ CAST(e.payload_json AS jsonb)->>'subjectId'=i.subject_id AND
+  CAST(e.payload_json AS jsonb)->>'sourceEventId'=i.source_key AND
+  CAST(e.payload_json AS jsonb)->>'publicMatterId'=split_part(i.source_key,'|',2) AND
+  CAST(e.payload_json AS jsonb)#>>'{witnessOutcome,access}'='official_result' AND
+  CAST(e.payload_json AS jsonb)->>'publicFindingEvidence'=CASE WHEN i.conduct='public_accusation' THEN '' ELSE 'authoritative' END AND
+  NOT jsonb_exists(CAST(e.payload_json AS jsonb),'publicSignedCharge') AS old_packet
+FROM witness_incidents i JOIN world_history_events e ON e.event_id=i.source_receipt
+WHERE i.incident_no IN (SELECT CAST(value AS bigint) FROM jsonb_array_elements_text(CAST($ids AS jsonb)));",
+                    new() { ["ids"]=Json.Serialize(candidates.Keys.ToArray()) });
+                foreach (var source in events)
+                {
+                    long number = ReadLong(source,"incident_no",0);
+                    if (ReadString(source,"source","") != "reign_social" || ReadString(source,"event_type","") != "social_outcome"
+                        || ReadString(source,"phase","") != "completed" || ReadInt(source,"is_complete",0) != 1
+                        || !ReadBool(source,"linked",false) || !ReadBool(source,"old_packet",false)
+                        || ReadString(source,"archetype","") != candidates[number].Code) candidates.Remove(number);
+                }
+            }
+            foreach (var row in rows)
+            {
+                if (!candidates.TryGetValue(ReadLong(row,"incident_no",0),out var old)) continue;
+                row["historical_noble_judgment"] = true;
+                row["author_id"] = "";
+                string ruling = "An earlier court record lists " + old.Name + " in connection with a ruling. It supplies no independent proof of misconduct.";
+                string reason = ReadString(row,"reason","");
+                row["summary"] = reason switch {
+                    "embellished" => "A later telling alleged more serious misconduct. " + ruling,
+                    "mitigated" => "The office challenged further circulation. " + ruling,
+                    "correction" => "The court withdrew its earlier ruling. " + ruling,
+                    "retracted" or "disproved" => "The earlier report was withdrawn or disproved. " + ruling,
+                    _ => ruling };
+            }
+        }
+
+        private static (string Code,string Name) LegacyCourtClaim(string conduct, int originalBase, string original)
+        {
+            var (code,charge) = (conduct,originalBase) switch {
+                ("treason",-60) => ("witness_court_treason","treason"),
+                ("abuse_of_office",-36) => ("witness_court_abuse","abuse of office"),
+                ("false_accusation",-36) => ("witness_court_deception","a damaging false accusation"),
+                _ => ("","") };
+            if (code.Length > 0)
+            {
+                string prefix = "The court heard public evidence of " + charge + " by ";
+                if (original.StartsWith(prefix,StringComparison.Ordinal) && original.EndsWith(".",StringComparison.Ordinal)
+                    && original.Length > prefix.Length + 1) return (code,original.Substring(prefix.Length,original.Length-prefix.Length-1));
+            }
+            const string named = "The court publicly named ";
+            if (conduct == "public_accusation" && originalBase == 0 && original.StartsWith(named,StringComparison.Ordinal))
+                foreach (string previous in new[] { "treason", "abuse of office", "a damaging false accusation" })
+                {
+                    string suffix = " in its ruling on " + previous + ".";
+                    if (original.EndsWith(suffix,StringComparison.Ordinal) && original.Length > named.Length + suffix.Length)
+                        return ("witness_court_accusation",original.Substring(named.Length,original.Length-named.Length-suffix.Length));
+                }
+            return ("","");
+        }
 
         // Operator profile only. Conversation and memory readers never call the old archive.
         internal static List<Dictionary<string,object>> ArchivedSubjectHistory(ReignDbConnection c,
