@@ -35,7 +35,10 @@ namespace ReignBetaServer
                 {
                     calls++;
                     captured = string.Join("\n", ReadDictionaryList(input, "messages").Select(m => ReadString(m, "content", "")));
-                    return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", "I remember your choice of the old mill.",
+                    string reply = "I remember your choice of the old mill.";
+                    if (ReadString(input, "requestType", "") == "royal_council_advice")
+                        reply += " We can walk past the orchard and see the wheel from the hill.";
+                    return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", reply,
                         "emotion", "curious", "intent", "answer",
                         "memorySummary", "Invented permanent trait MUST-NOT-BE-STORED")));
                 }
@@ -70,11 +73,22 @@ namespace ReignBetaServer
                 council["presentAdvisorIds"] = new[] { "npc", "listener" };
                 council["transcript"] = new[] { TestDict("role", "npc", "speaker", "Other", "speakerHeroStringId", "other",
                     "text", "*She secretly remembers PRIVATE-MARRIAGE-902.* The orchard is east.") };
-                var councilReply = CourtService.RoyalCouncilRespond(council, settings, Writer);
+                var councilSettings = new Dictionary<string, object>(settings) { ["npcReplyMaxCharacters"] = 40 };
+                var councilReply = CourtService.RoyalCouncilRespond(council, councilSettings, Writer);
                 Check("council_uses_shared_recall_without_hidden_or_unauthorized_packet", ReadBool(councilReply, "ok", false)
                     && captured.Contains("The old mill beside the orchard is my choice.")
                     && !captured.Contains("PRIVATE-MARRIAGE-902") && !captured.Contains("UNAUTHORIZED-TREASURY-901")
                     && captured.Contains("current authoritative facts and terms remain controlling") && SourceCount("royal_council") == 2);
+                Check("council_enforces_configured_length_after_provider",
+                    captured.Contains("at most 40 characters")
+                    && ReadString(councilReply, "reply", "") == "I remember your choice of the old mill."
+                    && ReadString(councilReply, "routedRole", "") == "war");
+                int afterCouncil = calls;
+                councilSettings["npcReplyMaxCharacters"] = 12;
+                var councilReplay = CourtService.RoyalCouncilRespond(council, councilSettings, Writer);
+                Check("council_replay_preserves_previously_delivered_reply",
+                    ReadString(councilReplay, "reply", "") == ReadString(councilReply, "reply", "")
+                    && calls == afterCouncil && SourceCount("royal_council") == 2);
 
                 var child = Payload("child_1");
                 child["speaker"] = TestDict("heroStringId", "child", "name", "Pip", "age", 8d);

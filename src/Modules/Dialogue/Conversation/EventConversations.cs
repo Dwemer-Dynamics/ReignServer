@@ -302,6 +302,7 @@ namespace ReignBetaServer
             string playerName = ReadString(payload, "playerName", "Player");
             string sceneContext = ReadString(payload, "sceneContext", "");
             Dictionary<string, object> settings = SettingsService.LoadSettings();
+            int replyCharacterLimit = SettingsService.ReadNpcReplyMaxCharacters(settings);
             int canonicalTranscriptLimit = Math.Max(2, Math.Min(100, ReadInt(settings, "recentRawConversationTurns", 30)));
             List<Dictionary<string, object>> eventLines = partyChatRequest
                 ? BuildPartyChatPromptTranscript(payload, playerText)
@@ -378,7 +379,8 @@ namespace ReignBetaServer
             {
                 if (LlmProviderService.ActiveCodexConversationScope.Value != null) payload["codexParallelPreparation"] = new Dictionary<string, object>
                 { ["consistentSnapshot"] = true, ["characterInitialized"] = true, ["requiredStateUpdatesComplete"] = true };
-                promptEnvelope = DialogueService.BuildEventPromptEnvelope(campaignId, eventId, heroId, heroName, promptPlayerName, playerName, promptTurnText, sceneContext, payload, profile, characteristics, state, relationships, summary, eventLines, selectedContextPulls, contextBundles, compactActionCatalog, identityView);
+                promptEnvelope = DialogueService.BuildEventPromptEnvelope(campaignId, eventId, heroId, heroName, promptPlayerName, playerName, promptTurnText, sceneContext, payload, profile, characteristics, state, relationships, summary, eventLines, selectedContextPulls, contextBundles, compactActionCatalog, identityView,
+                    replyCharacterLimit: replyCharacterLimit);
                 promptTrace.Set("promptChars", promptEnvelope.TotalChars);
             }
             Dictionary<string, object> motiveDecision = ReadDictionary(promptEnvelope.Diagnostics, "motiveDecision") ?? new Dictionary<string, object>();
@@ -615,7 +617,8 @@ namespace ReignBetaServer
             }
             reply = WorldSimulationService.FinalizeDialogueActionOutcome(reply, payload, profile, queuedEventActions, eventActionErrors);
             reply = DialogueService.RenderGroundedSceneHeading(payload, heroId, parsed, reply, out string displayPrefix);
-            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply))
+            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply,
+                    replyCharacterLimit, displayPrefix))
             {
                 agencyVisibleFailure = true;
                 memoryWrites.Clear(); beliefWrites.Clear(); comprehensionWrites.Clear(); relationshipAssessments.Clear();
