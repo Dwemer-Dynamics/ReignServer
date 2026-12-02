@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace ReignBetaServer
@@ -14,8 +15,13 @@ namespace ReignBetaServer
             const string absence = "Rhagaea — you have no report to share.";
             string attributed = "Heard report (said by this person) — " + report;
             string aside = "*I whisper to Doran* " + question + " *I face the group* " + publicWords;
-            var informed = TestDict("heroStringId", observer, "name", "Mira");
-            var uninformed = TestDict("heroStringId", outsider, "name", "Doran");
+            var informed = NativeSpeaker(observer, "Mira");
+            var uninformed = NativeSpeaker(outsider, "Doran");
+            var speakers = new[] { informed, uninformed };
+            var directories = speakers.Select(s => CampaignFileService.CharacterDirectory(campaign,
+                CampaignFileService.CharacterIdFrom(s))).ToArray();
+            if (directories.Any(Directory.Exists))
+                throw new InvalidOperationException("The named inquiry fixture requires fresh speaker directories.");
             var priorSettings = LlmProviderService.CodexPerformanceSettings.Value;
             var settings = new Dictionary<string, object>(SettingsService.LoadSettings())
             {
@@ -24,6 +30,11 @@ namespace ReignBetaServer
             LlmProviderService.CodexPerformanceSettings.Value = settings;
             try
             {
+                var sync = CharactersService.PoliticalProfilesSync(TestDict("campaignId", campaign,
+                    "timelineId", timeline, "worldDay", 104d, "heroes", speakers));
+                if (!ReadBool(sync, "ok", false) || ReadDictionaryList(sync, "profiles").Count != speakers.Length)
+                    throw new InvalidOperationException("Both named inquiry speakers need their native political profiles.");
+
                 foreach (bool group in new[] { false, true })
                 {
                     var knows = Writer(observer, question, group);
@@ -48,7 +59,22 @@ namespace ReignBetaServer
                     TestDict("bystanderBudgeted", bystander.Budgeted, "recipientBudgeted", recipient.Budgeted,
                         "bystanderLatest", bystander.Latest, "recipientLatest", recipient.Latest));
             }
-            finally { LlmProviderService.CodexPerformanceSettings.Value = priorSettings; }
+            finally
+            {
+                LlmProviderService.CodexPerformanceSettings.Value = priorSettings;
+                foreach (string directory in directories)
+                    if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+
+            Dictionary<string, object> NativeSpeaker(string id, string name)
+            {
+                var profile = PromptParityProfile();
+                profile["heroStringId"] = id;
+                profile["name"] = name;
+                profile["campaignId"] = campaign;
+                profile["politicalTimelineId"] = timeline;
+                return profile;
+            }
 
             (string Reference, string Latest, string All, bool Budgeted) Writer(string hero, string input, bool group)
             {
@@ -67,9 +93,6 @@ namespace ReignBetaServer
                     RelationshipsService.BuildNpcRelationshipPromptContext(campaign, hero, payload);
 
                 var lines = new List<Dictionary<string, object>>();
-                var profile = PromptParityProfile();
-                profile["heroStringId"] = hero;
-                profile["name"] = name;
                 var empty = TestDict();
                 const string scene = "A quiet market courtyard.";
                 string archive = RenderContinuityRecord(archiveId, "reported_exchange", hero, "older", 1d,
@@ -78,10 +101,10 @@ namespace ReignBetaServer
                 // comes from this speaker's actual campaign rows through the production reader.
                 var envelope = group
                     ? BuildEventPromptEnvelope(campaign, "inquiry_event", hero, name, "Traveler", "Traveler", words,
-                        scene, payload, profile, PromptParityCharacteristics(), PromptParityState(), empty, empty,
+                        scene, payload, speaker, PromptParityCharacteristics(), PromptParityState(), empty, empty,
                         lines, lines, lines, lines, PromptParityIdentity(), archive, "")
                     : BuildDialoguePromptEnvelope(campaign, hero, name, "Traveler", "Traveler", words,
-                        scene, profile, PromptParityCharacteristics(), PromptParityState(), empty, empty,
+                        scene, speaker, PromptParityCharacteristics(), PromptParityState(), empty, empty,
                         lines, lines, lines, lines, PromptParityIdentity(), payload, archive, "");
                 var request = BuildConversationGenerationRequest(settings, envelope, campaign, "inquiry_writer", hero,
                     words, group, group ? "inquiry_event" : "");
@@ -95,7 +118,8 @@ namespace ReignBetaServer
                 bool budgeted = evicted && !wireText.Contains(archiveId)
                     && ReadBool(ReadDictionary(envelope.Diagnostics, "continuityPreflight"), "requiredSourceCoverageComplete", false);
                 return (contents.SingleOrDefault(s => s.StartsWith("REFERENCE CONTEXT —", StringComparison.Ordinal)) ?? "",
-                    contents.LastOrDefault() ?? "", wireText, budgeted);
+                    contents.SingleOrDefault(s => s.StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal)) ?? "",
+                    wireText, budgeted);
             }
         }
     }
