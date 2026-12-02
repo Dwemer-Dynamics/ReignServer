@@ -12,6 +12,11 @@ namespace ReignBetaServer
         private static bool IsWitnessRollbackPoint(Dictionary<string, object> point) =>
             ReadInt(ReadDictionary(point, WitnessRollbackKey), "version", 0) == 1;
 
+        private static string WitnessRollbackReceipt(string campaign, string timeline, string pointId,
+            string physicalPointId, string databaseToken, string nativeSha256) =>
+            DialogueService.PromptHash(string.Join("|", "witness.v1", campaign, timeline, pointId, physicalPointId,
+                databaseToken, nativeSha256.ToLowerInvariant()));
+
         private static void CaptureWitnessPolicyBoundary(string campaign, Dictionary<string, object> point, Dictionary<string, object> request)
         {
             var offered = ReadDictionary(request, "witnessPolicyBoundary");
@@ -121,7 +126,7 @@ namespace ReignBetaServer
             string hash = ReadString(copy,"sha256","");
             if (ReadString(copy,"savePointId","") != id || ReadString(copy,"campaignId","") != campaign || ReadLong(copy,"bytes",0) <= 0
                 || hash.Length != 64 || !hash.All(Uri.IsHexDigit)) return State("native_copy_unverified");
-            string receipt = DialogueService.PromptHash(string.Join("|","witness.v1",campaign,timeline,id,physical,token,hash.ToLowerInvariant()));
+            string receipt = WitnessRollbackReceipt(campaign, timeline, id, physical, token, hash);
             if (pin == null) return State("reservation_required");
             string existingReceipt = ReadString(pin,"receipt","");
             if (existingReceipt.Length != 0 && existingReceipt != receipt) return State("rollback_changed");

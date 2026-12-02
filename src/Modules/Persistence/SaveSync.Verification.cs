@@ -2109,8 +2109,91 @@ namespace ReignBetaServer
                 add("guarded_checkpoint_slot_exposes_duplicate_occupancy",
                     ReadInt(ambiguous, "registrationCount", -1) == 2 && !ambiguous.ContainsKey("point"),
                     "An ambiguous slot exposes its occupancy count and cannot stand in for one exact owned point.");
+                VerifyWitnessRollbackSlotOwnership(campaignId, siblingId, slot, original, archivedPoint, add);
             }
             finally { WriteSaveSyncLedger(campaignId, original); }
+        }
+
+        private static void VerifyWitnessRollbackSlotOwnership(string campaign, string sibling, string slot,
+            Dictionary<string, object> original, Dictionary<string, object> stored, Action<string, bool, string> add)
+        {
+            string oldHash = new string('a', 64), liveHash = new string('b', 64);
+            string oldId = Guid.NewGuid().ToString("N"), liveId = Guid.NewGuid().ToString("N");
+            string physical = SaveSyncPostgreSqlSnapshotPointId(stored);
+            string token = ReignPostgreSqlStorage.SnapshotStateToken(campaign, physical);
+            Dictionary<string, object> MakePoint(string id, string hash)
+            {
+                var point = new Dictionary<string, object>(stored)
+                {
+                    ["campaignId"] = campaign, ["savePointId"] = id, ["postgresqlSnapshotPointId"] = physical,
+                    ["worldHistorySequence"] = 7L, ["worldHistoryHeadEventId"] = "event-" + id
+                };
+                var receipt = WitnessRollbackReceipt(campaign, ReadString(point, "timelineId", ""), id, physical, token, hash);
+                point[WitnessRollbackKey] = TestDict("version", 1, "stage", "active", "receipt", receipt,
+                    "physicalPointId", physical, "databaseStateToken", token, "nativeSha256", hash, "nativeBytes", 1024);
+                return point;
+            }
+            void Store(params Dictionary<string, object>[] points) =>
+                WriteSaveSyncLedger(campaign, new Dictionary<string, object>(original) { ["points"] = points.ToList() });
+            Dictionary<string, object> Lookup(string id = null, string sha = null, string owner = null)
+            {
+                var query = new Dictionary<string, string> { ["campaignId"] = owner ?? campaign, ["checkpointSlot"] = slot };
+                if (id != null) query["observedSavePointId"] = id;
+                if (sha != null) query["observedNativeSha256"] = sha;
+                return SaveSyncStatusRequestApi(query);
+            }
+            var earlier = MakePoint(oldId, oldHash);
+            var current = MakePoint(liveId, liveHash);
+            Store(earlier, current);
+            string before = Json.Serialize(ReadSaveSyncLedger(campaign));
+            var ordinary = Lookup();
+            var observed = Lookup(liveId, liveHash.ToUpperInvariant());
+            var otherFile = Lookup(oldId, oldHash);
+            add("witness_checkpoint_slot_observes_native_bytes_and_keeps_both_rollbacks",
+                ReadInt(ordinary, "registrationCount", 0) == 2 && !ordinary.ContainsKey("point")
+                && ReadInt(observed, "registrationCount", 0) == 2 && ReadInt(observed, "nativeOwnerCount", 0) == 1
+                && ReadInt(observed, "detachedRollbackCount", 0) == 1
+                && ReadInt(observed, "registrationUniqueStateCount", -1) == ReadInt(ordinary, "registrationUniqueStateCount", -2)
+                && ReadString(ReadDictionary(observed, "point"), "savePointId", "") == liveId
+                && ReadString(ReadDictionary(otherFile, "point"), "savePointId", "") == oldId
+                && ReadString(ReadDictionary(observed, "point"), "worldHistoryHeadEventId", "") == "event-" + liveId
+                && ReadString(ReadDictionary(otherFile, "point"), "worldHistoryHeadEventId", "") == "event-" + oldId
+                && Json.Serialize(ReadSaveSyncLedger(campaign)) == before,
+                "The observed native header and bytes identify either file while both retained point IDs and capacity stay intact.");
+            var foreign = Lookup(liveId, liveHash, sibling);
+            add("witness_checkpoint_slot_keeps_foreign_and_inconsistent_observations_unresolved",
+                ReadBool(foreign, "foreignRegistration", false) && !foreign.ContainsKey("nativeOwnerCount")
+                && !Lookup(liveId, oldHash).ContainsKey("point") && !Lookup(Guid.NewGuid().ToString("N"), liveHash).ContainsKey("point")
+                && !Lookup(liveId, "short").ContainsKey("point") && !Lookup(liveId).ContainsKey("point"),
+                "A foreign slot, mismatched digest, incomplete observation or unknown point cannot resolve multiple registrations.");
+            bool unresolved = true;
+            foreach (var stage in new[] { "awaiting_native_copy", "prepared" })
+            {
+                var pending = MakePoint(oldId, oldHash);
+                ((Dictionary<string, object>)pending[WitnessRollbackKey])["stage"] = stage;
+                Store(pending, current);
+                unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            }
+            var unbound = MakePoint(oldId, oldHash);
+            ((Dictionary<string, object>)unbound[WitnessRollbackKey])["receipt"] = new string('c', 64);
+            Store(unbound, current);
+            unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            Store(MakePoint(oldId, liveHash), current);
+            unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            var unpinned = new Dictionary<string, object>(earlier);
+            unpinned.Remove(WitnessRollbackKey);
+            Store(unpinned, current);
+            add("witness_checkpoint_slot_requires_every_other_record_to_be_a_distinct_completed_copy",
+                unresolved && !Lookup(liveId, liveHash).ContainsKey("point"),
+                "An ordinary duplicate, incomplete copy, changed receipt or duplicate native digest preserves ambiguity.");
+            current.Remove(WitnessRollbackKey);
+            var second = MakePoint(Guid.NewGuid().ToString("N"), new string('d', 64));
+            Store(earlier, second, current);
+            var afterConversion = Lookup(liveId, liveHash);
+            add("witness_checkpoint_slot_observes_later_ordinary_save_beside_two_rollbacks",
+                ReadInt(afterConversion, "registrationCount", 0) == 3 && ReadInt(afterConversion, "detachedRollbackCount", 0) == 2
+                && ReadString(ReadDictionary(afterConversion, "point"), "savePointId", "") == liveId,
+                "A subsequent ordinary Current remains addressable after both rollback slots have been filled.");
         }
 
         private static void PrepareSaveSyncTestCampaign(string campaignId, string marker)

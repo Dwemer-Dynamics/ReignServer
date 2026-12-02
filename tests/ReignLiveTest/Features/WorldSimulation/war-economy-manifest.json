@@ -1,6 +1,6 @@
 {
   "schema": "reign-war-economy-manifest-v2",
-  "version": 29,
+  "version": 30,
   "tool": "reign_start_war_economy_test",
   "operation": "world_economy_test",
   "modelRoutes": [
@@ -61,6 +61,7 @@
     "relief_probe",
     "funding_probe",
     "market_food_probe",
+    "market_opinion_probe",
     "household_probe",
     "raid_food_probe",
     "raid_partial_setup",
@@ -378,6 +379,13 @@
     "evidence": "accounting.householdStipends plus household_stipend_probe with exact clan and home; full Current restore",
     "receiptRecentLimit": 128,
     "nativeAcceptance": "pending controlled affordability, ownership, conservation and save/reload"
+  },
+  "localMarketOpinions": {
+    "nativeProfile": "market_opinion_probe",
+    "levels": [-100, -50, 0, 50, 100],
+    "restoreCurrentAfterBranch": true,
+    "quoteActors": ["player", "lord", "caravan"],
+    "evidence": "Natural warm projections, controlled five-level quotes, named seller and override, affordability, provisioning exemption and favorable one-unit round trips. Missing prerequisites and mismatches remain explicit."
   },
   "purchaseAffordability": {
     "version": 1,
