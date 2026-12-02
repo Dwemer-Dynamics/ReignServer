@@ -12,6 +12,62 @@ if (!fixtureDirectory || !outputDirectory) throw new Error('Provide the Lab fixt
 const html = await fs.readFile(path.join(fixtureDirectory, 'control-center.html'), 'utf8');
 const palette = JSON.parse(await fs.readFile(path.resolve(process.env.REIGN_WORKSPACE || process.cwd(), 'ReignBeta/artwork/ui-modern-style-kit/palette.json'), 'utf8')).tokens;
 const sourceHash = crypto.createHash('sha256').update(html).digest('hex');
+async function verifyMarketObservations(page) {
+  const requests=[];
+  const track=request=>requests.push(request.url());
+  page.on('request',track);
+  const origin={ observedDay:8.25,observedUtc:'2026-11-25T12:00:00Z',evidenceFresh:true };
+  const fixture={schema:'reign-local-market-opinions-v1',timeline:'main',buyQuotes:3,sellQuotes:2,recruitChecks:1,coldReads:0,
+    lastPlace:'fixture_town',lastTrader:'fixture_buyer',lastInput:100,lastOutput:90,lastAction:'buy',lastControlled:false};
+  async function draw(market,stamp=origin) {
+    return page.evaluate(({market,stamp})=>{
+      renderWorldTest({campaignId:'preview',timelineId:'main',warEconomy:{...stamp,localMarketOpinions:market}});
+      const section=document.querySelector('#worldTestCard_war_economy #worldTestLocalMarket');
+      const pairs=(parent,keys,values)=>Object.fromEntries(Array.from(parent.querySelectorAll(keys),
+        key=>[key.textContent,key.nextElementSibling?.matches(values)?key.nextElementSibling.textContent:'']));
+      return {text:section.innerText,fields:pairs(section,'dt','dd'),
+        counts:Object.fromEntries(Array.from(section.querySelectorAll('.worldTestMetric'),e=>[e.querySelector('span').textContent,e.querySelector('b').textContent])),
+        fits:section.clientWidth>0 && section.scrollWidth<=section.clientWidth+1,markup:!!section.querySelector('seller'),
+        otherSections:document.getElementById('worldTestWarEconomyCard').innerText.includes('Recruitment by source')};
+    },{market,stamp});
+  }
+  try {
+    const old=await draw(undefined,{...origin,evidenceFresh:false});
+    assert.match(old.text,/No local market observations in this snapshot/);
+    assert.match(old.text,/game day 8.25.*2026-11-25T12:00:00Z.*stale/);
+    assert.deepEqual(old.counts,{});
+    const quiet=await draw({...fixture,lastAction:'',buyQuotes:0,sellQuotes:0,recruitChecks:0,coldReads:undefined});
+    assert.match(quiet.text,/No priced quote or recruitment check recorded/);
+    assert.deepEqual(quiet.counts,{'Buy quotes':'0','Sell quotes':'0','Recruitment checks':'0'});
+    const foreign=await draw({...fixture,timeline:'other'});
+    assert.match(foreign.text,/No local market observations attributed to this timeline/);
+    assert.deepEqual(foreign.fields,{});
+    assert.deepEqual(foreign.counts,{});
+    const buy=await draw(fixture);
+    assert.match(buy.text,/game day 8.25.*2026-11-25T12:00:00Z.*fresh/);
+    assert.deepEqual(buy.fields,{'Latest observation':'Buy quote',Settlement:'fixture_town',Trader:'fixture_buyer',
+      'Native price':'100 denars','Quoted price':'90 denars','Score source':'Ordinary campaign scores'});
+    assert.deepEqual(buy.counts,{'Buy quotes':'3','Sell quotes':'2','Recruitment checks':'1','Uncached lookups':'0'});
+    const sell=await draw({...fixture,lastAction:'sell',lastControlled:undefined,lastOutput:undefined},{});
+    assert.match(sell.text,/freshness unreported/);
+    assert.equal(sell.fields['Latest observation'],'Sell quote');
+    assert.equal(sell.fields['Score source'],'Unrecorded');
+    assert.equal(sell.fields['Quoted price'],'Unrecorded');
+    const recruit=await draw({...fixture,lastAction:'recruit',lastNotable:'fixture_<seller>',lastInput:-101,lastOutput:0,lastControlled:true});
+    assert.deepEqual(recruit.fields,{'Latest observation':'Recruitment check',Settlement:'fixture_town',Trader:'fixture_buyer',
+      'Volunteer seller':'fixture_<seller>','Native relation argument':'-101 (native default)','Applied seller opinion':'0','Score source':'Controlled fixture scores'});
+    assert.equal(recruit.markup,false);
+    assert.ok([old,quiet,foreign,buy,sell,recruit].every(row=>row.fits && row.otherSections));
+    const unobstructed=await page.locator('#worldTestLocalMarket').evaluate(section=>{
+      section.scrollIntoView({block:'end',behavior:'instant'});
+      const box=section.getBoundingClientRect();
+      return [box.top+2,box.bottom-2].every(y=>section.contains(document.elementFromPoint(box.left+box.width/2,y)));
+    });
+    assert.ok(unobstructed,'Market evidence must be readable below the World Test filters.');
+    assert.deepEqual(requests,[]);
+  } finally { page.off('request',track); }
+}
+
 const main = ['general','options','campaigns','llm','models','router','images','characters','memory','prompting','castlechat','diagnostic-tools'];
 const diagnostics = ['diagnostics','conversationdiagnostics','npclivesdiagnostics','logging','logs','audit','dialogueaudit','history','npclab','directorlab','worldtest','testlab','livebridge','verification'];
 const loaders = {
@@ -250,6 +306,9 @@ try {
     await auditStyle(`${width}-populated-world`);
     await page.locator('#worldTestKingdomLeadersCard').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-world.png`) });
+    await verifyMarketObservations(page);
+    await auditStyle(`${width}-local-market`);
+    await page.locator('#worldTestLocalMarket').screenshot({ path: path.join(outputDirectory, `${width}-local-market.png`) });
     await page.evaluate(async () => {
       const campaigns = document.getElementById('worldTestCampaign');
       campaigns.replaceChildren(new Option('Preview', 'preview', true, true));
@@ -296,6 +355,7 @@ try {
   const report = { schema: 'reign-control-center-navigation-ui-v1', ok: true, isolated: true, sourceHash,
     source: path.resolve(fixtureDirectory), results, styleResults, palette, errors, interceptedRequests: requests,
     rememberedPage: true, keyboardAccess: true, unsavedDraftsPreserved: true, retiredClientRemoved: true, logPaging: true,
+    localMarketObservations: { widths: [1672,1024,600], states: ['legacy','quiet','other timeline','buy','sell','recruit'], additionalReads: 0 },
     witnessedProfiles: { widths: [1672, 1024, 600], distinctObservers: true, readOnlyArchive: true },
     coverage: 'Navigation/loader dispatch and rendered empty-state matrix. Providers, campaigns and backend tool execution are outside this fixture.',
     fidelityScope: 'All Control Center CSS uses frozen palette tokens, with computed-style audits, populated renderer fixtures and control-state checks; existing logo/portrait bytes, native shells and Bannerlord adapters are unchanged.' };
