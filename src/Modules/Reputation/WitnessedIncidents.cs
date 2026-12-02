@@ -32,6 +32,15 @@ namespace ReignBetaServer
         internal static int WitnessedChange(int baseline, double evidence, double stake, double temperament) =>
             (int)Math.Round(baseline * evidence * stake * temperament, MidpointRounding.AwayFromZero);
 
+        private static long ExistingWitnessNumber(WitnessedFact fact, Dictionary<string, object> existing)
+        {
+            // A decided side has exactly one result per commander and role, including concurrent retries.
+            if (fact.Kind == "native_outcome" && fact.Key.StartsWith("combat_v2_", StringComparison.Ordinal)
+                && (ReadString(existing, "subject_id", "") != fact.Subject || ReadString(existing, "conduct", "") != fact.Conduct))
+                return 0;
+            return Convert.ToInt64(existing["incident_no"]);
+        }
+
         // The caller owns the accepted gameplay transaction and its restore fence.
         internal static long RecordWitnessedFact(ReignDbConnection c, WitnessedFact fact, IReadOnlyList<WitnessExposure> audience)
         {
@@ -41,11 +50,11 @@ namespace ReignBetaServer
                 ["author"] = fact.Author, ["conduct"] = fact.Conduct, ["evidence"] = fact.Evidence, ["summary"] = fact.Summary,
                 ["base"] = fact.Base, ["seriousness"] = fact.Seriousness, ["version"] = 1, ["reason"] = "accepted_source" };
             var existing = ReputationStore.FindWitnessSource(c, p);
-            if (existing != null) return Convert.ToInt64(existing["incident_no"]);
+            if (existing != null) return ExistingWitnessNumber(fact, existing);
             p["seq"] = ReputationStore.NextWitnessSequence(c, p);
             // A simultaneous native and conversation adapter can have waited on the same stream head.
             existing = ReputationStore.FindWitnessSource(c, p);
-            if (existing != null) return Convert.ToInt64(existing["incident_no"]);
+            if (existing != null) return ExistingWitnessNumber(fact, existing);
             long incident = ReputationStore.InsertWitnessIncident(c, p);
             p["incident"] = incident;
             p["realm"] = fact.Realm; p["clan"] = fact.Clan;

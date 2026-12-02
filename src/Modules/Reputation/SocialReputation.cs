@@ -1017,7 +1017,7 @@ namespace ReignBetaServer
                 };
             if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
                 return new() { ["known"]=true, ["policy"]="witnessed", ["observerId"]=observerId, ["subjectId"]=subjectId,
-                    ["witnessAccounts"]=KnownAccounts(connection,timelineId,observerId,subjectId,worldDay,4),
+                    ["witnessAccounts"]=KnownAccounts(connection,timelineId,observerId,subjectId,worldDay,4,forConversation:true),
                     ["familyAttentionContext"]=CourtService.BuildFamilyAttentionContext(connection,campaignId,timelineId,observerId,subjectId,worldDay) };
             if (ExpireSocialRumors(connection, campaignId, timelineId, worldDay) > 0)
                 ReconcileSocialRelationshipsForSubjects(connection, campaignId, timelineId, new[] { subjectId }, worldDay);

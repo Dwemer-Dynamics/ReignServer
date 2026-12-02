@@ -19,6 +19,14 @@ namespace ReignBetaServer
         private static bool NativeWitnessId(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 192
             && id.All(ch => char.IsLetterOrDigit(ch) || ch == '_' || ch == '-');
 
+        private static string FieldBattleRole(string archetype) => archetype switch
+        {
+            "strong_captain" or "weak_captain" => "captain",
+            "tactician" or "failed_tactician" => "army",
+            "coward" => "retreat",
+            _ => ""
+        };
+
         internal static long AcceptNativeWitnessOutcome(ReignDbConnection c, string campaign, string timeline,
             Dictionary<string, object> payload, string eventId, double day, RelationshipsService.RelationshipFileSnapshot files)
         {
@@ -44,6 +52,29 @@ namespace ReignBetaServer
             if (people.Any(group => !NativeWitnessId(group.Key) || group.Count() != 1)) return 0;
             var byId = people.ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             if (!byId.TryGetValue(subject, out var subjectRow) || listeners.Any(id => !byId.ContainsKey(id))) return 0;
+            if (source.StartsWith("combat_", StringComparison.Ordinal))
+            {
+                var parts = source.Split('|');
+                string role = FieldBattleRole(archetype);
+                bool validSide = parts.Length >= 2 && (parts[1] is "attacker" or "defender");
+                if (source.StartsWith("combat_v2_", StringComparison.Ordinal))
+                {
+                    string id = parts[0].Substring("combat_v2_".Length);
+                    if (access != "firsthand" || parts.Length != 4 || !validSide || role.Length == 0 || parts[2] != subject || parts[3] != role
+                        || !Guid.TryParseExact(id, "N", out var receipt) || receipt == Guid.Empty || receipt.ToString("N") != id) return 0;
+                }
+                else
+                {
+                    if (access != "firsthand" || parts.Length != 3 || !validSide || role.Length == 0 || parts[2] != role) return 0;
+                    // Already numbered legacy outcomes keep their identity on a retry or inherited branch.
+                    // A distinct principal's old-format receipt can still arrive from a saved outbox.
+                    var old = ReputationStore.FindWitnessSource(c, new() { ["timeline"] = timeline,
+                        ["sourceKind"] = "native_outcome", ["sourceKey"] = source });
+                    if (old != null && ReadString(old, "subject_id", "") == subject && ReadString(old, "conduct", "") == conduct)
+                        return Convert.ToInt64(old["incident_no"]);
+                    source = "legacy_field_battle|" + source + "|" + subject + "|" + conduct;
+                }
+            }
             var present = listeners.Append(subject).ToHashSet(StringComparer.Ordinal);
             var onward = edges.ToLookup(edge => ReadString(edge, "from", ""), StringComparer.Ordinal);
             var ids = present.Where(id => id != subject).Select(id => RelationshipsService.AmbientPairKey(id, subject)).ToList();

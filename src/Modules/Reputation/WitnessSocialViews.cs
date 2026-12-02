@@ -17,13 +17,17 @@ namespace ReignBetaServer
         }
 
         private static List<Dictionary<string,object>> KnownAccounts(ReignDbConnection c, string timeline,
-            string observer, string subject, double day, int limit)
+            string observer, string subject, double day, int limit, bool forConversation = false,
+            IReadOnlyList<string> topicTerms = null)
         {
             if (string.IsNullOrWhiteSpace(observer)) return new();
-            return ReputationStore.KnownWitnessIncidents(c, new() { ["timeline"]=timeline, ["observer"]=observer,
-                ["subject"]=subject, ["to"]=day, ["limit"]=limit }).Select(row => new Dictionary<string,object> {
+            var parameters = new Dictionary<string,object> { ["timeline"]=timeline, ["observer"]=observer,
+                ["subject"]=subject, ["to"]=day, ["limit"]=limit };
+            if (topicTerms!=null) parameters["topicTerms"]=Json.Serialize(topicTerms);
+            return ReputationStore.KnownWitnessIncidents(c, parameters, forConversation).Select(row => new Dictionary<string,object> {
                 ["number"]=row["incident_no"], ["version"]=row["version"], ["description"]=row["summary"],
                 ["subjectId"]=row["subject_id"], ["secondSubjectId"]=row["second_subject"],
+                ["conduct"]=row["conduct"], ["authorId"]=row["author_id"],
                 ["knownDay"]=row["learned_day"], ["evidence"]=ReadString(row,"evidence",""),
                 ["label"]=WitnessEvidenceLabel(ReadString(row,"evidence",""),ReadString(row,"reason","")) }).ToList();
         }
@@ -52,19 +56,20 @@ namespace ReignBetaServer
         private static List<Dictionary<string,object>> WitnessMemoryCandidates(ReignDbConnection c, string timeline,
             string observer, double day, string topic)
         {
-            var tokens = ActionPipelineService.NormalizeLookup(topic).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                .Where(word => word.Length >= 3).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            return KnownAccounts(c,timeline,observer,"",day,24).Select(row => {
+            var tokens = DialogueService.MemoryQueryTerms(topic);
+            return KnownAccounts(c,timeline,observer,"",day,24,forConversation:true).Select(row => {
+                string description=ActionPipelineService.NormalizeLookup(ReadString(row,"description",""));
                 string claim=KnownAccountLine(row);
                 double confidence=ReadString(row,"evidence","") switch
                 {
-                    "firsthand" or "authoritative" or "public_record" => 1d, "corroborated" => .75d,
+                    "own" or "firsthand" or "authoritative" or "public_record" => 1d, "corroborated" => .75d,
                     "credible_report" => .4d, _ => .2d
                 };
                 return new Dictionary<string,object> { ["belief_id"]="witness_" + row["number"] + "_v" + row["version"],
                     ["claim"]=claim, ["source"]="witness_account", ["confidence"]=confidence,
                     ["ts"]=(long)(ReadDouble(row,"knownDay",0)*86400d), ["memory_lane"]="beliefs_and_rumors",
-                    ["visibility"]="learned_by_observer", ["packetScore"]=tokens.Any(token => claim.Contains(token,StringComparison.OrdinalIgnoreCase)) ? 75d : 5d };
+                    ["visibility"]="learned_by_observer", ["packetScore"]=tokens.Any(token =>
+                        ActionPipelineService.ContainsNormalizedPhrase(description,ActionPipelineService.NormalizeLookup(token))) ? 75d : 5d };
             }).ToList();
         }
     }

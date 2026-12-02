@@ -128,7 +128,10 @@ namespace ReignBetaServer
                         QueryKnownRows(connection, "beliefs", knowledge, "", 30),
                         DialogueService.LoadSemanticRows(connection, "beliefs", "belief_id", "belief", semanticRetrieval, knowledge), "belief_id"), queryTerms, 30)
                     : new List<Dictionary<string, object>>();
-                if (DialogueService.RouteHasLane(retrievalRoute, "beliefs_and_rumors"))
+                var relationshipPrompt = ReadDictionary(routeContext, "precomputedNpcRelationshipPrompt");
+                bool namedAccountsSupplied = ReadString(relationshipPrompt, "observerId", "") == npcId
+                    && ReadBool(relationshipPrompt, "namedWitnessInquiry", false);
+                if (DialogueService.RouteHasLane(retrievalRoute, "beliefs_and_rumors") && !namedAccountsSupplied)
                     beliefs.AddRange(ReputationService.LoadKnownSocialContextCandidates(connection, campaignId,
                         ReadString(routeContext, "timelineId", "main"), npcId,
                         ReadDouble(routeContext, "worldDay", 0d), topic));
