@@ -835,6 +835,24 @@ occurrence_id,subject_id,tag_id,subject_role,description,status,updated_ts)
 VALUES('rumor_inspector_fixture','npc_observer','marital_strife','spouse','Fixture social report','active',1);", parameters, transaction);
         }
 
+#if !REIGN_EXCLUDE_VERIFICATION
+        internal static void InsertWorldTestRumorScopeControls(ReignDbConnection connection, string campaign)
+        {
+            ReignDatabase.ExecuteSql(connection, @"INSERT INTO rumor_occurrences(
+occurrence_id,campaign_id,timeline_id,archetype_id,thread_key,world_day,expires_day,status,
+catalog_revision,participants_json,created_ts,updated_ts)
+SELECT 'rumor_archive_wrong_' || n,
+ CASE WHEN n%2=0 THEN $campaign ELSE 'foreign_fixture' END,
+ CASE WHEN n%2=0 THEN 'discarded_branch' ELSE 'main' END,
+ 'ruler_proximity','fixture',100+n,100+n,'active',1,'[]',1,1
+FROM generate_series(1,1001) AS n;", new Dictionary<string, object> { ["campaign"] = campaign });
+            ReignDatabase.ExecuteSql(connection, @"INSERT INTO rumor_subject_tags(
+occurrence_id,subject_id,tag_id,subject_role,description,status,updated_ts)
+VALUES ('rumor_archive_wrong_1','foreign_subject','proximity','witness','Fixture','active',1),
+       ('rumor_archive_wrong_2','discarded_subject','proximity','witness','Fixture','active',1);");
+        }
+#endif
+
         internal static void UpdateWorldTestNativeHeartbeats(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, "UPDATE world_test_native_heartbeats SET updated_ts=9999999999;", parameters, transaction);
@@ -973,12 +991,32 @@ ORDER BY p.last_day DESC,p.pair_key LIMIT 1000;", parameters, transaction);
 
         internal static List<Dictionary<string, object>> SelectRumorOccurrences4(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT * FROM rumor_occurrences ORDER BY world_day DESC,updated_ts DESC LIMIT 1000;", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"SELECT * FROM rumor_occurrences
+WHERE campaign_id=$campaign AND timeline_id=$timeline
+ORDER BY world_day DESC,updated_ts DESC,occurrence_id LIMIT 1000;", parameters, transaction);
         }
 
         internal static List<Dictionary<string, object>> SelectRumorSubjectTags2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT * FROM rumor_subject_tags WHERE occurrence_id=$id ORDER BY status,subject_id LIMIT 1000;", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"SELECT tags.* FROM rumor_subject_tags tags
+JOIN rumor_occurrences occurrence ON occurrence.occurrence_id=tags.occurrence_id
+WHERE occurrence.campaign_id=$campaign AND occurrence.timeline_id=$timeline AND occurrence.occurrence_id=$id
+ORDER BY tags.status,tags.subject_id LIMIT 1000;", parameters, transaction);
+        }
+
+        internal static List<Dictionary<string, object>> SelectLatestWorldTestWitnessEvidence(
+            ReignDbConnection connection, string timeline)
+        {
+            return ReignDatabase.QuerySql(connection, ReputationStore.WitnessScope + @"
+SELECT GREATEST(
+ (SELECT MAX(i.world_time) FROM witness_incidents i JOIN visible v ON v.owner=i.timeline_id AND i.seq<=v.through_seq),
+ (SELECT MAX(r.world_day) FROM ruler_noble_rolls r JOIN visible v ON v.owner=r.timeline_id AND r.seq<=v.through_seq),
+ (SELECT MAX(a.world_day) FROM court_attention_rolls a JOIN visible v ON v.owner=a.timeline_id AND a.seq<=v.through_seq),
+ (SELECT MAX(r.world_time) FROM native_player_relation_receipts r JOIN visible v ON v.owner=r.timeline_id AND r.seq<=v.through_seq),
+ (SELECT MAX(r.world_time) FROM player_relationship_gain_receipts r
+  WHERE r.timeline_id=$timeline OR EXISTS (
+   SELECT 1 FROM player_relationship_gain_inheritance i WHERE i.timeline_id=$timeline AND i.source_id=r.source_id)),
+ -1) AS day;", new Dictionary<string, object> { ["timeline"] = timeline });
         }
 
         internal static List<Dictionary<string, object>> SelectWorldTestChunkCounters3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
