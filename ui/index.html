@@ -431,6 +431,8 @@
         </div>
         <label>Temperature <input id='temperature' type='number' min='0' max='2' step='0.05'></label>
         <label>Max Tokens <input id='maxTokens' type='number' min='64' max='32000'></label>
+        <label>Max NPC Reply Characters <input id='npcReplyMaxCharacters' type='number' min='0' max='2147483647' step='1' aria-describedby='npcReplyMaxCharactersHint'></label>
+        <p class='hint' id='npcReplyMaxCharactersHint'>Caps the NPC’s words and narrated gestures in new replies. Enter 0 to use each conversation’s built-in limits.</p>
         <label>Character Construction Max Tokens <input id='characterConstructionMaxTokens' type='number' min='1200' max='50000'></label>
         <label>Prompt warning characters <input id='promptWarningCharacterLimit' type='number' min='20000' max='500000' step='5000'></label>
         <label>Prompt hard safety characters <input id='promptHardCharacterLimit' type='number' min='50000' max='1000000' step='10000'></label>
@@ -1348,6 +1350,7 @@
     boolIds.add('legacyMemoryMode');
     ids.push('llmProvider','codexExecutable','codexHome');
     intIds.add('recentRawConversationTurns');
+    ids.push('npcReplyMaxCharacters');
     intIds.add('recentRawConversationCharBudget');
     const floatIds = new Set(['correspondenceFrequencyMultiplier','correspondenceTravelTimeMultiplier','reignXpMultiplier','reignXpConversationMultiplier','reignXpSocialCharmMultiplier','reignXpSocialBonusMultiplier','reignXpPetitionMultiplier','temperature','adultPortraitImageStrength','adultPortraitGuidanceScale','adultSceneryImageStrength','adultSceneryGuidanceScale','portraitImageStrength','portraitGuidanceScale','sceneryImageStrength','sceneryGuidanceScale',]);
     ids.push('localModelImageGenerationsUrl', 'localModelImageEditsUrl');
@@ -1677,6 +1680,9 @@
         const el = document.getElementById(id);
         if (!el) return;
         if (boolIds.has(id)) s[id] = el.checked;
+        else if (id === 'npcReplyMaxCharacters') {
+          if (el.value !== '' || el.validity.badInput) s[id] = el.valueAsNumber;
+        }
         else if (intIds.has(id)) s[id] = parseInt(el.value || '0', 10);
         else if (floatIds.has(id)) s[id] = parseFloat(el.value || '0');
         else if (id in typedKeys || (secretIds.has(id) && el.dataset.hasSavedSecret === 'true' && el.value === el.dataset.savedMask)) s[id] = '';

@@ -21,6 +21,17 @@ namespace ReignBetaServer
 {
     internal static partial class SettingsService
     {
+        private const string NpcReplyMaxCharactersKey = "npcReplyMaxCharacters";
+        private const int DefaultNpcReplyMaxCharacters = 2322;
+
+        internal static int ReadNpcReplyMaxCharacters(Dictionary<string, object> settings) =>
+            settings != null && settings.TryGetValue(NpcReplyMaxCharactersKey, out var value)
+                && TryReadNpcReplyMaxCharacters(value, out int limit) ? limit : DefaultNpcReplyMaxCharacters;
+
+        private static bool TryReadNpcReplyMaxCharacters(object value, out int limit) =>
+            int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.None,
+                CultureInfo.InvariantCulture, out limit);
+
         internal static Dictionary<string, object> DefaultSettings()
         {
             var settings = new Dictionary<string, object>
@@ -98,6 +109,7 @@ namespace ReignBetaServer
                 ["temperature"] = 0.7d,
                 ["maxTokens"] = 900,
                 ["characterConstructionMaxTokens"] = Program.CharacterConstructionTokenCeiling,
+                [NpcReplyMaxCharactersKey] = DefaultNpcReplyMaxCharacters,
                 ["promptCacheMode"] = "implicit",
                 ["promptCacheFallbackCooldownSeconds"] = 300,
                 ["reasoningMode"] = "selective",
@@ -193,24 +205,14 @@ namespace ReignBetaServer
             if (LlmProviderService.ActiveCodexConversationScope.Value != null) return CharactersService.DeepCloneProfileDictionary(LlmProviderService.ActiveCodexConversationScope.Value.Settings);
             if (LlmProviderService.CodexPerformanceSettings.Value != null) return CharactersService.DeepCloneProfileDictionary(LlmProviderService.CodexPerformanceSettings.Value);
             if (CharactersService.NarrativeAuthoringSettings != null) return CharactersService.DeepCloneProfileDictionary(CharactersService.NarrativeAuthoringSettings);
-            Dictionary<string, object> settings = DefaultSettings();
             bool settingsFileExisted = File.Exists(Program.SettingsPath);
-            if (File.Exists(Program.SettingsPath))
+            Dictionary<string, object> settings;
+            try { settings = ReadSettingsWithDefaults(Program.SettingsPath); }
+            catch (Exception ex)
             {
-                try
-                {
-                    Dictionary<string, object> saved = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Program.SettingsPath, Encoding.UTF8));
-                    foreach (KeyValuePair<string, object> pair in saved)
-                    {
-                        settings[pair.Key] = pair.Value;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    OperationsService.LogOperational("settings.load_failed", new Dictionary<string, object> { ["error"] = ex.Message });
-                    // A fallback read must never normalize over the unreadable original.
-                    return settings;
-                }
+                OperationsService.LogOperational("settings.load_failed", new Dictionary<string, object> { ["error"] = ex.Message });
+                // A fallback read must never normalize over the unreadable original.
+                return DefaultSettings();
             }
             bool secretsRecovered = RecoverInstalledSettingsSecrets(settings, !settingsFileExisted);
             SanitizeBoundKeySlots(settings);
@@ -294,6 +296,8 @@ namespace ReignBetaServer
             if (!string.IsNullOrEmpty(approachError)) return TestDict("ok", false, "error", approachError);
             string banterError = ValidateBanterOptions(incoming);
             if (!string.IsNullOrEmpty(banterError)) return TestDict("ok", false, "error", banterError);
+            if (incoming.TryGetValue(NpcReplyMaxCharactersKey, out object replyLimit) && !TryReadNpcReplyMaxCharacters(replyLimit, out _))
+                return TestDict("ok", false, "error", "NPC reply limit must be 0 or a positive whole number up to 2147483647.");
             string xpError = ValidateReignXpOptions(incoming);
             if (!string.IsNullOrEmpty(xpError))
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = xpError };
@@ -302,22 +306,12 @@ namespace ReignBetaServer
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = imageProviderError };
             string visionError = PortraitsService.ValidatePortraitVisionSettings(incoming);
             if (!string.IsNullOrEmpty(visionError)) return new Dictionary<string, object> { ["ok"] = false, ["error"] = visionError };
-            Dictionary<string, object> settings = DefaultSettings();
-            if (File.Exists(settingsPath))
+            Dictionary<string, object> settings;
+            try { settings = ReadSettingsWithDefaults(settingsPath); }
+            catch (Exception ex)
             {
-                try
-                {
-                    Dictionary<string, object> saved = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(settingsPath, Encoding.UTF8));
-                    foreach (KeyValuePair<string, object> pair in saved)
-                    {
-                        settings[pair.Key] = pair.Value;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    OperationsService.LogOperational("settings.save_load_existing_failed", new Dictionary<string, object> { ["error"] = ex.Message });
-                    return TestDict("ok", false, "error", "Existing settings could not be read. The original file was preserved; repair it before saving.");
-                }
+                OperationsService.LogOperational("settings.save_load_existing_failed", new Dictionary<string, object> { ["error"] = ex.Message });
+                return TestDict("ok", false, "error", "Existing settings could not be read. The original file was preserved; repair it before saving.");
             }
 
             // Stale pre-upgrade shadows are cleared from the stored state before the merge, so a Reign-only key in this
@@ -367,6 +361,7 @@ namespace ReignBetaServer
                 }
             }
             List<string> clearKeys = LlmProviderService.MergeProviderSettings(settings, incoming);
+            settings[NpcReplyMaxCharactersKey] = ReadNpcReplyMaxCharacters(settings);
             foreach (var pair in ReadWarEconomyOptions(settings).Values()) settings[pair.Key] = pair.Value;
             var npcLivesOptions = ReadNpcLivesOptions(settings);
             if (npcLivesOptions.Number("npcLivesMajorMinDays") > npcLivesOptions.Number("npcLivesMajorMaxDays"))
@@ -658,13 +653,22 @@ namespace ReignBetaServer
             return result;
         }
 
-        // The stored settings as a save would see them (file contents over defaults, one-time shadow cleanup applied).
-        private static Dictionary<string, object> ReadSettingsFileForTests(string path)
+        private static Dictionary<string, object> ReadSettingsWithDefaults(string path)
         {
             Dictionary<string, object> settings = DefaultSettings();
             if (File.Exists(path))
-                foreach (var pair in Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8)) ?? new Dictionary<string, object>())
+            {
+                var saved = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                foreach (var pair in saved)
                     settings[pair.Key] = pair.Value;
+            }
+            return settings;
+        }
+
+        // The stored settings as a save would see them (file contents over defaults, one-time shadow cleanup applied).
+        private static Dictionary<string, object> ReadSettingsFileForTests(string path)
+        {
+            var settings = ReadSettingsWithDefaults(path);
             SanitizeBoundKeySlots(settings);
             return settings;
         }
@@ -688,6 +692,7 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> SettingsForUi(Dictionary<string, object> settings)
         {
             Dictionary<string, object> result = new Dictionary<string, object>(settings ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
+            result[NpcReplyMaxCharactersKey] = ReadNpcReplyMaxCharacters(settings);
             foreach (var pair in ReadWarEconomyOptions(settings ?? new Dictionary<string, object>()).Values()) result[pair.Key] = pair.Value;
             foreach (string key in SensitiveSettingsKeys())
             {
