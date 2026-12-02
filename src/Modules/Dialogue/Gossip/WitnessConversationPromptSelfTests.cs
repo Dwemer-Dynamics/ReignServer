@@ -102,7 +102,15 @@ namespace ReignBetaServer
                         && publicQuestion.Reference.Contains(BattlefieldRuling) && publicQuestion.Reference.Contains(TournamentWin)
                         && !publicQuestion.All.Contains(MineRuling) && !publicQuestion.All.Contains(CouncilGrant)
                         && !publicQuestion.All.Contains("salon_raganvad_mine") && !publicQuestion.All.Contains("salon_veche_grant"),
-                        TestDict("reference", PromptHash(publicQuestion.Reference), "legacyMemory", !group));
+                        TestDict("reference", PromptHash(publicQuestion.Reference), "legacyMemory", !group,
+                            "budgeted", publicQuestion.Budgeted,
+                            "packetHasRuling", publicQuestion.Memory.Contains(BattlefieldRuling),
+                            "packetHasTournament", publicQuestion.Memory.Contains(TournamentWin),
+                            "writerHasRuling", publicQuestion.Reference.Contains(BattlefieldRuling),
+                            "writerHasTournament", publicQuestion.Reference.Contains(TournamentWin),
+                            "writerHasPersonalReportAbsence", publicQuestion.Reference.Contains("Halthdar — you have no report to share."),
+                            "writerHasUnrelatedNews", publicQuestion.All.Contains(MineRuling) || publicQuestion.All.Contains(CouncilGrant)
+                                || publicQuestion.All.Contains("salon_raganvad_mine") || publicQuestion.All.Contains("salon_veche_grant")));
                     check("named_inquiry_multiple_rulers_keep_both_public_sources_" + mode,
                         twoPeople.Budgeted && twoPeople.Reference.Contains(BattlefieldRuling) && twoPeople.Reference.Contains(MineRuling)
                         && !twoPeople.All.Contains(CouncilGrant), TestDict("reference", PromptHash(twoPeople.Reference)));
@@ -167,7 +175,7 @@ namespace ReignBetaServer
                 TestDict("turnId", turn, "role", "npc", "speakerHeroStringId", id, "speaker", name, "text", words,
                     "exchangeId", turn, "sessionId", "inquiry_writer", "worldDay", 106d, "visibility", "public");
 
-            (string Reference, string Latest, string All, bool Budgeted, string[] OtherSpeakers) Writer(
+            (string Reference, string Latest, string All, bool Budgeted, string[] OtherSpeakers, string Memory) Writer(
                 string hero, string input, bool group, bool includePublicHistory = false, double worldDay = 104d,
                 bool legacyMemory = false, List<Dictionary<string,object>> floorLines = null)
             {
@@ -190,12 +198,14 @@ namespace ReignBetaServer
                 const string scene = "A quiet market courtyard.";
                 string archive = RenderContinuityRecord(archiveId, "reported_exchange", hero, "older", 1d,
                     1, false, new string('x', 96000));
+                string memoryText = "";
                 if (includePublicHistory)
                 {
                     var offline = TestDict("legacyMemoryMode", legacyMemory, "enableSemanticMemory", false,
                         "enableMinimeMemoryWorker", false, "enableMinimeMemoryReranking", false);
                     var memory = BuildNpcMemoryPacket(campaign, hero, "inquiry_player", "", words, 2500, payload, offline);
-                    archive = ReadString(memory, "memoryPacket", "") + "\n\n" + archive;
+                    memoryText = ReadString(memory, "memoryPacket", "");
+                    archive = memoryText + "\n\n" + archive;
                 }
                 // An oversized optional memory isolates the allocator. The named material always
                 // comes from this speaker's actual campaign rows through the production reader.
@@ -221,7 +231,7 @@ namespace ReignBetaServer
                 return (contents.SingleOrDefault(s => s.StartsWith("REFERENCE CONTEXT —", StringComparison.Ordinal)) ?? "",
                     contents.SingleOrDefault(s => s.StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal)) ?? "",
                     wireText, budgeted, messages.Where(m => ReadString(m, "role", "") == "user").Select(m => ReadString(m, "content", ""))
-                        .Where(content => content.StartsWith("HISTORICAL OTHER CHARACTER / NARRATOR ", StringComparison.Ordinal)).ToArray());
+                        .Where(content => content.StartsWith("HISTORICAL OTHER CHARACTER / NARRATOR ", StringComparison.Ordinal)).ToArray(), memoryText);
             }
         }
 
