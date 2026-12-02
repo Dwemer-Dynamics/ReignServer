@@ -139,12 +139,15 @@ namespace ReignBetaServer
 
         internal static Dictionary<string, object> ScopeReportedCharacteristicSpeech(
             string campaign, Dictionary<string, object> characteristics, string owner, string peer, double worldDay,
-            Dictionary<string, object> context, IEnumerable<string> otherParticipants, Func<string, string> identityProjection)
+            Dictionary<string, object> context, IEnumerable<string> otherParticipants, Func<string, string> identityProjection,
+            bool letter = false)
         {
+            var listeners = RelationshipsService.DisclosureListeners(owner,peer,context,otherParticipants,letter,out bool privateAudience);
+            int stage = RelationshipsService.AudienceDisclosureStage(campaign,owner,peer,worldDay,characteristics,context,listeners,privateAudience);
             var document = ReadDictionary(characteristics, "dynamicCharacteristics");
             var active = ReadDictionaryList(document, "active");
-            if (!active.Any(IsReportedDynamicCharacteristic)) return characteristics;
-            var currentAudience = (otherParticipants ?? Enumerable.Empty<string>()).Append(owner).Append(peer)
+            if (!active.Any(IsReportedDynamicCharacteristic)) return BuildDisclosurePromptView(characteristics,stage);
+            var currentAudience = listeners.Append(owner).Append(peer)
                 .Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
             var access = new DialogueService.KnowledgeAccessContext
             {
@@ -161,11 +164,12 @@ namespace ReignBetaServer
                     || (!official && peer.Length > 0 && ReadString(row, "owner_id", "") == owner
                         && ReadString(document, "heroStringId", "") == owner
                         && CharacteristicSpeechVisible(row, access, currentAudience, inherited, identityProjection))).ToList();
-                return new Dictionary<string, object>(characteristics)
+                var projected = new Dictionary<string, object>(characteristics)
                 {
                     ["reportedSpeechPromptScope"] = true,
                     ["dynamicCharacteristics"] = new Dictionary<string, object>(document) { ["active"] = scoped }
                 };
+                return BuildDisclosurePromptView(projected,stage);
             }
             finally
             {

@@ -181,6 +181,14 @@ namespace Reign.Core.Contracts.Actions
             }
             actions.Add(tavern);
             AddCampaignActions(actions);
+            actions.Add(new ActionDefinition { Id = ReignNegotiatedRelease.ActionId, Label = "Release a prisoner to me",
+                Family = "regular", Adapter = "custody:release_to_me", Source = "ReignRescueConversationBehavior",
+                Description = "Ask the captor to free a named prisoner into your care. The freed person may leave or accept a separate fifteen-day invitation.",
+                Parameters = new List<ActionParameter> {
+                    P("prisonerId", "Prisoner", "heldPrisoner", true),
+                    new ActionParameter { Key = "custodianId", Label = "Holding party or dungeon", Kind = "text", Required = true, Automatic = true },
+                    new ActionParameter { Key = "capturedAt", Label = "Start of captivity", Kind = "text", Required = true, Automatic = true }
+                } });
             actions.Add(new ActionDefinition { Id = ReignSpouseSeparation.ActionId, Label = "Leave your spouse by letter", Family = "regular",
                 Adapter = "family:leave_spouse", Source = "ReignSpouseSeparationAction",
                 Description = "Write to your current spouse that your marriage is over and end it, with severe relationship consequences for their clan.",

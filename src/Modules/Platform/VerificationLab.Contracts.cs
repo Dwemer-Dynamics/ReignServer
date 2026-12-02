@@ -939,10 +939,11 @@ namespace ReignBetaServer
             HashSet<string> catalogPrefabNames = new HashSet<string>(
                 Regex.Matches(uiCatalogText, "\\\"prefab\\\"\\s*:\\s*\\\"GUI/Prefabs/([^\\\"]+\\.xml)\\\"")
                     .Cast<Match>().Select(match => match.Groups[1].Value), StringComparer.OrdinalIgnoreCase);
-            bool previewerContractValid = reignPrefabNames.Length == 26
+            bool previewerContractValid = reignPrefabNames.Length == 27
                 && catalogPrefabNames.SetEquals(reignPrefabNames)
-                && uiCatalogText.Contains("\"targetCount\": 26", StringComparison.Ordinal)
-                && uiCatalogText.Contains("\"uniqueRuntimeMovieCount\": 25", StringComparison.Ordinal)
+                && catalogPrefabNames.Contains("ReignReputationLog.xml")
+                && uiCatalogText.Contains("\"targetCount\": 27", StringComparison.Ordinal)
+                && uiCatalogText.Contains("\"uniqueRuntimeMovieCount\": 26", StringComparison.Ordinal)
                 && uiCatalogText.Contains("\"targetCount\": 7", StringComparison.Ordinal)
                 && uiCatalogText.Contains("\"patchApplicationCount\": 9", StringComparison.Ordinal)
                 && previewAuditText.Contains("getPreviewFixtureInventory", StringComparison.Ordinal)
@@ -1369,15 +1370,16 @@ namespace ReignBetaServer
             string socialEventApproachServerPath = VerificationSourceLocator.ResolveUnique(serverRoot, "SocialEventApproaches.cs", "src");
             string socialEventApproachServerText = File.Exists(socialEventApproachServerPath) ? File.ReadAllText(socialEventApproachServerPath) : "";
             string socialEventTurnClientText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
-            bool localFirstRosterValid = socialEventBehaviorText.Contains("MaxEventAttendees = 25")
+            bool localFirstRosterValid = socialEventBehaviorText.Contains("MaxEventAttendees = 50")
                 && socialEventBehaviorText.Contains("party.MemberRoster.GetTroopRoster()")
-                && socialEventBehaviorText.Contains("OrderByDescending(x => x.Hero.IsLord)")
+                && socialEventBehaviorText.Contains("OrderByDescending(x => x.Hero == town.OwnerClan?.Leader)")
+                && socialEventBehaviorText.Contains("ThenByDescending(x => x.Score)")
                 && socialEventBehaviorText.Contains("ReignConversationEligibility.IsAdultLivingNpc(hero)")
                 && conversationEligibilityText.Contains("!hero.IsChild")
                 && conversationEligibilityText.Contains("HeroComesOfAge")
                 && socialEventBehaviorText.Contains("party?.CurrentSettlement != settlement");
             AddVerificationCheck(checks, "contracts.social_event_local_first_roster", "conversation_modes", localFirstRosterValid,
-                localFirstRosterValid ? "Social events collect up to 25 physically present attendees and rank present lords first." : "Local-first social-event roster contract is incomplete.", null);
+                localFirstRosterValid ? "Social events collect up to 50 physically present attendees and rank the present host first, then other eligible attendees by invitation score." : "Local-first social-event roster contract is incomplete.", null);
 
             bool persistentGroupValid = socialEventSessionText.Contains("MaxActiveParticipants = 5")
                 && socialEventSessionText.Contains("TurnsPerAutomaticPhase = 7")

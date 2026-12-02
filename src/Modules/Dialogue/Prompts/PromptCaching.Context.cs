@@ -452,17 +452,10 @@ namespace ReignBetaServer
             DialogueService.AppendPromptLine(builder, "Kingdom", FirstNonEmpty(ReadString(profile, "kingdomName", ""), ReadString(profile, "kingdomId", "")));
 
             Dictionary<string, object> traits = ReadDictionary(characteristics, "traits") ?? new Dictionary<string, object>();
-            Dictionary<string, object> foundations = ReadDictionary(traits, "foundationTraits") ?? ReadDictionary(traits, "hiddenReignTraits") ?? new Dictionary<string, object>();
-            string personality = ReadString(traits, "basePersonalitySummary", "");
-            if (string.IsNullOrWhiteSpace(personality)) personality = CharactersService.BuildRuleBasedPersonalitySummary(nativeName, foundations);
+            string personality = CharactersService.PublicPersonalityForConversation(nativeName,traits);
             AppendPromptSection(builder, "BASE PERSONALITY", personality);
-            AppendPromptSection(builder, "BACKGROUND", FormatStableCharacterBackground(ReadDictionary(characteristics, "background")));
-            AppendPromptSection(builder, "PUBLIC REPUTATION", CharacterFoundationReputation(characteristics));
-            AppendPromptSection(builder, "CENTRAL WOUNDS — PRIVATE CHARACTER KNOWLEDGE, NOT AUTOMATIC DISCLOSURE", CharacterFoundationWounds(characteristics));
             AppendPromptSection(builder, "VOICE AND SOCIAL MASK", DialogueService.FormatNamedObjectForPrompt(ReadDictionary(characteristics, "voice") ?? new Dictionary<string, object>(), new[] { "speechStyle", "socialMask", "tells" }));
-            if (!CharactersService.NarrativeDocumentReady(ReadDictionary(characteristics, "narrative")))
-                AppendPromptSection(builder, "CORE MOTIVATIONS", DialogueService.FormatNamedObjectForPrompt(ReadDictionary(characteristics, "motivations") ?? new Dictionary<string, object>(), new[] { "dreams", "fears", "desires", "linesTheyWillNotCross" }));
-            AppendPromptSection(builder, "CORE PRACTICED CAPABILITIES", CharactersService.BuildCoreSkillAwarenessPrompt(profile, characteristics));
+            AppendPromptSection(builder, "CORE PRACTICED CAPABILITIES", CharactersService.BuildCoreSkillAwarenessPrompt(profile, characteristics,false));
             AppendPromptSection(builder, "PRIVATE NUMERIC MOTIVE EVIDENCE", BuildStableMotiveVector(characteristics));
             builder.AppendLine(CharactersService.RequiredPoliticalPrompt(heroId, profile, characteristics));
             return builder.ToString();
@@ -514,6 +507,35 @@ namespace ReignBetaServer
             return FirstNonEmpty(string.Join("\n", wounds.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal)), "Not established.");
         }
 
+        internal static string AudienceDisclosurePrompt(Dictionary<string,object> characteristics,string subject)
+        {
+            if (!ReadBool(characteristics,"relationshipDisclosureScoped",false))
+                characteristics=CharactersService.BuildDisclosurePromptView(characteristics,0);
+            int stage=ReadInt(characteristics,"relationshipDisclosureStage",0);
+            var text=new StringBuilder();
+            text.AppendLine("PERSONAL DISCLOSURE TO THE PEOPLE WHO CAN HEAR YOU");
+            text.AppendLine(stage switch {
+                0 => "Use your own voice and public role. You can ask questions, joke or decline gracefully. Keep your past and personal confidences to yourself.",
+                1 => "Everyday pursuits are a natural subject with these listeners. Keep your personal history in reserve.",
+                2 => "You can share your values, hopes and ordinary anecdotes when the exchange warrants it.",
+                3 => "You have enough shared history to discuss your past. Choose a relevant detail that suits this company.",
+                4 => "These listeners have earned your trust. You can choose to discuss a vulnerability when the subject and surroundings warrant it.",
+                _ => "This audience and the history you share allow a confidence. Decide whether to disclose it from your own motives." });
+            text.AppendLine("Answer in character. Remember words these listeners have already heard. Never invent a secret, a disclosure, or a shared past to answer a question.");
+            AppendPromptSection(text,"PERSONAL PRIORITIES",CharactersService.BuildDefiningInterestsPrompt(characteristics));
+            AppendPromptSection(text,"RELEVANT PERSONAL INTERESTS",CharactersService.BuildRelevantInterestsPrompt(characteristics,subject));
+            if (stage>=3) AppendPromptSection(text,"PERSONAL HISTORY",FormatStableCharacterBackground(ReadDictionary(characteristics,"background")));
+            if (stage>=4) AppendPromptSection(text,"PERSONAL CONCERNS",ReadString(ReadDictionary(characteristics,"background"),"centralWound",""));
+            if (ReadDictionaryList(ReadDictionary(characteristics,"disclosureNarrative"),"items").Count==0)
+                AppendPromptSection(text,"PERSONAL MOTIVES",FormatNamedObjectForPrompt(ReadDictionary(characteristics,"motivations") ?? TestDict(),
+                    new[]{"dreams","fears","desires","linesTheyWillNotCross"}));
+            if (stage>=5) AppendPromptSection(text,"PRIVATE HISTORY",FormatNamedObjectForPrompt(ReadDictionary(characteristics,"hiddenHistory") ?? TestDict(),
+                    new[]{"privateBackstory","secretWounds","privateEntanglements"}));
+            if (stage>=5) AppendPromptSection(text,"PERSONALITY IN CONFIDENCE",
+                ReadString(ReadDictionary(characteristics,"traits"),"basePersonalitySummary",""));
+            return text.ToString().TrimEnd();
+        }
+
         internal static string BuildLiveCharacterPrompt(string heroName, Dictionary<string, object> profile, Dictionary<string, object> characteristics, Dictionary<string, object> state, string playerText, string sceneContext)
         {
             profile = profile ?? new Dictionary<string, object>();
@@ -533,7 +555,7 @@ namespace ReignBetaServer
                 builder.AppendLine("The stored plan is an intention from prior dialogue, not proof that preparation is still pending. Reconcile it with RECENT SHARED ACTIVITIES AND RESOLVED PLANS and newer accepted intent; completed occurrences stay completed and unrelated concerns remain open.");
             AppendPromptSection(builder, "TRAITS MOST RELEVANT TO THIS TURN", CharactersService.BuildRelevantTraitEmphasis(characteristics, playerText, sceneContext));
             AppendPromptSection(builder, "PRACTICED CAPABILITIES RELEVANT TO THIS TURN", CharactersService.BuildRelevantSkillAwarenessPrompt(profile, characteristics, playerText, sceneContext));
-            AppendPromptSection(builder, "OTHER PERSONAL INTERESTS RELEVANT TO THIS TURN", CharactersService.BuildRelevantInterestsPrompt(characteristics, playerText + " " + sceneContext));
+            builder.AppendLine(AudienceDisclosurePrompt(characteristics,playerText + " " + sceneContext));
             AppendPromptSection(builder, "RELEVANT DYNAMIC CHARACTERISTICS",
                 CharactersService.FormatDynamicCharacteristicsForPrompt(
                     ReadDictionary(characteristics, "dynamicCharacteristics") ?? new Dictionary<string, object>(),
@@ -594,7 +616,7 @@ namespace ReignBetaServer
             else rules.Omit("world_tone", "Correspondence uses its written-voice contract; the commoner world-tone supplement is not selected by the resident resolver.");
             var composition = new Dictionary<string, object>();
             characteristics = CharactersService.ScopeReportedCharacteristicSpeech(campaignId, characteristics, senderId, recipientId ?? "",
-                worldDay, continuityContext, null, null);
+                worldDay, continuityContext, null, null, letter:true);
             string character = BuildStableCharacterPrompt(senderId, senderName, profile, characteristics);
             var nativeFamily = new StringBuilder();
             DialogueService.AppendPromptLine(nativeFamily, "Native father", ReadString(profile, "fatherName", ""));
@@ -624,6 +646,7 @@ namespace ReignBetaServer
                 ["characterFoundation"] = character
             };
             string live = DialogueService.ApplyTemplate(PromptService.LoadPromptTemplate("correspondence_live_turn_template.txt"), values) + "\n\n" + ReadString(motiveDecision, "prompt", "");
+            live += "\n\n" + AudienceDisclosurePrompt(characteristics,receivedLetter);
             live = RelationshipsService.BuildCurrentPregnancyPrompt(campaignId, ContinuityTimeline(continuityContext), senderId, worldDay, profile) + "\n\n" + live;
             if (UsesStructuredActions(continuityContext)) live = StructuredActionTurnPrompt(continuityContext) + "\n" + live;
             if (!string.IsNullOrWhiteSpace(relevantDynamicCharacteristics))

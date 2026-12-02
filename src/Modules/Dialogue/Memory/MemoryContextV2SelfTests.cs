@@ -1178,6 +1178,11 @@ namespace ReignBetaServer
                         .Select(row => TestDict("turnId", ReadString(row, "turn_id", ""), "exchangeId", ReadString(row, "exchange_id", ""),
                             "speakerId", ReadString(row, "speaker_id", ""), "speaker", ReadString(row, "speaker_name", ""),
                             "role", ReadString(row, "role", ""), "text", ReadString(row, "text", ""))).ToList();
+                    var profile = TestDict("name", "Observer", "heroStringId", "observer", "age", 30, "isNoble", true,
+                        "clanName", "PUBLIC_CLAN_FIXTURE");
+                    var foundation = TestDict("background", TestDict("centralWound", "PRIVATE_WOUND_FIXTURE", "publicReputation", "REPUTATION_FIXTURE"),
+                        "hiddenHistory", TestDict("privateBackstory", "CONFIDENCE_FIXTURE"));
+                    var identity = TestDict("identityState", "verified", "canonicalNameAllowed", true, "usableName", "Michael");
                     foreach (string route in new[] { "dialogue", "party_chat", "event" })
                     {
                         var payload = new Dictionary<string, object>(context) { ["interactionMode"] = route,
@@ -1204,9 +1209,6 @@ namespace ReignBetaServer
                         BindPromptTranscriptSources(campaign, "observer", payload, routedLines);
                         var memory = DialogueService.BuildNpcMemoryPacket(campaign, "observer", "player", "", "Continue our conversation", 2000, payload, settings);
                         string memoryText = ReadString(memory, "memoryPacket", "");
-                        var profile = TestDict("name", "Observer", "heroStringId", "observer", "age", 30, "isNoble", true);
-                        var foundation = TestDict("background", TestDict("centralWound", "PRIVATE_WOUND_FIXTURE", "publicReputation", "REPUTATION_FIXTURE"));
-                        var identity = TestDict("identityState", "verified", "canonicalNameAllowed", true, "usableName", "Michael");
                         var envelope = route == "event"
                             ? BuildEventPromptEnvelope(campaign, "window_event", "observer", "Observer", "Michael", "Michael",
                                 "Continue our conversation", "A quiet meeting.", payload, profile, foundation, TestDict(), TestDict(), TestDict(),
@@ -1215,8 +1217,9 @@ namespace ReignBetaServer
                                 "Continue our conversation", "A quiet meeting.", profile, foundation, TestDict(), TestDict(), TestDict(),
                                 routedLines, new(), new(), new(), identity, payload, precomputedMemoryPacket: memoryText, precomputedGroupConversationPrompt: "");
                         string actual = string.Join("\n", envelope.Messages.Select(m => ReadString(m, "content", "")));
-                        Check("own_foundation_reaches_actual_envelope_once_" + route,
-                            actual.Split("PRIVATE_WOUND_FIXTURE").Length == 2 && actual.Split("REPUTATION_FIXTURE").Length == 2);
+                        Check("new_acquaintance_receives_public_foundation_" + route,
+                            actual.Contains("PUBLIC_CLAN_FIXTURE") && !actual.Contains("PRIVATE_WOUND_FIXTURE")
+                            && !actual.Contains("CONFIDENCE_FIXTURE") && !actual.Contains("REPUTATION_FIXTURE"));
                         Check("deduplicated_transcript_window_survives_actual_envelope_" + route,
                             routedLines.TakeLast(30).All(line => actual.Contains(NormalizePromptSegment(ReadString(line, "text", ""))))
                             && Enumerable.Range(11, 30).All(i => actual.Contains("END-SUMMARY-" + i))
@@ -1224,6 +1227,25 @@ namespace ReignBetaServer
                                 "missingRaw", routedLines.TakeLast(30).Where(line => !actual.Contains(NormalizePromptSegment(ReadString(line, "text", "")))).Select(line => ReadString(line, "turnId", "")).ToList(),
                                 "missingSummaries", Enumerable.Range(11,30).Where(i => !actual.Contains("END-SUMMARY-" + i)).ToList(),
                                 "memoryDuplicatesFinalRaw", memoryText.Contains("no payment has occurred")));
+                    }
+                    string pair = RelationshipsService.AmbientPairKey("observer", "player");
+                    RelationshipsSelfTestStore.SeedApproachTestPair(connection, TestDict("pair", pair, "a", "observer", "b", "player", "ab", 92, "ba", 0));
+                    for (int day = 1; day <= 20; day++)
+                        RelationshipsStore.RecordContactDay(connection, TestDict("pair", pair, "timeline", "window_main",
+                            "day", day, "time", (double)day, "source", "meeting_" + day, "party", 0));
+                    foreach (bool privateMeeting in new[] { true, false })
+                    {
+                        var audience = new Dictionary<string, object>(context) { ["worldDay"] = 45d, ["interactionMode"] = "dialogue" };
+                        if (privateMeeting) audience["privateAudienceHeroStringId"] = "observer";
+                        else audience["participants"] = new List<string> { "player", "new_guest" };
+                        var meeting = BuildDialoguePromptEnvelope(campaign, "observer", "Observer", "Michael", "Michael",
+                            "How did you come to serve?", "A meeting in the keep.", profile, foundation, TestDict(), TestDict(), TestDict(),
+                            new(), new(), new(), new(), identity, audience, precomputedMemoryPacket: "", precomputedGroupConversationPrompt: "");
+                        string prompt = string.Join("\n", meeting.Messages.Select(m => ReadString(m, "content", "")));
+                        Check(privateMeeting ? "earned_confidence_reaches_private_envelope_once" : "new_witness_keeps_confidence_out_of_shared_envelope",
+                            prompt.Contains("PUBLIC_CLAN_FIXTURE") && !prompt.Contains("REPUTATION_FIXTURE")
+                            && prompt.Split("PRIVATE_WOUND_FIXTURE").Length == (privateMeeting ? 2 : 1)
+                            && prompt.Split("CONFIDENCE_FIXTURE").Length == (privateMeeting ? 2 : 1));
                     }
                     using var bindingFixture = connection.BeginTransaction();
                     DialogueSelfTestStore.InsertConversationSessions19(connection, TestDict("campaign", campaign));

@@ -2559,9 +2559,10 @@ namespace ReignBetaServer
                     "new[] { subjectId }, worldDay);")
                 && worldRelationshipSource.Contains(
                     "internal static Dictionary<string, object> ResolveEffectiveAttitude(")
-                && worldRelationshipSource.Contains(
-                    "int effective = hasPair ? Clamp(personal + standingValue"),
-                "A verified foreground encounter may refresh only the subject's indexed Public Standing; effective attitude remains a pure directional read and no observer projection is copied into relationship state.");
+                && worldRelationshipSource.Contains("witnessPolicy ? null : ReadPublicStandingRow(")
+                && worldRelationshipSource.Contains("ReputationStore.ReadWitnessDirection(connection,observerId,subjectId)")
+                && worldRelationshipSource.Contains("int effective = Clamp(personal + standingValue"),
+                "A converted encounter reads only that observer's credited direction. A legacy encounter can reconcile the known subject's standing. The effective read combines the selected contribution with personal affinity.");
             add("ruler_diplomacy_uses_personal_affinity_only",
                 worldRelationshipSource.Contains(
                     "internal static Dictionary<string, object> ResolveRulerDiplomaticAttitude(")
@@ -2613,7 +2614,7 @@ namespace ReignBetaServer
                 "Unattended /continuesave readiness has a separate bounded Save Sync restoration allowance, so large campaign snapshots cannot cause a false game-load timeout.");
             add("save_sync_load_retry_receipt_idempotency",
                 saveCoordinatorSource.Contains("[\"loadSessionId\"] = Guid.NewGuid().ToString(\"N\")")
-                && saveCoordinatorSource.Contains("RunLoadHandshakeAsync(generation, loadPayload, campaign, scope)")
+                && saveCoordinatorSource.Contains("RunLoadHandshakeAsync(generation, loadPayload, campaign, scope, requiredOrigin)")
                 && postgreSqlSaveSyncSource.Contains("TryReplaySaveSyncLoadReceipt")
                 && postgreSqlSaveSyncSource.Contains("StoreSaveSyncLoadReceipt")
                 && postgreSqlSaveSyncSource.Contains("[\"idempotentReplay\"] = true"),

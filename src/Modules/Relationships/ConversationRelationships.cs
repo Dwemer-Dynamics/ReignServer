@@ -571,6 +571,16 @@ namespace ReignBetaServer
                         int priorAffinity = Clamp(priorUnderlyingAffinity + observerSocialModifier, -100, 100);
                         Dictionary<string, object> adjudicated = AdjudicateConversationRelationship(connection, campaignId, assessment, priorAffinity);
                         int finalDelta = ReadInt(adjudicated, "finalDelta", 0);
+                        if (finalDelta > 0 && targetId.Equals(playerId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var gain = ApplyPlayerRelationshipGainBudget(connection, receiptId, mode,
+                                timelineId, observerId, playerId, worldDay, priorUnderlyingAffinity, finalDelta);
+                            var modifiers = ReadStringList(adjudicated, "modifiers");
+                            if (gain.Budgeted < gain.Requested) modifiers.Add("player_daily_gain_limit");
+                            if (gain.Applied < gain.Budgeted) modifiers.Add("direct_affinity_at_capacity");
+                            adjudicated["modifiers"] = modifiers;
+                            finalDelta = gain.Applied;
+                        }
                         int resultingUnderlyingAffinity = Clamp(priorUnderlyingAffinity + finalDelta, -100, 100);
                         int resultingAffinity = Clamp(resultingUnderlyingAffinity + observerSocialModifier, -100, 100);
                         if (chemistry == null)
@@ -580,9 +590,9 @@ namespace ReignBetaServer
                             int ab = observerIsA ? resultingUnderlyingAffinity : 0;
                             int ba = observerIsA ? 0 : resultingUnderlyingAffinity;
                             string typeA = ResolvePermanentMbtiTypeById(connection,
-                                campaignId, heroA, (int)Math.Floor(worldDay));
+                                campaignId, heroA, PlayerRelationshipDay(worldDay));
                             string typeB = ResolvePermanentMbtiTypeById(connection,
-                                campaignId, heroB, (int)Math.Floor(worldDay));
+                                campaignId, heroB, PlayerRelationshipDay(worldDay));
                             if (!MbtiDefinitions.ContainsKey(typeA)
                                 || !MbtiDefinitions.ContainsKey(typeB))
                                 throw new InvalidOperationException(
@@ -600,7 +610,7 @@ namespace ReignBetaServer
                                         pairKey, "a_to_b", ab, ba),
                                     ["tagBA"] = DirectionalRelationshipTag(campaignId,
                                         pairKey, "b_to_a", ba, ab),
-                                    ["day"] = (int)Math.Floor(worldDay),
+                                    ["day"] = PlayerRelationshipDay(worldDay),
                                     ["exchange"] = exchangeId,
                                     ["shard"] = RelationshipCadenceShard(campaignId,
                                         pairKey),

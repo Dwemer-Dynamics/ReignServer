@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Reign.Core.Contracts.Relationships;
+
+namespace ReignBetaServer
+{
+    internal static partial class ReputationService
+    {
+        private static List<string> NativeWitnessActors(Dictionary<string, object> payload)
+        {
+            var packet = ReadDictionary(payload, "witnessOutcome");
+            if (ReadString(packet, "schema", "") != ReignWitnessOutcomeRules.Schema) return new();
+            var actors = ReadStringList(packet, "listeners");
+            if (actors.Count > 50) return new();
+            return actors.Append(ReadString(packet, "subject", "")).Where(NativeWitnessId).Distinct(StringComparer.Ordinal).ToList();
+        }
+
+        private static bool NativeWitnessId(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 192
+            && id.All(ch => char.IsLetterOrDigit(ch) || ch == '_' || ch == '-');
+
+        internal static long AcceptNativeWitnessOutcome(ReignDbConnection c, string campaign, string timeline,
+            Dictionary<string, object> payload, string eventId, double day, RelationshipsService.RelationshipFileSnapshot files)
+        {
+            string subject = ReadString(payload, "subjectId", ""), source = ReadString(payload, "sourceEventId", "");
+            string archetype = ReadString(payload, "archetypeId", "");
+            var (conduct, delta) = ReignWitnessOutcomeRules.Classify(archetype, source);
+            var packet = ReadDictionary(payload, "witnessOutcome");
+            string access = ReadString(packet, "access", "");
+            if (conduct.Length == 0 || files == null || !NativeWitnessId(subject) || string.IsNullOrWhiteSpace(eventId)
+                || !double.IsFinite(day) || day < 0 || source.Length == 0 || source.Length > 400
+                || ReadString(packet, "schema", "") != ReignWitnessOutcomeRules.Schema
+                || ReadString(packet, "source", "") != source || ReadString(packet, "subject", "") != subject
+                || access is not ("firsthand" or "official_result")) return 0;
+            string matter = ReadString(payload,"publicMatterId","");
+            if (archetype.StartsWith("witness_court_",StringComparison.Ordinal)
+                && (access != "official_result" || matter.Length == 0 || matter.Length > 192 || matter.Contains('|')
+                    || source != (conduct == "court_correction" ? "noble_reversal|" : "noble_judgment|") + matter + "|" + subject)) return 0;
+            var rows = ReadDictionaryList(packet, "people");
+            var listeners = ReadStringList(packet, "listeners");
+            var edges = ReadDictionaryList(packet, "contacts");
+            if (rows.Count > 251 || listeners.Count > 50 || edges.Count > 200 || rows.Count == 0) return 0;
+            var people = rows.GroupBy(row => ReadString(row, "heroStringId", ""), StringComparer.Ordinal).ToList();
+            if (people.Any(group => !NativeWitnessId(group.Key) || group.Count() != 1)) return 0;
+            var byId = people.ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            if (!byId.TryGetValue(subject, out var subjectRow) || listeners.Any(id => !byId.ContainsKey(id))) return 0;
+            var present = listeners.Append(subject).ToHashSet(StringComparer.Ordinal);
+            var onward = edges.ToLookup(edge => ReadString(edge, "from", ""), StringComparer.Ordinal);
+            var ids = present.Where(id => id != subject).Select(id => RelationshipsService.AmbientPairKey(id, subject)).ToList();
+            var pairs = RelationshipsStore.ReadPromptAudiencePairs(c, ids).ToDictionary(row => (string)row["pair_key"], StringComparer.Ordinal);
+            var exposure = new List<WitnessExposure>();
+            foreach (string id in present)
+            {
+                var traits = files.Document(id, "traits.json");
+                var person = byId[id];
+                var contacts = new List<WitnessContact>();
+                var stakes = new List<WitnessStake>();
+                int affinity = 0;
+                if (id != subject)
+                {
+                    pairs.TryGetValue(RelationshipsService.AmbientPairKey(id, subject), out var pair);
+                    if (pair != null) affinity = EffectiveDirectionalAffinity(pair, ReadString(pair, "hero_a_id", "") == id);
+                    bool family = DialogueService.WitnessFamily(person, subjectRow);
+                    double stake = family || ReadInt(pair, "lover_active", 0) != 0 ? 1.25 : 1;
+                    stakes.Add(new(subject, stake, DialogueService.WitnessTemperament(conduct, traits, family)));
+                    foreach (var edge in onward[id].DistinctBy(edge => ReadString(edge, "to", "")).Take(4))
+                    {
+                        string recipient = ReadString(edge, "to", ""), reach = ReadString(edge, "reach", "");
+                        if (present.Contains(recipient) || !byId.TryGetValue(recipient, out var other)) continue;
+                        bool verified = reach == "friends" ? DialogueService.WitnessFamily(person, other)
+                            : reach == "clan" && ReadString(person, "clanId", "").Length > 0
+                              && ReadString(person, "clanId", "") == ReadString(other, "clanId", "");
+                        if (!verified) continue;
+                        var contact = DialogueService.WitnessTravelContact(person, other, reach);
+                        if (contact != null) contacts.Add(contact);
+                    }
+                }
+                exposure.Add(new(id, id == subject ? "participant" : access == "official_result" ? "official_result" : "witness",
+                    Math.Max(0, affinity), RelationshipsService.RelationshipTraitPercent(traits, "loyalty") / 100d,
+                    WitnessInclination(traits), stakes, contacts));
+            }
+            string summary = DialogueService.LimitText(ReadString(payload, "provenanceSummary", ""), 420);
+            if (summary.Length == 0) return 0;
+            string kind = access == "official_result" ? "public_court_record" : "native_outcome";
+            string proof = conduct == "public_accusation" ? "allegation" : access == "firsthand" ? "firsthand"
+                : ReadString(payload,"publicFindingEvidence","") == "corroborated" ? "corroborated" : "authoritative";
+            var fact = new WitnessedFact(campaign, timeline, day, kind, source,
+                eventId, DialogueService.PromptHash(string.Join("|", source, subject, conduct, summary)), conduct,
+                subject, "", subject, summary, delta, conduct == "public_accusation" ? .65 : Math.Abs(delta) / 60d, proof,
+                ReadString(subjectRow, "kingdomId", ""), ReadString(subjectRow, "clanId", ""));
+            return conduct == "court_correction" ? CorrectCourtFinding(c,fact,"noble_judgment|" + matter + "|" + subject,exposure)
+                : RecordWitnessedFact(c, fact, exposure);
+        }
+    }
+}

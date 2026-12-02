@@ -20,6 +20,7 @@ namespace ReignBetaServer
 #endif
             routes.Post("/rumors/submit", request => ReputationService.RegisterSocialOccurrenceApi(request.JsonBody));
             routes.Post("/rumors/status", request => ReputationService.SocialCharacterStatusApi(request.JsonBody));
+            routes.Post("/reputation/player-log", request => ReputationService.PlayerReputationLog(request.JsonBody));
             routes.Post("/rumors/correct", request => ReputationService.CorrectSocialOccurrenceApi(request.JsonBody));
             routes.Post("/social/catalog", request => ReputationService.SocialCatalogUpdateApi(request.JsonBody));
             routes.Get("/social/catalog", request => ReputationService.SocialCatalogApi(request.Query.ToDictionary(

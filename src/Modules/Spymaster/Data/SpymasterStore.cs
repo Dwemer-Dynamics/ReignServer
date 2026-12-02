@@ -22,7 +22,11 @@ ORDER BY started_day DESC,updated_ts DESC LIMIT 12;", parameters, transaction);
 phase,mission_type,target_type,target_id,target_name,started_day,due_day,resolved_day,request_summary,result_summary,payload_json,updated_ts)
 VALUES($campaign,$timeline,$mission,$spymaster,$phase,$type,$targetType,$target,$targetName,$started,$due,$resolved,$request,$result,$payload,$ts)
 ON CONFLICT(campaign_id,timeline_id,mission_id) DO UPDATE SET phase=$phase,resolved_day=$resolved,
-result_summary=$result,payload_json=$payload,updated_ts=$ts;", parameters, transaction);
+result_summary=$result,payload_json=$payload,updated_ts=$ts
+WHERE (spymaster_mission_memory.phase<>'resolved' OR EXCLUDED.phase='resolved')
+AND spymaster_mission_memory.spymaster_hero_id=EXCLUDED.spymaster_hero_id
+AND spymaster_mission_memory.mission_type=EXCLUDED.mission_type AND spymaster_mission_memory.target_id=EXCLUDED.target_id
+AND spymaster_mission_memory.started_day=EXCLUDED.started_day AND spymaster_mission_memory.due_day=EXCLUDED.due_day;", parameters, transaction);
         }
 
         internal static bool MitigationReceiptTableExists(ReignDbConnection connection)

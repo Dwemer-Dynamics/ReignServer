@@ -432,6 +432,8 @@ namespace ReignBetaServer
             Dictionary<string, object> result;
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
+                if (LegacySocialWritesClosed(connection, campaignId, ReadString(payload,"timelineId","main")))
+                    return LegacySocialReadOnly();
                 EnsureSocialReputationSchema(connection);
                 result = RegisterSocialOccurrence(connection, campaignId, payload);
             }
@@ -484,6 +486,8 @@ namespace ReignBetaServer
         {
             string timelineId = ReadString(payload, "timelineId", "main");
             string archetypeId = ReadString(payload, "archetypeId", "");
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                return new() { ["ok"]=true,["retired"]=true,["exposed"]=false,["promoted"]=false };
             string threadKey = ReadString(payload, "threadKey", "");
             double worldDay = archetypeId == "whoremonger" ? ReadDouble(payload, "worldDay", 0d)
                 : Math.Floor(ReadDouble(payload, "worldDay", 0d) + 0.000001d);
@@ -908,6 +912,7 @@ namespace ReignBetaServer
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 EnsureSocialReputationSchema(connection);
+                if (LegacySocialWritesClosed(connection,campaignId,timelineId)) return LegacySocialReadOnly();
                 Dictionary<string, object> occurrence = ReputationStore.SelectRumorOccurrences13(connection, new Dictionary<string, object> { ["id"] = occurrenceId, ["campaign"] = campaignId, ["timeline"] = timelineId }).FirstOrDefault();
                 if (occurrence == null) return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Occurrence not found." };
                 long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -957,6 +962,18 @@ namespace ReignBetaServer
             double worldDay = ReadDouble(payload, "worldDay", 0d);
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
+                string activeTimeline = WorldSimulationService.ActiveWorldHistoryTimeline(connection);
+                if (!payload.ContainsKey("timelineId") && !string.IsNullOrWhiteSpace(activeTimeline))
+                    timelineId = activeTimeline;
+                if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                {
+                    if (!payload.ContainsKey("worldDay")) worldDay = ResolveCharacterSocialWorldDay(connection,campaignId,timelineId);
+                    string player = ReadString(ReputationStore.PlayerLogIdentity(connection),"hero_id","");
+                    return new() { ["ok"]=true, ["policy"]="witnessed", ["subjectId"]=subjectId,
+                        ["witnessAccounts"]=KnownAccounts(connection,timelineId,player,subjectId,worldDay,24),
+                        ["rumors"]=Array.Empty<object>(), ["reputations"]=Array.Empty<object>() };
+                }
+                if (LegacySocialWritesClosed(connection,campaignId,timelineId)) return LegacySocialReadOnly();
                 EnsureSocialReputationSchema(connection);
                 if (ExpireSocialRumors(connection, campaignId, timelineId, worldDay) > 0)
                     ReconcileSocialRelationshipsForSubjects(connection, campaignId, timelineId, new[] { subjectId }, worldDay);
@@ -998,6 +1015,10 @@ namespace ReignBetaServer
                     ["rumors"] = new List<object>(),
                     ["reputations"] = new List<object>()
                 };
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                return new() { ["known"]=true, ["policy"]="witnessed", ["observerId"]=observerId, ["subjectId"]=subjectId,
+                    ["witnessAccounts"]=KnownAccounts(connection,timelineId,observerId,subjectId,worldDay,4),
+                    ["familyAttentionContext"]=CourtService.BuildFamilyAttentionContext(connection,campaignId,timelineId,observerId,subjectId,worldDay) };
             if (ExpireSocialRumors(connection, campaignId, timelineId, worldDay) > 0)
                 ReconcileSocialRelationshipsForSubjects(connection, campaignId, timelineId, new[] { subjectId }, worldDay);
             List<Dictionary<string, object>> rumors = ReputationStore.SelectRumorSubjectTags15(connection, new Dictionary<string, object> { ["campaign"] = campaignId, ["timeline"] = timelineId, ["subject"] = subjectId, ["day"] = worldDay });
@@ -1031,6 +1052,13 @@ namespace ReignBetaServer
             if (!ReadBool(standing, "known", false)) return "SOCIAL KNOWLEDGE: No verified identity, so do not use social hearsay about this person.";
             List<string> lines = new List<string>();
             string attention = ReadString(standing, "familyAttentionContext", "");
+            if (ReadString(standing,"policy","") == "witnessed")
+            {
+                if (attention.Length > 0) lines.Add(attention);
+                lines.AddRange(ReadDictionaryList(standing,"witnessAccounts").Select(KnownAccountLine));
+                return lines.Count == 0 ? "" : "WHAT YOU KNOW ABOUT THIS PERSON\n"
+                    + string.Join("\n",lines) + "\nPreserve each account's certainty. Consider who can hear you before sharing it.";
+            }
             string sharedFavor = ReadString(standing, "sharedFavorContext", "");
             if (!string.IsNullOrWhiteSpace(attention)) lines.Add(attention);
             if (!string.IsNullOrWhiteSpace(sharedFavor)) lines.Add(sharedFavor);
@@ -1071,6 +1099,8 @@ namespace ReignBetaServer
         internal static List<Dictionary<string, object>> LoadKnownSocialContextCandidates(ReignDbConnection connection,
             string campaignId, string timelineId, string observerId, double worldDay, string topic)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
+                return WitnessMemoryCandidates(connection,timelineId,observerId,worldDay,topic);
             EnsureSocialReputationSchema(connection);
             ExpireSocialRumors(connection, campaignId, timelineId, worldDay);
             List<Dictionary<string, object>> candidates = new List<Dictionary<string, object>>();
@@ -1103,6 +1133,7 @@ namespace ReignBetaServer
 
         internal static int ExpireSocialRumors(ReignDbConnection connection, string campaignId, string timelineId, double worldDay)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return 0;
             int forgottenCount = ExpireRulerFavorContact(connection, campaignId, timelineId, worldDay).Count
                 + ExpireWhoremongerActivity(connection, campaignId, timelineId, worldDay);
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -1135,6 +1166,7 @@ namespace ReignBetaServer
             string timelineId, IEnumerable<string> subjectIds, double worldDay,
             bool schemaReady = false, bool rumorsAlreadyExpired = false)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return;
             if (!schemaReady) EnsureSocialReputationSchema(connection);
             if (!rumorsAlreadyExpired)
                 ExpireSocialRumors(connection, campaignId, timelineId,

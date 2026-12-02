@@ -137,8 +137,8 @@ namespace Reign.Core.Contracts.Government
         {
             // Relationship ranks genuinely willing members; it cannot create policy willingness.
             return (candidates ?? Array.Empty<GovernmentSponsorCandidate>())
-                .Where(x => x != null && x.Eligible && x.IssueSupport > 0 && !string.IsNullOrWhiteSpace(x.HeroId))
-                .OrderByDescending(x => x.IssueSupport + Clamp(x.PetitionerRelation, -100, 100) / 5)
+                .Where(x => x != null && x.Eligible && x.IssueSupport + Math.Min(0,x.HouseAdjustment) > 0 && !string.IsNullOrWhiteSpace(x.HeroId))
+                .OrderByDescending(x => x.IssueSupport + Math.Min(0,x.HouseAdjustment) + Clamp(x.PetitionerRelation, -100, 100) / 5)
                 .ThenBy(x => x.HeroId, StringComparer.Ordinal).Select(x => x.HeroId).FirstOrDefault() ?? string.Empty;
         }
 
@@ -175,5 +175,6 @@ namespace Reign.Core.Contracts.Government
         public bool Eligible { get; set; }
         public int IssueSupport { get; set; }
         public int PetitionerRelation { get; set; }
+        public int HouseAdjustment { get; set; }
     }
 }

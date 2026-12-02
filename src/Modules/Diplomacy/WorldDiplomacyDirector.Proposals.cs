@@ -260,15 +260,17 @@ namespace ReignBetaServer
                 FindDirectorRulerAttitude(responder, proposer);
             double relationshipModifier = Clamp(-25d, 25d,
                 ReadDouble(responderAttitude, "effectiveAttitude", 0d) / 4d);
+            int houseAdjustment = ReadInt(responderAttitude,"allianceHouseAdjustment",0);
             double finalChance = Clamp(5d, 95d, baseWillingness
                 + ReadDouble(leverage, "powerModifier", 0d)
                 + ReadDouble(leverage, "considerationValue", 0d)
-                + relationshipModifier);
+                + relationshipModifier + houseAdjustment);
             double roll = StableDirectorRoll(campaignId, (int)Math.Floor(worldDay), "alliance_accept|" + ReadString(proposer, "kingdomId", "") + "|" + ReadString(responder, "kingdomId", "") + "|" + (counter ? "counter|" : "initial|") + Json.Serialize(ReadDictionary(candidate, "terms") ?? new Dictionary<string, object>()));
             audit = new Dictionary<string, object>(leverage, StringComparer.OrdinalIgnoreCase)
             {
                 ["baseWillingness"] = baseWillingness, ["finalChance"] = finalChance, ["roll"] = roll,
                 ["relationshipModifier"] = relationshipModifier,
+                ["allianceHouseAdjustment"] = houseAdjustment,
                 ["responderPersonalAffinity"] = ReadInt(responderAttitude,
                     "personalAffinity", 0),
                 ["proposerPublicStanding"] = ReadInt(responderAttitude,

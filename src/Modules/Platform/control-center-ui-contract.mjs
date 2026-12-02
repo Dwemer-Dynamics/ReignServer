@@ -41,6 +41,19 @@ try {
   });
   await page.goto('http://reign-preview.invalid/preview');
   await page.waitForLoadState('networkidle');
+  const witnessReads = [];
+  await page.route('**/world-test/details?**', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('incident') !== '42') return route.fallback();
+    witnessReads.push({ method: route.request().method(), pageSize: query.get('pageSize') });
+    await route.fulfill({ json: { ok: true, coverage: 'observed', page: 1, hasMore: false, rows: [
+      { kind: 'reaction', person: 'listener', day: 18, record: { incident_no: 42, version: 1, seq: 21,
+        observer_id: 'listener', subject_id: 'courtier', world_time: 18, evidence_weight: 0.75,
+        stake: 1, temperament: 1, judged_base: -18, prior_credit: -7, actual: -7, confirmation: true } },
+      { kind: 'confirmation_result', person: 'listener', day: 18, record: { incident_no: 42,
+        independent_witness: 'Eyewitness <at court>', outcome: 'confirmed_independently' } }
+    ] } });
+  });
   const permittedColors = await page.evaluate(tokens => {
     const probe = document.createElement('span'); probe.style.display = 'none'; document.body.append(probe);
     const colors = Object.values(tokens).map(value => { probe.style.color = value; return getComputedStyle(probe).color; });
@@ -204,6 +217,29 @@ try {
     await page.locator('#characterEditorPanel').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-character.png`), fullPage: true });
     await page.evaluate(() => {
+      characterEditorState.data.socialStanding = {
+        policy: 'witnessed',
+        knownToCharacter: [{number: 23, label: 'Witnessed', description: 'The gate held <at dawn>.', knownDay: 17, version: 2}],
+        knownToPlayer: [{number: 31, label: 'Heard report', description: 'A merchant delivered grain.', knownDay: 19, version: 1}],
+        archive: [{label: 'Martial renown', day: 9, description: 'A record from before conversion.'}]
+      };
+      document.getElementById('characterEditorPanel').innerHTML = renderCharacterSocialStanding();
+    });
+    const panel = page.locator('#characterEditorPanel');
+    const columns = panel.locator('.socialStandingColumn');
+    assert.equal(await columns.count(), 2);
+    assert.match(await columns.first().innerText(), /Accounts this character knows[\s\S]*#23[\s\S]*The gate held <at dawn>\./);
+    assert.match(await columns.last().innerText(), /What you have heard about them[\s\S]*#31[\s\S]*Heard report/);
+    assert.doesNotMatch(await columns.first().innerText(), /#31/);
+    assert.doesNotMatch(await columns.last().innerText(), /#23/);
+    assert.equal(await panel.locator('.socialAddButton, at').count(), 0);
+    assert.equal(await panel.locator('details').getAttribute('open'), null);
+    await panel.locator('summary').click();
+    assert.match(await panel.locator('details').innerText(), /record from before conversion/);
+    await auditStyle(`${width}-witnessed-character`);
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({path: path.join(outputDirectory, `${width}-witnessed-character.png`), fullPage: true});
+    await page.evaluate(() => {
       selectControlCenterTab('worldtest');
       renderWorldTest({ campaignId: 'preview', timelineId: 'main', overallStatus: 'healthy', firstObservedDay: 1, latestObservedDay: 8,
         kingdomLeaders: { status: 'warning', activeKingdoms: 2, matrix: [
@@ -214,6 +250,28 @@ try {
     await auditStyle(`${width}-populated-world`);
     await page.locator('#worldTestKingdomLeadersCard').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-world.png`) });
+    await page.evaluate(async () => {
+      const campaigns = document.getElementById('worldTestCampaign');
+      campaigns.replaceChildren(new Option('Preview', 'preview', true, true));
+      document.getElementById('worldTestSubsystem').value = 'witnessed incidents';
+      document.getElementById('worldTestWitnessNumber').value = '42';
+      await loadWorldTestDetails();
+    });
+    const evidence = page.locator('#worldTestDetails details');
+    assert.equal(await evidence.count(), 2);
+    const beforeExpand = witnessReads.length;
+    await evidence.first().locator('summary').click();
+    assert.match(await evidence.first().innerText(), /judged base\s+-18/);
+    assert.match(await evidence.first().innerText(), /prior credit\s+-7/);
+    assert.match(await evidence.first().innerText(), /evidence weight\s+0\.75/);
+    await evidence.last().locator('summary').click();
+    assert.match(await evidence.last().innerText(), /Eyewitness <at court>/);
+    assert.equal(await evidence.last().locator('at').count(), 0);
+    assert.equal(witnessReads.length, beforeExpand);
+    assert.deepEqual(witnessReads.at(-1), { method: 'GET', pageSize: '25' });
+    await auditStyle(`${width}-witness-receipts`);
+    await page.locator('#worldTestDetails').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(outputDirectory, `${width}-witness-receipts.png`) });
   }
   await page.evaluate(() => selectControlCenterTab('general'));
   await page.locator('#host').focus();
@@ -238,6 +296,7 @@ try {
   const report = { schema: 'reign-control-center-navigation-ui-v1', ok: true, isolated: true, sourceHash,
     source: path.resolve(fixtureDirectory), results, styleResults, palette, errors, interceptedRequests: requests,
     rememberedPage: true, keyboardAccess: true, unsavedDraftsPreserved: true, retiredClientRemoved: true, logPaging: true,
+    witnessedProfiles: { widths: [1672, 1024, 600], distinctObservers: true, readOnlyArchive: true },
     coverage: 'Navigation/loader dispatch and rendered empty-state matrix. Providers, campaigns and backend tool execution are outside this fixture.',
     fidelityScope: 'All Control Center CSS uses frozen palette tokens, with computed-style audits, populated renderer fixtures and control-state checks; existing logo/portrait bytes, native shells and Bannerlord adapters are unchanged.' };
   await fs.writeFile(path.join(outputDirectory, 'ui-report.json'), JSON.stringify(report, null, 2));

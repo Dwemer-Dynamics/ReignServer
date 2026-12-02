@@ -57,6 +57,7 @@ namespace ReignBetaServer
             int year=ReadInt(payload,"nativeYear",-1), proposals=0,rolls=0,refused=0;
             bool playerLetters = ReadBool(payload, "playerMarriageLetters", false);
             long period=ArrangedMarriagePolicy.Period(day),ts=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            ReputationService.HouseDecisionContext houseDecisions = null;
             foreach(var clan in clans.Where(x=>ReadString(x,"leaderId","")!="" && (!playerLetters || !ReadBool(x,"isPlayerClan",false))))
             {
                 var leaderTimer=System.Diagnostics.Stopwatch.StartNew();
@@ -74,6 +75,8 @@ namespace ReignBetaServer
                 WorldSimulationService.RecordWorldTestCounter(c,campaign,timeline,(int)Math.Floor(day),"marriages","leader_roll_"+period+"_"+leaderId,
                     new Dictionary<string,object>{{"arrangedLeaderRolls",1},{"arrangedRollPassed",rollStatus=="passed"?1:0},{"arrangedRollFailed",rollStatus=="failed"?1:0},{"arrangedNoEligibleMember",rollStatus=="no_member"?1:0}});
                 if(rollStatus!="passed")continue;
+                houseDecisions ??= new(c,campaign,timeline,day,clans.Select(row=>ReadString(row,"leaderId","")),true,
+                    nobles.Where(row=>ReadString(row,"spouseId","")=="").Select(row=>ReadString(row,"heroStringId","")));
                 var choices=new List<Dictionary<string,object>>();
                 foreach(var a in members)
                 foreach(var b in nobles.Where(x=>ReadString(x,"clanId","")!=clanId&&ReadString(x,"spouseId","")==""))
@@ -86,9 +89,14 @@ namespace ReignBetaServer
                     var quote=MarriageQuote(campaign,a,b,clan,other,kingdoms,year); if(quote==null)continue;
                     var otherLeader=nobles.FirstOrDefault(x=>ReadString(x,"heroStringId","")==ReadString(other,"leaderId",""))??new Dictionary<string,object>();
                     double multiplier=ArrangedMarriageCourtshipMultiplier(c,aid,bid,day);
-                    double approvalA=DynasticMarriageScore(clan,other,leader,a,b)*multiplier;
+                    string otherLeaderId = ReadString(other,"leaderId","");
+                    int houseA = houseDecisions.Adjustment(leaderId,ReadString(other,"clanId",""),bid);
+                    double approvalA=DynasticMarriageScore(clan,other,leader,a,b)*multiplier
+                        + (houseDecisions.Attitude(leaderId,bid) ?? 0)/5d + houseA;
                     if(approvalA<25)continue;
-                    double approvalB=DynasticMarriageScore(other,clan,otherLeader,b,a)*multiplier;
+                    int houseB = houseDecisions.Adjustment(otherLeaderId,clanId,aid);
+                    double approvalB=DynasticMarriageScore(other,clan,otherLeader,b,a)*multiplier
+                        + (houseDecisions.Attitude(otherLeaderId,aid) ?? 0)/5d + houseB;
                     int fee=ReadInt(quote,"fee",0); string payer=ReadString(quote,"payerId","");
                     var payerClan=ReadString(clan,"leaderId","")==payer?clan:other;
                     double available=ReadDouble(payerClan,"leaderGold",ReadDouble(payerClan,"gold",0))-ReservedMarriageGold(c,timeline,payer);
@@ -100,7 +108,7 @@ namespace ReignBetaServer
                     if(refusal!=""&&RelationshipsStore.SelectArrangedMarriageRefusals(c, new Dictionary<string,object>{{"k",key},{"t",timeline}}).Any())continue;
                     if(ReadBool(quote,"royalException",false)&&RoyalMarriageReserved(c,timeline,a,b,year))continue;
                     choices.Add(new Dictionary<string,object>{{"a",a},{"b",b},{"other",other},{"otherLeader",otherLeader},{"quote",quote},
-                        {"approvalA",approvalA},{"approvalB",approvalB},{"rank",ArrangedMarriagePolicy.Rank(approvalA,approvalB,ReadInt(clan,"tier",0),ReadInt(other,"tier",0),ReadInt(quote,"fiefsA",0),ReadInt(quote,"fiefsB",0))},
+                        {"approvalA",approvalA},{"approvalB",approvalB},{"houseA",houseA},{"houseB",houseB},{"rank",ArrangedMarriagePolicy.Rank(approvalA,approvalB,ReadInt(clan,"tier",0),ReadInt(other,"tier",0),ReadInt(quote,"fiefsA",0),ReadInt(quote,"fiefsB",0))},
                         {"sum",approvalA+approvalB},{"gap",Math.Abs(ReadInt(clan,"tier",0)-ReadInt(other,"tier",0))},{"ids",aid+"|"+bid},{"refusal",refusal},{"refusalKey",key}});
                 }
                 var chosen=choices.OrderByDescending(x=>ReadDouble(x,"rank",0)).ThenByDescending(x=>ReadDouble(x,"sum",0)).ThenBy(x=>ReadInt(x,"gap",0)).ThenBy(x=>ReadString(x,"ids",""),StringComparer.Ordinal).FirstOrDefault();
@@ -111,6 +119,8 @@ namespace ReignBetaServer
                 bool player=ReadBool(clan,"isPlayerClan",false)||ReadBool(targetClan,"isPlayerClan",false);
                 bool diplomatic=ReadString(clan,"kingdomId","")!=ReadString(targetClan,"kingdomId","")&&(ReadBool(clan,"isRulingClan",false)||ReadBool(targetClan,"isRulingClan",false));
                 var detail=new Dictionary<string,object>{{"leaderAApproval",scoreA},{"leaderBApproval",scoreB},{"compelled",true},{"marriageTerms",terms},{"refusalReason",why},{"refusalKey",ReadString(chosen,"refusalKey","")},{"diplomaticPackageRequired",diplomatic}};
+                detail["leaderAHouseAdjustment"]=ReadInt(chosen,"houseA",0);
+                detail["leaderBHouseAdjustment"]=ReadInt(chosen,"houseB",0);
                 CreateMarriageEvaluation(c,campaign,timeline,"arranged",why!=""?"refused":player?(playerLetters?"player_offer_pending":"player_court_pending"):diplomatic?"awaiting_diplomacy":"approved",day,first,second,clan,targetClan,Math.Min(scoreA,scoreB),
                     ArrangedMarriageResentment(first,second,leader,scoreA),ArrangedMarriageResentment(second,first,ReadDictionary(chosen,"otherLeader"),scoreB),detail);
                 proposals++; if(why!="")refused++;
@@ -139,6 +149,7 @@ namespace ReignBetaServer
         {
             string key=proposal+"|leaders|"+from+"|"+to;
             if(from==""||to==""||from==to||RelationshipsStore.SelectArrangedMarriageEffects(c, new Dictionary<string,object>{{"k",key}}).Any())return;
+            delta = BudgetAcceptedDirectGain(c, timeline, from, to, "arranged_marriage_leaders", proposal, day, delta);
             ApplyAuthoritativeRelationshipDelta(c,campaign,from,to,delta,day,"arranged_marriage_leaders",timeline,true);
             RelationshipsStore.InsertArrangedMarriageEffects(c, new Dictionary<string,object>{{"k",key},{"t",timeline},{"p",proposal},{"d",delta}});
         }

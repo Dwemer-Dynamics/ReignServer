@@ -182,6 +182,14 @@ namespace ReignBetaServer
                     ["isDancePhase"] = IsSocialEventDancePhase(payload),
                     ["canInvitePlayerToDance"] = CanSocialEventSpeakerInviteToDance(payload, request)
                 };
+                // A progressive turn owns one audience snapshot. Preserve older
+                // single-speaker packets when the envelope lacks a given field.
+                foreach (string field in new[] { "attendees", "sceneParticipants", "localPresence",
+                    "groupHistoryContext", "gossipPresence", "gossipClockEpoch", "gossipReadyNonces",
+                    "worldDay", "timelineId", "worldHistorySequence", "conversationDateLabel" })
+                {
+                    if (payload.TryGetValue(field, out var shared)) speakerPayload[field] = shared;
+                }
                 speakerPayload["sceneContext"] = ReadString(speakerPayload, "sceneContext", "")
                     + "\n" + DialogueService.GroupConversationParticipationGuidance;
                 if (spokenResults.Count > 0)

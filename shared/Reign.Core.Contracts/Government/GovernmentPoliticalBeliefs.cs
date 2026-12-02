@@ -183,6 +183,23 @@ namespace Reign.Core.Contracts.Government
             return personNorm == 0 || partyNorm == 0 ? 0 : Math.Max(-100, Math.Min(100, 100 * dot / Math.Sqrt(personNorm * partyNorm)));
         }
 
+        public static double BeliefCompatibility(GovernmentPoliticalProfile observer, GovernmentPoliticalProfile other)
+        {
+            if (!Valid(observer) || !Valid(other)) throw new ArgumentException("Complete applied political profiles are required.");
+            var positions = other.Values.ToDictionary(value => value.Value);
+            double dot = 0, observerNorm = 0, otherNorm = 0;
+            foreach (var own in observer.Values)
+            {
+                var theirs = positions[own.Value];
+                double ownPosition = own.Stance * own.Importance / 10000d;
+                double otherPosition = theirs.Stance * theirs.Importance / 10000d;
+                dot += ownPosition * otherPosition;
+                observerNorm += ownPosition * ownPosition;
+                otherNorm += otherPosition * otherPosition;
+            }
+            return observerNorm == 0 || otherNorm == 0 ? 0 : Math.Max(-100, Math.Min(100, 100 * dot / Math.Sqrt(observerNorm * otherNorm)));
+        }
+
         public static int Alignment(GovernmentPoliticalProfile profile, IReadOnlyDictionary<ReignGovernmentPlank, int> impacts)
         {
             if (!Valid(profile)) throw new ArgumentException("A complete applied profile is required.");
