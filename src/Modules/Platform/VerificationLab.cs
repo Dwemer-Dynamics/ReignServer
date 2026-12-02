@@ -451,7 +451,8 @@ namespace ReignBetaServer
             }
             if (string.Equals(requestedSuite, "personal_gossip", StringComparison.OrdinalIgnoreCase))
             {
-                AddSubsystemListSummary(checks, "contracts.personal_gossip", "personal_gossip", DialogueService.RunPersonalGossipSelfTests());
+                AddSubsystemListSummary(checks, "contracts.personal_gossip", "personal_gossip",
+                    DialogueService.RunPersonalGossipSelfTests(), caseResultLimit:512);
                 return;
             }
             if (string.Equals(requestedSuite, "communications", StringComparison.OrdinalIgnoreCase))
