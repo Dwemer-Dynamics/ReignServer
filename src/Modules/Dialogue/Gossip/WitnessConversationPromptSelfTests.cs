@@ -17,8 +17,8 @@ namespace ReignBetaServer
             const string questionAboutReports = "What have you heard about Ildra's food and security reports, Rhagaea calling someone love, and Arelion's missing seal?";
             const string verdict = "Ildra ruled in favor of the eastern house.";
             const string aftermath = "The feud between the two houses remains unresolved.";
-            const string foodFinding = "Most surveyed fiefs had food in reserve.";
-            const string orderFinding = "Security was consistently strong in most surveyed fiefs.";
+            const string foodFinding = "Most holdings covered by the report had food in store.";
+            const string orderFinding = "Good order held in most of the holdings covered by the report.";
             const string topicOnly = "Ildra became the subject of an earlier kingdom-wide food report.";
             string attributed = "Heard report (said by this person) — " + report;
             string aside = "*I whisper to Doran* " + question + " *I face the group* " + publicWords;
@@ -69,6 +69,13 @@ namespace ReignBetaServer
                         && !outsideReports.Reference.Contains("The court withdrew its charge over the missing seal.")
                         && !outsideReports.All.Contains(foodFinding) && !outsideReports.All.Contains(orderFinding)
                         && !outsideReports.All.Contains(report),
+                        TestDict("informed", PromptHash(informedReports.Reference), "outside", PromptHash(outsideReports.Reference)));
+                    check("named_inquiry_final_writer_keeps_report_scope_and_distinguishes_speculation_" + mode,
+                        new[] { informedReports, outsideReports }.All(writer => writer.Budgeted
+                            && writer.Reference.Contains("Keep qualifiers such as one, some or most with the claim.")
+                            && writer.Reference.Contains("place, participant, action or cause only when an account you know supports it.")
+                            && writer.Reference.Contains("One remark establishes one occasion.")
+                            && writer.Reference.Contains("as your own opinion.")),
                         TestDict("informed", PromptHash(informedReports.Reference), "outside", PromptHash(outsideReports.Reference)));
                     check("named_inquiry_final_writer_keeps_public_verdict_and_unresolved_aftermath_" + mode,
                         new[] { informedReports, outsideReports }.All(writer => writer.Budgeted

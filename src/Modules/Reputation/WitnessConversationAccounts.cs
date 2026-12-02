@@ -80,11 +80,11 @@ namespace ReignBetaServer
             switch (ReadString(row,"archetype",""))
             {
                 case "provider_of_the_realm":
-                    if (ReadBool(row,"broad_supply",false)) findings.Add("Most surveyed fiefs had food in reserve.");
+                    if (ReadBool(row,"broad_supply",false)) findings.Add("Most holdings covered by the report had food in store.");
                     if (ReadBool(row,"recovery",false)) findings.Add("Food supplies recovered after a spell of hunger in at least one surveyed fief.");
                     break;
                 case "keeper_of_order":
-                    if (ReadBool(row,"broad_order",false)) findings.Add("Security was consistently strong in most surveyed fiefs.");
+                    if (ReadBool(row,"broad_order",false)) findings.Add("Good order held in most of the holdings covered by the report.");
                     if (ReadBool(row,"recovery",false)) findings.Add("Security recovered in at least one surveyed fief where it had been low.");
                     break;
                 case "starving_crown":
@@ -109,7 +109,7 @@ namespace ReignBetaServer
             if (string.IsNullOrWhiteSpace(timeline)) timeline = "main";
             if (!RelationshipsService.WitnessOpinionsActive(c,campaign,timeline)) return false;
             var names = ReputationStore.NamedInquirySubjects(c,InquiryNamePhrases(text));
-            var lines = new List<(string Text, long OriginalGovernmentReport)>();
+            var lines = new List<(string Text, long OriginalGovernmentReport, string PublicAuthor)>();
             var questionWords = DialogueService.MemoryQueryTerms(text);
             foreach (var person in names)
             {
@@ -119,7 +119,7 @@ namespace ReignBetaServer
                 {
                     if (names.Any(n => ReadString(n,"hero_id","").Length>0
                         && ReadString(n,"label","").StartsWith(name+" ",StringComparison.OrdinalIgnoreCase))) continue;
-                    lines.Add((name+" — the name is ambiguous. Ask whom the player means before attributing a story.",0));
+                    lines.Add((name+" — the name is ambiguous. Ask whom the player means before attributing a story.",0,""));
                     continue;
                 }
                 if (id.Equals(observer,StringComparison.OrdinalIgnoreCase)
@@ -128,7 +128,7 @@ namespace ReignBetaServer
                     .Where(w => w is not ("know" or "heard" or "hear" or "tell" or "anything" or "think" or "rumor" or "rumour" or "gossip"))
                     .Take(12).ToArray();
                 var accounts = KnownAccounts(c,timeline,observer,id,day,3,forConversation:true,topicTerms:terms);
-                lines.Add((name + (accounts.Count==0 ? " — you have no report to share." : ":"),0));
+                lines.Add((name + (accounts.Count==0 ? " — you have no report to share." : ":"),0,""));
                 foreach (var row in accounts)
                 {
                     string role = ReadString(row,"conduct","") switch
@@ -139,7 +139,10 @@ namespace ReignBetaServer
                     };
                     long original = ReadInt(row,"version",0)==1 && ReadString(row,"conduct","") is ("government_success" or "government_failure")
                         ? ReadLong(row,"number",0) : 0;
-                    lines.Add(("  " + row["label"] + role + " — " + row["description"],original));
+                    string author=ReadInt(row,"version",0)==1 && ReadString(row,"sourceKind","")=="accepted_public_words"
+                        && ReadString(row,"conduct","") is ("public_accusation" or "public_commendation")
+                        ? ReadString(row,"authorId","") : "";
+                    lines.Add(("  " + row["label"] + role + " — " + row["description"],original,author));
                 }
                 if (subjects.Count==3) break;
             }
@@ -149,13 +152,35 @@ namespace ReignBetaServer
                 var originals = lines.Select(line => line.OriginalGovernmentReport).Where(number => number>0).Distinct().ToArray();
                 var findings = ReputationStore.NamedInquiryGovernmentFindings(c,campaign,originals)
                     .ToDictionary(row => ReadLong(row,"incident_no",0),GovernmentReportFinding);
-                foreach (var (line, number) in lines)
+                // Read only this observer's established identity for authors of accounts already selected.
+                // An audible allegation identifies its named subject, not an unknown accuser.
+                var authors=lines.Select(line=>line.PublicAuthor).Where(id=>id.Length>0 && id!=observer && id!=player)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var knownAuthors=CharactersService.ReadAudienceAcquaintances(c,observer,authors);
+                foreach (var (line, number, author) in lines)
                 {
                     findings.TryGetValue(number,out var finding);
-                    prompt.AppendLine(line + (string.IsNullOrEmpty(finding) ? "" : " " + finding));
+                    string attribution="";
+                    if (author.Length>0)
+                    {
+                        var identity=ReadDictionary(payload,"identityView");
+                        if (author==observer) attribution=" You were the original speaker.";
+                        else
+                        {
+                            string speaker=author==player ? ReadFirstString(identity,"usableName","safeLabel") : "";
+                            if (knownAuthors.TryGetValue(author,out var known))
+                            {
+                                var view=CharactersService.BuildIdentityView(known,new());
+                                speaker=ReadFirstString(view,"usableName","safeLabel");
+                            }
+                            attribution=" The original speaker was "+(speaker.Length==0 ? "an unidentified speaker" : speaker)+".";
+                        }
+                    }
+                    prompt.AppendLine(line + (string.IsNullOrEmpty(finding) ? "" : " " + finding) + attribution);
                 }
                 prompt.AppendLine("Speak in your own words. You can be discreet, give your opinion, decline to share, or say which details never reached you. A report can be about someone you have never met. Attribute what you heard, what you witnessed and what was publicly announced to their respective sources.");
                 prompt.AppendLine("Each account gives the extent of its information. If only the topic is known, leave its findings unknown. A public announcement elsewhere in your memory can supply public news even when you have no personal report. Keep who did or said what, the direction and scope of the finding, and whether anything remained pending, unresolved, corrected or withdrawn. When a ruling settles one question but leaves a wider dispute open, preserve that distinction. Use the recorded words for a direct quotation. You may speak of ordinary custom as custom. Illustrations, style examples and unrelated facts supply no evidence about this person.");
+                prompt.AppendLine("The version you know sets the level of detail. Keep qualifiers such as one, some or most with the claim. Give a particular place, participant, action or cause only when an account you know supports it. One remark establishes one occasion. You may voice suspicions about its meaning as your own opinion.");
             }
             return lines.Count>0;
         }

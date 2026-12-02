@@ -27,7 +27,7 @@ namespace ReignBetaServer
             return ReputationStore.KnownWitnessIncidents(c, parameters, forConversation).Select(row => new Dictionary<string,object> {
                 ["number"]=row["incident_no"], ["version"]=row["version"], ["description"]=row["summary"],
                 ["subjectId"]=row["subject_id"], ["secondSubjectId"]=row["second_subject"],
-                ["conduct"]=row["conduct"], ["authorId"]=row["author_id"],
+                ["conduct"]=row["conduct"], ["authorId"]=row["author_id"], ["sourceKind"]=row["source_kind"],
                 ["knownDay"]=row["learned_day"], ["evidence"]=ReadString(row,"evidence",""),
                 ["label"]=WitnessEvidenceLabel(ReadString(row,"evidence",""),ReadString(row,"reason","")) }).ToList();
         }
