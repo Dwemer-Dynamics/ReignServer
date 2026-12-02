@@ -8,13 +8,42 @@ namespace ReignBetaServer
 {
     internal static partial class ReputationService
     {
-        private static readonly Regex InquiryCue = new(
-            @"\b(?:tell me|what about|what of|heard|hear of|hear about|know of|know about|know anything|do you know|who is|who was|what do you think|rumou?rs?|gossip|word of|news of)\b",
+        private static readonly Regex InquiryStart = new(
+            @"^(?:(?:please|so|well|now)[,\s]+)*(?:who|what|where|when|which|why|how|tell me|have you|did you|do you|can you|could you|would you|is there|any (?:word|news|reports?|rumou?rs?|gossip)|(?:word|news|reports?|rumou?rs?|gossip) (?:of|about)|i(?:'d| would) like to (?:hear|know)|i want to (?:hear|know))\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex InquiryReference = new(
+            @"\b(?:about|of|regarding|concerning)\s+(?:him|her|them)\b|\b(?:his|her|their)\s+(?:rule|reputation|conduct|deeds)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex InquiryWord = new(@"[\p{L}\p{M}\p{Nd}]+(?:['’\-][\p{L}\p{M}\p{Nd}]+)*");
 
-        internal static bool IsWitnessInquiry(string text) => !string.IsNullOrWhiteSpace(text)
-            && (text.Contains('?') || InquiryCue.IsMatch(text));
+        internal static string WitnessInquiryTopic(string speech)
+        {
+            if (string.IsNullOrWhiteSpace(speech)) return "";
+            var questions = new List<string>();
+            string previous = "";
+            foreach (Match match in Regex.Matches(speech,@"[^.!?;\r\n]+[.!?;]?"))
+            {
+                string sentence = match.Value.Trim();
+                string clause = sentence, preceding = previous;
+                // A new question after a comma can change subjects in the middle of a sentence.
+                if (!InquiryStart.IsMatch(clause))
+                    foreach (Match pause in Regex.Matches(sentence,@"[,—–:]\s*"))
+                    {
+                        string next = sentence[(pause.Index+pause.Length)..];
+                        if (!InquiryStart.IsMatch(next)) continue;
+                        preceding = sentence[..pause.Index];
+                        clause = next;
+                        break;
+                    }
+                if (clause.EndsWith('?') || InquiryStart.IsMatch(clause))
+                {
+                    if (preceding.Length>0 && InquiryReference.IsMatch(clause)) questions.Add(preceding);
+                    questions.Add(clause);
+                }
+                previous = sentence;
+            }
+            return string.Join(" . ",questions);
+        }
 
         // Supply exact words and contiguous names from the player's current utterance. A phrase never
         // crosses a sentence or a comma. The database resolves names before it reads any accounts.

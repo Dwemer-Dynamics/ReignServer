@@ -160,10 +160,12 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             }
             string turnText = ReadFirstString(eventPayload, "playerText", "text", "message");
             string playerWords = string.Join(" . ",DialogueService.AcceptedRelationshipSpeech(turnText));
+            string inquiryWords = ReputationService.WitnessInquiryTopic(playerWords);
+            string subjectWords = inquiryWords.Length==0 ? playerWords : inquiryWords;
             var mentionContext = eventPayload;
-            if (playerWords != turnText)
+            if (subjectWords != turnText)
             {
-                mentionContext = new Dictionary<string,object>(eventPayload) { ["playerText"]=playerWords };
+                mentionContext = new Dictionary<string,object>(eventPayload) { ["playerText"]=subjectWords };
                 mentionContext.Remove("text");
                 mentionContext.Remove("message");
             }
@@ -194,7 +196,7 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 .Where(id => !privateScene || id.Equals(playerId, StringComparison.OrdinalIgnoreCase)
                     || (!whispered && admitted.Contains(id)))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(51).ToList();
-            bool inquiry = !ReadBool(eventPayload, "officialMemoryFirewall", false) && ReputationService.IsWitnessInquiry(playerWords);
+            bool inquiry = !ReadBool(eventPayload, "officialMemoryFirewall", false) && inquiryWords.Length>0;
             var builder = new StringBuilder();
             var inquirySubjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool namedInquiry = false;
@@ -203,7 +205,7 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             {
                 using var lookup = ReignDatabase.OpenCampaignConnection(campaignId);
                 namedInquiry = ReputationService.AppendWitnessInquiry(builder, inquirySubjects, lookup, campaignId,
-                    speakerHeroId, playerId, eventPayload, playerWords);
+                    speakerHeroId, playerId, eventPayload, inquiryWords);
                 if (mentionedIds.Any(inquirySubjects.Contains))
                     historyMentions = mentionedIds.Where(id => !inquirySubjects.Contains(id)
                         || CharactersService.IdentityStateVerified(CharactersService.ReadAcquaintance(lookup, speakerHeroId, id))).ToList();

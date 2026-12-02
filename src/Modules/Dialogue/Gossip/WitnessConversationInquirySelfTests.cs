@@ -94,6 +94,10 @@ WHERE incident_no=$incident AND observer_id=$observer;",GossipFields("incident",
                 && ReadStringList(Ask(observer,"Any news of mara?"),"inquirySubjectIds").SequenceEqual(new[]{"inquiry_c"}),null);
             check("private_stage_direction_is_not_a_spoken_question_about_the_ruler",
                 !Words(Ask(observer,"*I wonder what Rhagaea said at court.* What is for supper?")).Contains(report),null);
+            check("incidental_named_statement_does_not_change_the_subject_of_the_question",
+                !ReadBool(Ask(observer,"I met Rhagaea yesterday. Where are the stables?"),"namedWitnessInquiry",false)
+                && !ReadBool(Ask(observer,"I met Rhagaea yesterday, where are the stables?"),"namedWitnessInquiry",false)
+                && Words(Ask(observer,"I met Rhagaea yesterday. What have you heard about her?")).Contains(report),null);
             CheckNamedWitnessPromptMessages(campaign,timeline,observer,outsider,question,report,check);
         }
     }
