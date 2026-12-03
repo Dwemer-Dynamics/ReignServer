@@ -390,21 +390,22 @@ namespace ReignBetaServer
             string prompt = BuildCoreSkillAwarenessPrompt(hero, stack);
             string directFoundation = DialogueService.BuildStableCharacterPrompt("narrative_test_ruler", "Test ruler", hero, stack);
             var currentWounds = ReadDictionaryList(ResolveEffectiveNarrative(stack), "items").Where(item => ReadString(item, "category", "") == "wound").ToList();
-            check("all_current_wounds_and_reputation_always_present", currentWounds.All(item => directFoundation.Contains(ReadString(item, "description", "")))
-                && directFoundation.Contains("PUBLIC REPUTATION") && directFoundation.Contains("CENTRAL WOUNDS")
-                && directFoundation.Contains(ReadString(ReadDictionary(written, "life"), "reputation", "")),
-                "The owner's complete current wound and reputation foundation does not depend on selected context or retrieval mode.");
+            check("shared_foundation_contains_no_private_wounds", currentWounds.Count>0 && currentWounds.All(item => !directFoundation.Contains(ReadString(item,"description","")))
+                && !directFoundation.Contains("CENTRAL WOUNDS"), "Different listeners can share the same foundation without inheriting confidences.");
             var legacyFoundation = TestDict("background", TestDict("centralWound", "LEGACY_WOUND", "publicReputation", "LEGACY_REPUTATION", "reputation", "LEGACY_REPUTATION"));
             string legacyCharacter = DialogueService.BuildStableCharacterPrompt("legacy", "Legacy", hero, legacyFoundation);
-            check("legacy_wound_and_reputation_preserved_without_alias_duplicate", legacyCharacter.Contains("LEGACY_WOUND")
-                && legacyCharacter.Split("LEGACY_REPUTATION").Length == 2, "Legacy foundation fields remain always available, with exact reputation aliases deduplicated.");
+            check("legacy_wound_requires_earned_private_context", !legacyCharacter.Contains("LEGACY_WOUND")
+                && !legacyCharacter.Contains("LEGACY_REPUTATION") && DialogueService.AudienceDisclosurePrompt(BuildDisclosurePromptView(legacyFoundation,4),"past").Contains("LEGACY_WOUND"),
+                "A legacy wound is available to a trusted audience in the live turn.");
             var staleFoundation = CloneDictionary(stack); staleFoundation["background"] = ReadDictionary(legacyFoundation, "background");
             string currentCharacter = DialogueService.BuildStableCharacterPrompt("current", "Current", hero, staleFoundation);
             check("current_narrative_overrides_legacy_wound_alias", !currentCharacter.Contains("LEGACY_WOUND") && !currentCharacter.Contains("LEGACY_REPUTATION"),
                 "A current narrative does not resurrect obsolete legacy wounds or reputation.");
-            check("projected_list_prose_reaches_prompt", !directFoundation.Contains("System.Collections")
-                && directFoundation.Contains(ReadString(ReadDictionaryList(written, "items").First(x => ReadString(x, "category", "") == "formative"), "description", "")),
-                "Fresh in-memory projections render real formative prose without relying on a save/reload to normalize list types.");
+            string formative=ReadString(ReadDictionaryList(written,"items").First(x=>ReadString(x,"category","")=="formative"),"description","");
+            var familiar=BuildDisclosurePromptView(stack,3);
+            check("formative_prose_requires_earned_history", formative.Length>0 && !directFoundation.Contains(formative)
+                && ReadDictionaryList(ResolveEffectiveNarrative(familiar),"items").Any(i=>ReadString(i,"description","")==formative),
+                "The earned view preserves the actual formative item while the reusable foundation omits it.");
             check("strong_but_contextual_prompt", prompt.Contains("THREE DEFINING PERSONAL INTERESTS") && prompt.Contains("actual question")
                 && prompt.Contains("PRIVATE") && prompt.Contains("Interest is not expertise"),
                 "The same core-skill prompt seam carries all three interests, duty/context guards, privacy and native capability boundaries.");
@@ -421,9 +422,10 @@ namespace ReignBetaServer
             string rankedFoundation = DialogueService.BuildStableCharacterPrompt("narrative_test_ruler", "Test ruler", hero, unrankedLegacy);
             unrankedLegacy.Remove("narrative");
             check("ranked_motivations_replace_legacy_prompt", !rankedFoundation.Contains("obsolete_unranked_fear_marker")
-                && rankedFoundation.Contains("CURRENT PERSONAL IMPORTANCE")
-                && DialogueService.BuildStableCharacterPrompt("narrative_test_ruler", "Test ruler", hero, unrankedLegacy).Contains("obsolete_unranked_fear_marker"),
-                "A v5 foundation uses its rated defining concerns without repeating every legacy motivation at equal prominence; old campaigns keep their existing motivation prompt.");
+                && !rankedFoundation.Contains("CURRENT PERSONAL IMPORTANCE")
+                && !DialogueService.AudienceDisclosurePrompt(BuildDisclosurePromptView(unrankedLegacy,0),"fear").Contains("obsolete_unranked_fear_marker")
+                && DialogueService.AudienceDisclosurePrompt(BuildDisclosurePromptView(unrankedLegacy,4),"fear").Contains("obsolete_unranked_fear_marker"),
+                "Older campaigns retain earned legacy concerns on the live turn, outside the reusable foundation.");
             var effective = ResolveEffectiveNarrative(stack);
             var unchanged = MergeEditedNarrative(written, effective, effective);
             check("editor_preserves_development", ReadDictionaryList(unchanged, "items").Select(NarrativeItemFingerprint)

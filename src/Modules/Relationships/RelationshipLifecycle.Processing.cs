@@ -760,7 +760,8 @@ namespace ReignBetaServer
                 };
             }
 
-            Dictionary<string, int> standings = RelationshipsStore.SelectCharacterPublicStanding(connection, new Dictionary<string, object>
+            bool witnessed = WitnessOpinionsActive(connection,campaignId,timelineId);
+            Dictionary<string, int> standings = witnessed ? null : RelationshipsStore.SelectCharacterPublicStanding(connection, new Dictionary<string, object>
                 {
                     ["campaign"] = campaignId,
                     ["timeline"] = timelineId
@@ -836,10 +837,12 @@ namespace ReignBetaServer
                         new Dictionary<string, object>());
                 }
 
-                int standingA = standings.TryGetValue(heroA,
-                    out int standingAValue) ? standingAValue : 0;
-                int standingB = standings.TryGetValue(heroB,
-                    out int standingBValue) ? standingBValue : 0;
+                // The ledger already materialized the two observers' credited opinions. Move each
+                // by the actual direct change, including when an earlier credit reached a boundary.
+                int standingA = witnessed ? ReadInt(row,"effective_affinity_b_to_a",oldBA) - oldBA
+                    : standings.GetValueOrDefault(heroA);
+                int standingB = witnessed ? ReadInt(row,"effective_affinity_a_to_b",oldAB) - oldAB
+                    : standings.GetValueOrDefault(heroB);
                 int effectiveAB = Clamp(affinityAB + standingB, -100, 100);
                 int effectiveBA = Clamp(affinityBA + standingA, -100, 100);
                 int projected = ProjectNativeRelation(connection, heroA, heroB,

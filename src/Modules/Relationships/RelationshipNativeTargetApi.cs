@@ -70,7 +70,7 @@ namespace ReignBetaServer
                     try { RelationshipsStore.Rollback(connection); } catch { }
                     throw;
                 }
-                return new Dictionary<string, object>
+                var response = new Dictionary<string, object>
                 {
                     ["ok"] = true,
                     ["campaignId"] = campaignId,
@@ -89,6 +89,31 @@ namespace ReignBetaServer
                     ["prunedAlignedCount"] = prunedAlignedCount,
                     ["batchLimit"] = maxBatchSize
                 };
+                if (payload.ContainsKey("localMarkets"))
+                {
+                    try
+                    {
+                        response["localMarkets"] = ReadLocalMarketSnapshot(connection, campaignId, timelineId, ReadDictionaryList(payload, "localMarkets"));
+                    }
+                    catch (Exception error) when (error is System.Data.Common.DbException or TimeoutException)
+                    {
+                        // Target claims above have committed. Return them even when the optional price read fails.
+                        response["localMarkets"] = TestDict("active", false, "status", "unavailable", "rows", Array.Empty<object>());
+                    }
+                }
+                if (payload.ContainsKey("sponsorship"))
+                {
+                    try
+                    {
+                        response["sponsorship"] = ReputationService.ReadSponsorshipAccounts(connection,campaignId,timelineId,
+                            ReadDouble(payload,"worldDay",0),ReadDictionaryList(payload,"sponsorship"));
+                    }
+                    catch (Exception error) when (error is System.Data.Common.DbException or TimeoutException)
+                    {
+                        response["sponsorship"] = TestDict("status","unavailable");
+                    }
+                }
+                return response;
             }
         }
 

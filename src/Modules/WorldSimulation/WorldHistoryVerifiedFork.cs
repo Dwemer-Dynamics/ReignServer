@@ -140,6 +140,18 @@ namespace ReignBetaServer
                     transaction);
                 if (ReadVerifiedForkChild(connection, request, child, savedDay, transaction) == null)
                     return UnprovenVerifiedFork();
+                if (TableExists(connection, "player_relationship_gain_receipts"))
+                    RelationshipsStore.InheritPlayerGainsAtFork(connection, transaction, request.Timeline, child,
+                        savedDay, (int)Math.Floor(savedDay + 0.000001d));
+                if (TableExists(connection, "witness_streams"))
+                {
+                    ReputationStore.InheritWitnessStream(connection, transaction, request.Timeline, child);
+                    ReputationStore.AlignWitnessPolicyAfterVerifiedFork(connection, child);
+                }
+                if (TableExists(connection, "witness_arrival_queue"))
+                    ReputationStore.InheritWitnessQueue(connection, transaction, request.Timeline, child);
+                if (TableExists(connection, "relationship_contact_days"))
+                    RelationshipsStore.InheritDisclosureAtFork(connection, transaction, request.Timeline, child, savedDay);
                 transaction.Commit();
             }
             else

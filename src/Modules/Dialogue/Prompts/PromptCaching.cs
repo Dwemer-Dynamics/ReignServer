@@ -437,7 +437,8 @@ namespace ReignBetaServer
             Dictionary<string, object> identityView,
             Dictionary<string, object> turnPayload,
             string precomputedMemoryPacket = null,
-            string precomputedGroupConversationPrompt = null)
+            string precomputedGroupConversationPrompt = null,
+            int replyCharacterLimit = 0)
         {
             characteristics = CharactersService.ScopeReportedCharacteristicSpeech(campaignId, characteristics, heroId,
                 ReadFirstString(turnPayload, "playerHeroStringId", "mainHeroStringId", "playerId"),
@@ -602,6 +603,7 @@ namespace ReignBetaServer
             if (!string.IsNullOrWhiteSpace(naturalnessPrompt)) liveTurn += "\n\n" + naturalnessPrompt;
             string culturalVoiceReminder = CulturalVoiceTurnReminder(profile, false);
             if (!string.IsNullOrWhiteSpace(culturalVoiceReminder)) liveTurn += "\n\n" + culturalVoiceReminder;
+            liveTurn += ConversationReplyLengthInstruction(replyCharacterLimit);
             budgeted.Structure.MarkedLiveTurn = liveTurn;
             PromptEnvelope envelope = CreatePromptEnvelope("dialogue", variant, globalPrefix, characterPrefix, budgeted.Structure.WithoutMarkers(liveTurn));
             CharactersService.AttachNpcPurposePrompt(envelope, turnPayload, heroId);
@@ -669,7 +671,8 @@ namespace ReignBetaServer
             string precomputedMemoryPacket = null,
             string precomputedGroupConversationPrompt = null,
             Dictionary<string, object> precomputedMotiveDecision = null,
-            PublishedPartyReplayView publishedParty = null)
+            PublishedPartyReplayView publishedParty = null,
+            int replyCharacterLimit = 0)
         {
             bool privateInput = ReadBool(eventPayload, "privatePlayerInputForSpeaker", false);
             var reportedSpeechParticipants = privateInput ? Enumerable.Empty<string>()
@@ -816,6 +819,7 @@ namespace ReignBetaServer
             if (!string.IsNullOrWhiteSpace(naturalnessPrompt)) liveTurn += "\n\n" + naturalnessPrompt;
             string culturalVoiceReminder = CulturalVoiceTurnReminder(profile, false);
             if (!string.IsNullOrWhiteSpace(culturalVoiceReminder)) liveTurn += "\n\n" + culturalVoiceReminder;
+            liveTurn += ConversationReplyLengthInstruction(replyCharacterLimit);
             budgeted.Structure.MarkedLiveTurn = liveTurn;
             PromptEnvelope envelope = CreatePromptEnvelope("social_event", variant, globalPrefix, characterPrefix, budgeted.Structure.WithoutMarkers(liveTurn));
             CharactersService.AttachNpcPurposePrompt(envelope, eventPayload, heroId);

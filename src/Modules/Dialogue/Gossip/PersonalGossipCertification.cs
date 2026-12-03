@@ -121,7 +121,7 @@ namespace ReignBetaServer
                 || !double.IsFinite(ReadDouble(p, "worldDay", double.NaN))
                 || Math.Abs(ReadDouble(presence, "worldDay", -1) - ReadDouble(p, "worldDay", -2)) > 1d / 1440)
                 throw new InvalidOperationException("A complete current native roster is required.");
-            if (!new[] { "catalog", "snapshot", "presence_contract", "prepare", "policy_probe", "tick", "conversation", "composition_probe" }.Contains(phase))
+            if (!new[] { "catalog", "snapshot", "event_crowd", "presence_contract", "prepare", "policy_probe", "tick", "conversation", "composition_probe" }.Contains(phase))
                 throw new ArgumentException("Unknown gossip test phase.");
             if (phase == "composition_probe") return PersonalGossipCompositionProbe(campaign, timeline, p, test);
             using (gossipGateOwned ? null : PersistenceService.EnterCampaignWorkLock(GossipGate(campaign)))
@@ -132,6 +132,8 @@ namespace ReignBetaServer
                 var selected = ReadStringList(test, "heroIds");
                 string actor = ReadString(test, "actorHeroId", "");
                 if (actor.Length > 0 && !selected.Contains(actor)) selected.Add(actor);
+                string observer = ReadString(test, "observerHeroId", "");
+                if (observer.Length > 0 && !selected.Contains(observer)) selected.Add(observer);
                 selected = selected.Concat(ReadStringList(test, "participantHeroIds")).Distinct(StringComparer.Ordinal).ToList();
                 string search = ReadString(test, "search", "");
                 int offset = Clamp(ReadInt(test, "offset", 0), 0, 8192), limit = Clamp(ReadInt(test, "limit", 50), 1, 100);
@@ -269,18 +271,36 @@ namespace ReignBetaServer
             string phase = ReadString(test, "phase", "");
             var fields = new List<string> { "caseId", "phase" };
             if (phase == "catalog") fields.AddRange(new[] { "search", "heroIds", "offset", "limit" });
-            if (phase == "snapshot") fields.AddRange(new[] { "heroIds", "actorHeroId", "offset", "limit" });
+            if (phase == "snapshot") fields.AddRange(new[] { "heroIds", "actorHeroId", "offset", "limit", "eventFixtureId" });
+            if (phase == "event_crowd") fields.AddRange(new[] { "eventFixtureId", "guestCount", "actorHeroId", "observerHeroId" });
             if (phase == "prepare") fields.AddRange(new[] { "actorHeroId", "sourceMarker", "placements", "relationships", "traitProfiles", "draws", "compositionMode", "activateResidents" });
             if (phase == "policy_probe") fields.AddRange(new[] { "actorHeroId", "heroIds", "sourceText", "mentionedIds", "targets", "topicType" });
-            if (phase == "conversation") fields.AddRange(new[] { "actorHeroId", "playerTurns", "conversationMode", "participantHeroIds" });
+            if (phase == "conversation") fields.AddRange(new[] { "actorHeroId", "playerTurns", "conversationMode", "participantHeroIds", "eventFixtureId" });
             if (phase == "composition_probe") fields.AddRange(new[] { "actorHeroId", "messageId" });
             if (test.Keys.Any(k => !fields.Contains(k))) throw new ArgumentException("Unknown or wrong-phase gossip field.");
+            static bool ExactId(object raw, int maximum) => raw is string id && id.Length > 0 && id.Length <= maximum
+                && id.All(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-' or ':');
+            if (test.TryGetValue("eventFixtureId", out var fixture) && (!ExactId(fixture, 64)
+                || phase == "conversation" && ReadString(test, "conversationMode", "") != "social_event"))
+                throw new ArgumentException("An event fixture requires an exact identity and the social_event conversation mode.");
+            if (phase == "event_crowd")
+            {
+                if (!test.ContainsKey("eventFixtureId") || !test.TryGetValue("guestCount", out var rawCount)
+                    || rawCount is not (int or long) || Convert.ToInt64(rawCount) is not (5 or 25 or 50))
+                    throw new ArgumentException("An event crowd needs an exact fixture identity and 5, 25 or 50 guests.");
+                if (test.TryGetValue("actorHeroId", out var actor) && !ExactId(actor, 128)
+                    || test.TryGetValue("observerHeroId", out var observer) && (!ExactId(observer, 128)
+                        || Convert.ToInt64(rawCount) == 5 || Equals(actor, observer)))
+                    throw new ArgumentException("Choose an exact speaker and a distinct observer outside the five suggested speakers.");
+            }
             if (phase == "composition_probe" && (ReadString(test, "actorHeroId", "").Length == 0 || ReadString(test, "messageId", "").Length == 0))
                 throw new ArgumentException("A composition probe needs exact actorHeroId and messageId.");
             foreach (string key in new[] { "heroIds", "mentionedIds", "placements", "traitProfiles", "targets" })
                 if ((key.EndsWith("Ids", StringComparison.Ordinal) ? ReadStringList(test, key).Count : ReadDictionaryList(test, key).Count) > 16) throw new ArgumentException("At most sixteen participants per field.");
             if (ReadDictionaryList(test, "relationships").Count > 64) throw new ArgumentException("At most 64 relationship rows.");
             var group = ReadStringList(test, "participantHeroIds");
+            if (test.ContainsKey("eventFixtureId") && group.Count > 5)
+                throw new ArgumentException("A staged social event supports at most five active speakers.");
             if (phase == "conversation" && ReadString(test, "conversationMode", "") == "party_chat" && !test.ContainsKey("participantHeroIds"))
                 throw new ArgumentException("Party chat needs explicit exact participants.");
             if (test.ContainsKey("participantHeroIds") && (group.Count < 2 || group.Count > 8

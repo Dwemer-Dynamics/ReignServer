@@ -5,6 +5,15 @@ namespace ReignBetaServer
 {
     internal static partial class DialogueStore
     {
+        internal static List<Dictionary<string,object>> ActivePrivateVisitPromises(ReignDbConnection c,string visibleTimeline,
+            Dictionary<string,object> p) => ReignDatabase.QuerySql(c,@"SELECT obligations.* FROM obligations
+CROSS JOIN LATERAL (SELECT NULLIF(BTRIM(payload_json),'')::jsonb AS record) AS promise
+WHERE owed_by IN ($subject,$playerAlias) AND owed_to<>'' AND created_day<=$day AND status IN ('active','open','unresolved','pending')
+ AND promise.record->>'recordKind'='promise' AND promise.record->>'acceptanceStatus'='accepted'
+ AND promise.record->'sourceEvidence'->>'status'='supported_span'
+ AND (promise.record->'sourceEvidence'->>'quote') ~* 'brothel|madam|tavern house|pleasure house'
+ AND "+visibleTimeline+" ORDER BY created_day DESC,obligation_id;",p);
+
         internal static List<Dictionary<string, object>> SelectSchemaMeta(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT value FROM schema_meta WHERE key=$key;", parameters, transaction);

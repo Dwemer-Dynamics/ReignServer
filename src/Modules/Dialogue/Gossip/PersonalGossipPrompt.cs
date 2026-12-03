@@ -49,20 +49,29 @@ Use the opaque alias 'player' for the current player's confidence, even when you
 For other owners use only resolved identities actually supported by the quoted source, never a name from background context.
 When the player privately entrusts a plan or gift to you, include 'player'; naming only yourself as the confidant is incorrect.
 These private metadata aliases do not reveal an unknown player's identity or grant permission to contact them.
-For a public interaction, optionally return a separate publicWitnessSignals array with at most two entries {topic:'shared_activity|relationship|politics|gift|conversation', evidenceQuote:'exact current publicly spoken words', salience:0, confidence:0.0, privacy:'public|personal|intimate|secret', existencePrivacy:'public|personal|intimate|secret', promisedSecrecy:false}.
-Classify both privacy fields and the actual secrecy promise explicitly. Only public detail/public existence with no secrecy promise is eligible for this public-witness origin; confidential words do not become public merely because the venue has other people.
-This classifies what an actual bystander could hear, never a bystander's private feelings or a completed unseen event. Salience uses 0,25,50,75,100: 25 a mild social detail; 50 an interesting public choice or development, such as accepting a dance invitation; 75 a strong public revelation; 100 exceptional. Routine greetings are 0. Confidence must be >=0.80.
-Quote public speech outside narration markers. Do not quote thoughts, whispers, quiet exclusive asides, private replies, earlier retrieved material, hypothetical actions or a player's unaccepted proposal as a completed act. If the scene is private or no public witness is recorded, return []. A public statement proves only that its author said it.
-The server independently binds the exact public quotation to accepted source turns and actual native witnesses. It supplies identities, personality, audiences, probabilities, limits and delays; these metadata do not announce delivery.
+" + PublicWitnessSignalContract + @"
 The server decides whether, to whom, when, and with what permitted exaggeration a story is told.
 Do not narrate an offscreen conversation or incoming answer as having happened because you emitted a signal.
 If you actually bring up a nominated received gossip topic in this reply, optionally include raisedGossip:[{receiptId,evidenceQuote}]
 with the exact words of this reply. Do not mark something raised merely because it was available in memory.";
 
+        private const string PublicWitnessSignalContract = @"Consider the current player's public contribution and your own spoken reply separately. Return publicWitnessSignals for qualifying words from either author, even when you decline to comment on the player's statement. Otherwise return []. At most two entries: {source:'player|reply', topic:'shared_activity|relationship|politics|gift|conversation', conduct:'none|public_familiarity|improper_flirtation|reciprocal_married_flirtation|sovereign_humiliation|public_commendation|public_accusation', subjectName:'exact name spoken, otherwise empty', evidenceQuote:'exact complete publicly spoken clause', salience:0, confidence:0.0, privacy:'public|personal|intimate|secret', existencePrivacy:'public|personal|intimate|secret', promisedSecrecy:false}.
+Classify both privacy fields and the actual secrecy promise explicitly. Only public detail/public existence with no secrecy promise is eligible for this public-witness origin; confidential words do not become public merely because the venue has other people.
+This classifies what an actual bystander could hear, never a bystander's private feelings or a completed unseen event. Salience uses 0,25,50,75,100: 25 a mild social detail; 50 an interesting public choice or development, such as accepting a dance invitation; 75 a strong public revelation; 100 exceptional. Routine greetings are 0. Confidence must be >=0.80.
+Quote public speech outside narration markers. Do not quote thoughts, whispers, quiet exclusive asides, private replies, earlier retrieved material, hypothetical actions or a player's unaccepted proposal as a completed act. If the scene is private or no public witness is recorded, return []. A public statement proves only that its author said it.
+The server independently binds the exact public quotation to accepted source turns and actual native witnesses. It supplies identities, personality, audiences, probabilities, limits and delays; these metadata do not announce delivery.
+Use public_accusation or public_commendation when the author makes a substantive public allegation or commendation. Its subject is the person praised or accused, who can be absent. A name used to address the listener is separate. Give the actual subject's spoken name and keep the original attribution, exact words and qualifications. An allegation establishes only who said it. A defense, opinion on policy, performance, denial or quotation of somebody else's words does not make its speaker the accuser. Use public_familiarity for an intimate form of address that actually risks a breach of public etiquette given the relationship and occasion, improper_flirtation for overt improper courtship, or sovereign_humiliation for a deliberate insult to the sovereign being addressed. A publicly addressed endearment may qualify even if the other person does not reciprocate. Family affection, friendly manners, disagreement and a discussion of love do not establish a breach. Use none for routine conduct. For reciprocal_married_flirtation supply reciprocalQuote from the other participant's publicly spoken response in this same exchange. Your character decides freely what to say.";
+
         private static string BuildPersonalGossipPrompt(string campaign, string hero, Dictionary<string, object> payload, List<string> sourceIds,
             bool separateIdentitySystemMessage = false)
         {
-            if (ReadBool(payload, "officialMemoryFirewall", false) || !ReadBool(PersonalGossipSettings(), "enabled", true)) return "";
+            if (ReadBool(payload, "officialMemoryFirewall", false)) return "";
+            if (!ReadBool(PersonalGossipSettings(), "enabled", true))
+            {
+                var scene = ConversationSceneSnapshot(ReadString(payload, "mode", "dialogue"), payload);
+                return !ReadBool(scene, "private", true) && ReadInt(scene, "witnessCount", 0) != 0
+                    ? PublicWitnessSignalContract : "";
+            }
             try
             {
                 var text = new StringBuilder();
@@ -323,15 +332,19 @@ with the exact words of this reply. Do not mark something raised merely because 
             var ready = schema ? DialogueStore.SelectPersonalGossipMessages12(c, GossipFields("timeline", timeline)).Select(r => ReadString(GossipJson(r), "readyNonce", "")).Where(n => n.Length > 0).ToList() : new List<string>();
             var communications = CommunicationReadiness(c, timeline, day);
             object nextDueDay = next != null && next.TryGetValue("next_day", out object value) && value != null && value != DBNull.Value ? value : null;
+            double? witnessDue = ReputationStore.NextWitnessArrival(c,timeline);
+            if (witnessDue.HasValue && (nextDueDay == null || Convert.ToDouble(nextDueDay)>witnessDue.Value)) nextDueDay=witnessDue.Value;
             return new GossipDeliveryReadinessResponse
             {
                 CampaignId = campaign, TimelineId = timeline,
-                Enabled = ReadBool(PersonalGossipSettings(), "enabled", true) || ReadBool(communications, "active", false), SchemaReady = schema, ClockEpoch = GossipClockEpoch(c),
+                Enabled = ReadBool(PersonalGossipSettings(), "enabled", true) || ReadBool(communications, "active", false) || witnessDue.HasValue,
+                SchemaReady = schema || witnessDue.HasValue, ClockEpoch = GossipClockEpoch(c),
                 PendingComposition = Count("pending") + Count("generating") + ReadLong(communications, "pending", 0) + ReadLong(communications, "failed", 0),
                 AwaitingNativeClock = Count("awaiting_native_clock"),
                 FailedComposition = Count("generation_failed") + ReadLong(communications, "failed", 0), ReadyNonces = ready, Communications = communications,
                 NextDueDay = nextDueDay,
-                DueInTransit = schema ? ReadInt(DialogueStore.CountPersonalGossipMessages2(c, GossipFields("timeline", timeline, "day", day)).FirstOrDefault(), "count", 0) + ReadLong(communications, "due", 0) : ReadLong(communications, "due", 0)
+                DueInTransit = (schema ? ReadInt(DialogueStore.CountPersonalGossipMessages2(c, GossipFields("timeline", timeline, "day", day)).FirstOrDefault(), "count", 0) : 0)
+                    + ReadLong(communications, "due", 0) + (witnessDue.HasValue && witnessDue.Value<=day ? ReputationStore.CountDueWitnessArrivals(c,timeline,day) : 0)
             }.ToDictionary();
         }
     }

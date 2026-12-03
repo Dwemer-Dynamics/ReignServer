@@ -8,6 +8,12 @@ out together with Court when `ExcludeCourt=true`.
 
 ## Main files
 
+On converted campaigns `SpymasterWitnessOperations.cs` records each active
+capital-office order and each successful investigation under its actual
+timeline. A follow-up names the report and version. A stronger allegation
+can be distributed once through currently reachable contacts. World Test
+reads the same receipts used by the player-facing picker.
+
 - `SpymasterRoutes.cs`: this module's route registrations (see `Platform/RouteTable.cs`). It stays part of
   `Program` and calls the `SpymasterService` handlers.
 - `SpymasterSystem.cs`: the handlers and schema, in `internal static partial class SpymasterService` (not a `Program`

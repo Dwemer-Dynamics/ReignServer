@@ -236,7 +236,7 @@ namespace ReignBetaServer
                             StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(nativeSaveName))
             {
-                points = points.Where(point =>
+                points = points.Where(point => IsWitnessRollbackPoint(point) ||
                     !ReadString(point, "nativeSaveName", "")
                         .Equals(
                             nativeSaveName,
@@ -261,7 +261,7 @@ namespace ReignBetaServer
             string nativeSaveName = ReadString(currentPoint, "nativeSaveName", "");
             if (string.IsNullOrWhiteSpace(nativeSaveName)) return;
             List<Dictionary<string, object>> superseded = ReadDictionaryList(ledger, "points")
-                .Where(point => !ReadString(point, "savePointId", "").Equals(currentId, StringComparison.OrdinalIgnoreCase)
+                .Where(point => CanSupersedeNativeCheckpoint(currentPoint, point) && !ReadString(point, "savePointId", "").Equals(currentId, StringComparison.OrdinalIgnoreCase)
                     && ReadString(point, "nativeSaveName", "").Equals(nativeSaveName, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             foreach (Dictionary<string, object> point in superseded)
@@ -269,6 +269,15 @@ namespace ReignBetaServer
                 RemoveSaveSyncPoint(ledger, ReadString(point, "savePointId", ""));
                 DeleteSaveSyncPointStorageIfUnreferenced(campaignId, ledger, point);
             }
+        }
+
+        // A delayed finalize can arrive after a newer save, including on a different campaign.
+        private static bool CanSupersedeNativeCheckpoint(Dictionary<string, object> current, Dictionary<string, object> candidate)
+        {
+            if (IsWitnessRollbackPoint(candidate)) return false;
+            return DateTimeOffset.TryParse(ReadString(current, "registeredUtc", ReadString(current, "capturedUtc", "")), out var newest)
+                && DateTimeOffset.TryParse(ReadString(candidate, "registeredUtc", ReadString(candidate, "capturedUtc", "")), out var prior)
+                && prior < newest;
         }
 
         private static List<Dictionary<string, object>>
@@ -292,7 +301,7 @@ namespace ReignBetaServer
                         ReadSaveSyncLedger(campaignId);
                     List<Dictionary<string, object>> superseded =
                         ReadDictionaryList(ledger, "points")
-                            .Where(point => NormalizeNativeSaveSlot(
+                            .Where(point => CanSupersedeNativeCheckpoint(currentPoint, point) && NormalizeNativeSaveSlot(
                                 ReadString(point, "nativeSaveName", ""))
                                     .Equals(nativeSaveName,
                                         StringComparison.OrdinalIgnoreCase))
@@ -354,7 +363,7 @@ namespace ReignBetaServer
                 ReadSaveSyncLedger(campaignId);
             List<Dictionary<string, object>> matches =
                 ReadDictionaryList(ledger, "points")
-                    .Where(point => ids.Contains(
+                    .Where(point => !IsWitnessRollbackPoint(point) && ids.Contains(
                         ReadString(point, "savePointId", "")))
                     .ToList();
             int deletedStates = 0;

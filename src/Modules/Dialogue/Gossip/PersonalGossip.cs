@@ -84,18 +84,27 @@ namespace ReignBetaServer
         {
             string campaign = ReadString(payload, "campaignId", "");
             if (string.IsNullOrWhiteSpace(campaign)) return GossipFields("ok", false, "error", "Campaign is required.");
-            if (!ReadBool(PersonalGossipSettings(), "enabled", true)) return GossipFields("ok", true, "enabled", false);
-            int delivered;
+            bool prose = ReadBool(PersonalGossipSettings(), "enabled", true);
+            bool witnessed = false;
+            int delivered = 0;
             using (PersistenceService.EnterCampaignWorkLock(GossipGate(campaign)))
             using (var c = ReignDatabase.OpenCampaignConnection(campaign))
             {
+                double day=ReadDouble(payload,"worldDay",-1);
+                double? next=ReputationStore.NextWitnessArrival(c,GossipTimeline(payload));
+                witnessed=next.HasValue && day>=next.Value && ReadString(payload,"gossipClockEpoch","")==GossipClockEpoch(c);
+                if (!prose && !witnessed) return GossipFields("ok", true, "enabled", false);
                 EnsurePersonalGossipSchema(c);
                 if (!GossipAcceptPresence(c, payload)) return GossipFields("ok", false, "error", "A current native gossip presence snapshot is required.");
-                PublishReadyPersonalGossip(c, campaign, payload);
-                delivered = DeliverPersonalGossip(c, campaign, GossipTimeline(payload), ReadDouble(payload, "worldDay", 0));
+                if (prose)
+                {
+                    PublishReadyPersonalGossip(c, campaign, payload);
+                    delivered = DeliverPersonalGossip(c, campaign, GossipTimeline(payload), day);
+                }
             }
-            SchedulePersonalGossip(campaign);
-            return GossipFields("ok", true, "delivered", delivered);
+            int witnessArrivals = witnessed ? DeliverWitnessedNews(campaign,payload) : 0;
+            if (prose) SchedulePersonalGossip(campaign);
+            return GossipFields("ok", true, "delivered", delivered, "witnessArrivals",witnessArrivals);
         }
 
         private static double GossipAffinity(ReignDbConnection c, string observer, string subject,

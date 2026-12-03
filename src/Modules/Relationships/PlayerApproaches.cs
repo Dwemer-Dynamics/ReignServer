@@ -332,11 +332,15 @@ namespace ReignBetaServer
                 if (rescue != null && rescue.Count > 0)
                 {
                     if (ReadString(rescue, "heroId", "") != hero || ReadString(rescue, "playerId", "") != player
-                        || !new[] { "battle_rescue", "prison_rescue" }.Contains(ReadString(rescue, "kind", "")))
+                        || !new[] { "battle_rescue", "prison_rescue", Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind }.Contains(ReadString(rescue, "kind", "")))
                         throw new InvalidOperationException("The rescue evidence does not match this conversation.");
-                    string rescuePrompt = "NATIVE RESCUE EVIDENCE\n" + Json.Serialize(rescue) + "\n"
-                        + (ReadBool(payload, "rescueOpening", false) ? PromptService.LoadPromptTemplate("rescue_opening.txt")
-                            : "The rescue opening has already been heard. Respond to the player's current contribution; do not restart your thanks or invent further rescue facts.");
+                    bool negotiated = ReadString(rescue, "kind", "") == Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind;
+                    string instruction = "The rescue opening has already been heard. Respond to the player's current contribution; do not restart your thanks or invent further rescue facts.";
+                    if (ReadBool(payload, "rescueOpening", false)) instruction = negotiated
+                        ? "Your captor agreed to free you when the player asked. You chose to speak. Refer naturally to the agreement and your freedom. No battle or prison break occurred. Give the supplied eventId and kind in rescueOpeningEvidence."
+                        : PromptService.LoadPromptTemplate("rescue_opening.txt");
+                    string rescuePrompt = (negotiated ? "NEGOTIATED RELEASE EVIDENCE\n" : "NATIVE RESCUE EVIDENCE\n") + Json.Serialize(rescue) + "\n" + instruction;
+                    if (negotiated) rescuePrompt += "\nYou are free and owe no service. Only a separate invitation you choose to accept starts a fixed fifteen-day visit, with review after fifteen campaign days. Use the normal temporary guest acceptance on agreeing.";
                     if (ReadBool(payload, "rescueOpening", false)) rescuePrompt += "\n" + IndividualNpcOpeningCue;
                     context += "\n\n" + DialogueService.RenderContinuityRecord("rescue_" + DialogueService.PromptHash(Json.Serialize(rescue)).Substring(0, 24),
                         "native_rescue", hero, DialogueService.GroupConversationSessionId(payload), ReadDouble(payload, "worldDay", 0d), 115, true, rescuePrompt);
@@ -391,8 +395,12 @@ namespace ReignBetaServer
                 string spoken = ReadFirstString(parsed, "reply", "response", "text");
                 if (ReadString(proof, "eventId", "") != ReadString(rescue, "eventId", "")
                     || ReadString(proof, "kind", "") != ReadString(rescue, "kind", "")) errors.Add("Bind the spoken rescue opening to the supplied native event.");
-                if (!Regex.IsMatch(spoken, ReadString(rescue, "kind", "") == "prison_rescue"
-                    ? @"(?i)\b(prison\w*|captiv\w*|escape\w*|free\w*|dungeon)\b" : @"(?i)\b(battle|fighting|fight|field|victory|outmatched|reinforc\w*)\b")) errors.Add("Refer to the specific rescue in your spoken opening.");
+                string kind = ReadString(rescue, "kind", "");
+                string evidenceWords = kind == Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind
+                    ? @"(?i)\b(free\w*|releas\w*|negotiat\w*|bargain\w*|interced\w*|word|agreement|spoke for me|petition\w*|captor)\b"
+                    : kind == "prison_rescue" ? @"(?i)\b(prison\w*|captiv\w*|escape\w*|free\w*|dungeon)\b"
+                    : @"(?i)\b(battle|fighting|fight|field|victory|outmatched|reinforc\w*)\b";
+                if (!Regex.IsMatch(spoken, evidenceWords)) errors.Add("Refer to the specific release or rescue in your spoken opening.");
             }
             if (!ReadBool(payload, "authoritativeApproachOpening", false)
                 || ReadString(payload, "authoritativeApproachKind", "shared") != "shared") return errors;

@@ -99,6 +99,8 @@ namespace ReignBetaServer
             AcquirePostgreSqlTransactionMutationLock(connection, transaction);
             var existing = ReadMitigationReceipt(connection, terms, transaction);
             if (existing != null) return existing;
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaign,WorldSimulationService.ActiveWorldHistoryTimeline(connection)))
+                return MitigationError("invalid_mitigation_terms");
 
             // Older clients did not send this transport fence. New clients bind
             // first admission to the world-history generation loaded at dispatch.

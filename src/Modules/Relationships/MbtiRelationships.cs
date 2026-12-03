@@ -263,6 +263,8 @@ namespace ReignBetaServer
                         ["groups"] = Json.Serialize(groups), ["heroes"] = Json.Serialize(compactHeroes),
                         ["count"] = groups.Count, ["ts"] = ts
                     }).Count > 0;
+                    if (accepted && ReputationStore.WitnessPolicyActive(connection, timelineId))
+                        RememberRulerWeek(connection, timelineId, day, ReadDictionary(input, "rulerWeek"));
                     List<Dictionary<string, object>> observedHeroRows =
                         new List<Dictionary<string, object>>(
                             changedHeroes.Count);

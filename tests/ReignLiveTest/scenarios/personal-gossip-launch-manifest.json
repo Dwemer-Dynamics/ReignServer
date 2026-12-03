@@ -1,8 +1,20 @@
 {
   "schema": "reign-personal-gossip-launch-manifest-v1",
-  "version": "2026-10-19.1",
+  "version": "2026-12-02.1",
   "plan": "docs/agent/testing/PERSONAL_GOSSIP_LAUNCH_PLAN_2026-10-04.md",
   "baseline": "user-selected exact test",
+  "witnessedEventCrowds": {
+    "tool": "reign_test_personal_gossip",
+    "stagePhase": "event_crowd",
+    "observePhase": "snapshot",
+    "speechPhase": "conversation",
+    "guestCounts": [5, 25, 50],
+    "maximumActiveSpeakers": 5,
+    "maximumRetainedFixturesPerRunTimeline": 16,
+    "identity": "eventFixtureId bound to the campaign, timeline and campaign-test run",
+    "setupEvidence": "Native event ID, frozen invitations, currently present guests and notables, suggested speakers, and actual active speakers when the event is open.",
+    "acceptance": "Compare each accepted public or private turn with the source, observer, protective silence, gossip rolls, delivery and signed reaction in passive World Test. Record calibrated crowd composition and ordinary roll outcomes separately."
+  },
   "scheduling": {
     "policy": "pass_once",
     "retestRequires": [

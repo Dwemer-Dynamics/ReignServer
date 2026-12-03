@@ -62,14 +62,17 @@ namespace ReignBetaServer
                 if (ReadString(prior, "terms_hash", "") != hash) return TestDict("ok", false, "error", "Ruler consequence terms changed.");
                 return TestDict("ok", true, "operationId", id, "replay", true);
             }
-            foreach (var row in deltas)
+            for (int index = 0; index < deltas.Count; index++)
             {
+                var row = deltas[index];
                 string subject = ReadString(row, "subjectId", ""), target = ReadString(row, "targetId", ""); if (subject == target) continue;
                 string pairKey = AmbientPairKey(subject, target); var ids = new[] { subject, target }.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
                 EnsurePoliticalRelationshipPair(c, campaign, timeline, pairKey, ids[0], ids[1], day, true);
                 var pair = RelationshipsStore.SelectRelationshipPairChemistry18(c, TestDict("pair", pairKey)).Single();
                 string column = ReadString(pair, "hero_a_id", "") == subject ? "affinity_a_to_b" : "affinity_b_to_a";
-                int value = Clamp(ReadInt(pair, column, 0) + ReadInt(row, "delta", 0), -100, 100);
+                int delta = BudgetAcceptedDirectGain(c, timeline, subject, target, "ruler_judgment",
+                    id + "|" + index, day, ReadInt(row, "delta", 0), pair);
+                int value = Clamp(ReadInt(pair, column, 0) + delta, -100, 100);
                 RelationshipsStore.UpdateRelationshipPairChemistry26(c, column,TestDict("value", value, "pair", pairKey));
                 pair[column] = value;
                 RefreshEffectivePairProjection(c, campaign, timeline, pair, day, "ruler_" + ReadString(row, "reason", ""));

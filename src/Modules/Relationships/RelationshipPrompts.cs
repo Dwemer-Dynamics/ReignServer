@@ -147,8 +147,30 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             activeIds.Add(speakerHeroId);
             if (!string.IsNullOrWhiteSpace(playerId)) activeIds.Remove(playerId);
 
+            string privateListener = ReadString(eventPayload, "privateAudienceHeroStringId", "");
+            bool whispered = !string.IsNullOrWhiteSpace(privateListener);
+            if (whispered)
+            {
+                if (!speakerHeroId.Equals(privateListener, StringComparison.OrdinalIgnoreCase))
+                    return EmptyNpcRelationshipPromptContext("outside_private_audience");
+                // The public floor can still name five active NPCs while one of them
+                // is hearing a private aside. Only an explicit reference in that
+                // listener's projected turn can bring another person into context.
+                activeIds.IntersectWith(new[] { privateListener });
+            }
+            string turnText = ReadFirstString(eventPayload, "playerText", "text", "message");
+            string playerWords = string.Join(" . ",DialogueService.AcceptedRelationshipSpeech(turnText));
+            string inquiryWords = ReputationService.WitnessInquiryTopic(playerWords);
+            string subjectWords = inquiryWords.Length==0 ? playerWords : inquiryWords;
+            var mentionContext = eventPayload;
+            if (subjectWords != turnText)
+            {
+                mentionContext = new Dictionary<string,object>(eventPayload) { ["playerText"]=subjectWords };
+                mentionContext.Remove("text");
+                mentionContext.Remove("message");
+            }
             List<string> mentionedIds = ResolveMentionedRelationshipHeroIds(
-                campaignId, eventPayload, speakerHeroId, playerId);
+                campaignId, mentionContext, speakerHeroId, playerId);
             foreach (string mentionedId in mentionedIds)
             {
                 if (!profiles.ContainsKey(mentionedId))
@@ -165,15 +187,42 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            if (targetIds.Count == 0) return EmptyNpcRelationshipPromptContext("no_other_active_npcs");
+            var scene = DialogueService.ConversationSceneSnapshot(mode, eventPayload);
+            bool privateScene = whispered || ReadBool(scene, "private", false);
+            var admitted = new HashSet<string>(ReadStringList(scene, "witnessIds"), StringComparer.OrdinalIgnoreCase);
+            var audience = ReadDictionaryList(eventPayload, "sceneParticipants")
+                .Select(p => ReadFirstString(p, "heroStringId", "heroId"))
+                .Where(id => id.Length != 0 && !id.Equals(speakerHeroId, StringComparison.OrdinalIgnoreCase))
+                .Where(id => !privateScene || id.Equals(playerId, StringComparison.OrdinalIgnoreCase)
+                    || (!whispered && admitted.Contains(id)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(51).ToList();
+            bool inquiry = !ReadBool(eventPayload, "officialMemoryFirewall", false) && inquiryWords.Length>0;
+            var builder = new StringBuilder();
+            var inquirySubjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var publicInquirySubjects = new List<Dictionary<string,object>>();
+            bool namedInquiry = false;
+            List<string> historyMentions = mentionedIds;
+            if (inquiry)
+            {
+                using var lookup = ReignDatabase.OpenCampaignConnection(campaignId);
+                namedInquiry = ReputationService.AppendWitnessInquiry(builder, inquirySubjects, lookup, campaignId,
+                    speakerHeroId, playerId, eventPayload, inquiryWords, publicInquirySubjects);
+                if (mentionedIds.Any(inquirySubjects.Contains))
+                    historyMentions = mentionedIds.Where(id => !inquirySubjects.Contains(id)
+                        || CharactersService.IdentityStateVerified(CharactersService.ReadAcquaintance(lookup, speakerHeroId, id))).ToList();
+            }
+            if (targetIds.Count == 0 && audience.Count == 0 && !namedInquiry)
+                return EmptyNpcRelationshipPromptContext("no_other_active_npcs");
 
             Dictionary<string, object> historyGeneration =
                 EnsureSharedRelationshipHistoriesForConversation(
-                    campaignId, speakerHeroId, activeIds, mentionedIds,
+                    campaignId, speakerHeroId, activeIds, historyMentions,
                     profiles, eventPayload);
-            StringBuilder builder = new StringBuilder();
-            builder.AppendLine("NPC-TO-NPC RELATIONSHIP CONDUCT");
-            builder.AppendLine(PromptService.LoadPromptTemplate("relationship_group_rules.txt").Trim());
+            if (targetIds.Count != 0)
+            {
+                builder.AppendLine("NPC-TO-NPC RELATIONSHIP CONDUCT");
+                builder.AppendLine(PromptService.LoadPromptTemplate("relationship_group_rules.txt").Trim());
+            }
             List<Dictionary<string, object>> diagnostics = new List<Dictionary<string, object>>();
             HashSet<string> usedLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var evidenceBudget = new RelationshipPromptEvidenceBudget();
@@ -182,12 +231,27 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             {
                 EnsureMbtiRelationshipSchema(connection);
                 CharactersService.EnsureIdentitySchema(connection);
+                var identity = CharactersService.ReadAudienceAcquaintances(connection, speakerHeroId, audience);
+                var pairs = RelationshipsStore.ReadPromptAudiencePairs(connection,
+                    audience.Select(id => AmbientPairKey(speakerHeroId, id)).ToList())
+                    .ToDictionary(row => ReadString(row, "pair_key", ""), StringComparer.OrdinalIgnoreCase);
+                if (audience.Count > 0)
+                {
+                    var contact = RelationshipsStore.ReadDisclosureAudience(connection,DialogueService.ContinuityTimeline(eventPayload),
+                        speakerHeroId,audience,ReadDouble(eventPayload,"worldDay",-1))
+                        .ToDictionary(row=>ReadString(row,"id",""),StringComparer.OrdinalIgnoreCase);
+                    AppendPresentRelationshipBrief(builder, eventPayload, speakerHeroId, playerId, audience, identity, pairs, privateScene,contact);
+                }
                 foreach (string targetId in targetIds)
                 {
                     profiles.TryGetValue(targetId, out Dictionary<string, object> targetProfile);
                     targetProfile = targetProfile ?? new Dictionary<string, object> { ["heroStringId"] = targetId };
+                    if (!identity.TryGetValue(targetId, out var acquaintance))
+                        acquaintance = CharactersService.ReadAcquaintance(connection, speakerHeroId, targetId);
+                    if (inquirySubjects.Contains(targetId) && !activeIds.Contains(targetId)
+                        && !CharactersService.IdentityStateVerified(acquaintance)) continue;
                     Dictionary<string, object> identityView = CharactersService.BuildIdentityView(
-                        CharactersService.ReadAcquaintance(connection, speakerHeroId, targetId),
+                        acquaintance,
                         new Dictionary<string, object>
                         {
                             ["mode"] = mode,
@@ -205,7 +269,9 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                     }
 
                     string pairKey = AmbientPairKey(speakerHeroId, targetId);
-                    Dictionary<string, object> chemistry = RelationshipsStore.SelectRelationshipPairChemistry8(connection, new Dictionary<string, object> { ["pair"] = pairKey }).FirstOrDefault();
+                    pairs.TryGetValue(pairKey, out var chemistry);
+                    if (chemistry == null && !identity.ContainsKey(targetId))
+                        chemistry = RelationshipsStore.SelectRelationshipPairChemistry8(connection, new Dictionary<string, object> { ["pair"] = pairKey }).FirstOrDefault();
                     bool speakerIsA = chemistry != null && ReadString(chemistry, "hero_a_id", "")
                         .Equals(speakerHeroId, StringComparison.OrdinalIgnoreCase);
                     int affinity = chemistry == null ? 0 : ReputationService.EffectiveDirectionalAffinity(chemistry, speakerIsA, 0);
@@ -221,11 +287,14 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                     builder.AppendLine(PromptService.LoadPromptTemplate(RelationshipLevelPromptFile(band)).Trim());
                     foreach (string tag in tags)
                         builder.AppendLine(PromptService.LoadPromptTemplate(RelationshipTagPromptFile(tag)).Trim());
-                    Dictionary<string, object> socialStanding = ReputationService.BuildKnownSocialStandingView(connection,
-                        campaignId, ReadString(eventPayload, "timelineId", "main"), speakerHeroId, targetId,
-                        CharactersService.IdentityStateVerified(CharactersService.ReadAcquaintance(connection, speakerHeroId, targetId)),
-                        ReadDouble(eventPayload, "worldDay", 0d));
-                    builder.AppendLine(ReputationService.BuildKnownSocialStandingPromptBlock(socialStanding));
+                    if (!inquirySubjects.Contains(targetId))
+                    {
+                        Dictionary<string, object> socialStanding = ReputationService.BuildKnownSocialStandingView(connection,
+                            campaignId, ReadString(eventPayload, "timelineId", "main"), speakerHeroId, targetId,
+                            CharactersService.IdentityStateVerified(acquaintance),
+                            ReadDouble(eventPayload, "worldDay", 0d));
+                        builder.AppendLine(ReputationService.BuildKnownSocialStandingPromptBlock(socialStanding));
+                    }
                     string historyBlock = BuildSharedRelationshipHistoryPromptBlock(
                         connection, speakerHeroId, targetId, out List<string> historyIds, eventPayload, evidenceBudget);
                     if (!string.IsNullOrWhiteSpace(historyBlock))
@@ -258,13 +327,70 @@ Do not expose a private relationship tag merely because it is supplied as behavi
             return new Dictionary<string, object>
             {
                 ["block"] = block,
+                ["observerId"] = speakerHeroId,
+                ["namedWitnessInquiry"] = namedInquiry,
+                ["inquirySubjectIds"] = inquirySubjects.ToList(),
+                ["publicInquirySubjects"] = publicInquirySubjects,
                 ["targets"] = diagnostics,
                 ["targetCount"] = diagnostics.Count,
+                ["peoplePresentBesidesSpeaker"] = audience.Count,
                 ["characterCount"] = block.Length,
                 ["playerExcluded"] = diagnostics.All(x => !ReadString(x, "targetHeroStringId", "").Equals(playerId, StringComparison.OrdinalIgnoreCase)),
                 ["historyGeneration"] = historyGeneration,
                 ["reason"] = ""
             };
+        }
+
+        private static void AppendPresentRelationshipBrief(StringBuilder builder, Dictionary<string, object> payload,
+            string speaker, string player, List<string> audience, Dictionary<string, Dictionary<string, object>> identity,
+            Dictionary<string, Dictionary<string, object>> pairs, bool privateScene,
+            Dictionary<string,Dictionary<string,object>> contact)
+        {
+            builder.AppendLine("PEOPLE HERE AND WHAT IS AT STAKE");
+            int strangers = 0;
+            foreach (string id in audience)
+            {
+                var acquaintance = identity[id];
+                bool verified = CharactersService.IdentityStateVerified(acquaintance);
+                bool claimed = ReadString(acquaintance, "identity_state", "") == "claimed";
+                string name = verified || claimed ? ReadString(CharactersService.BuildIdentityView(acquaintance,
+                    new Dictionary<string, object>()), "usableName", "") : "";
+                bool isPlayer = id.Equals(player, StringComparison.OrdinalIgnoreCase);
+                if (string.IsNullOrWhiteSpace(name) && !isPlayer) { strangers++; continue; }
+                string label = string.IsNullOrWhiteSpace(name) ? "the person addressing you"
+                    : verified ? name : "the person introduced as " + name;
+                if (id.Equals(ReadString(payload, "hostHeroStringId", ""), StringComparison.OrdinalIgnoreCase))
+                    label += " (the host)";
+                pairs.TryGetValue(AmbientPairKey(speaker, id), out var pair);
+                bool speakerIsA = ReadString(pair, "hero_a_id", "").Equals(speaker, StringComparison.OrdinalIgnoreCase);
+                int affinity = ReputationService.EffectiveDirectionalAffinity(pair, speakerIsA, 0);
+                string relationship = RelationshipBand(affinity).Replace('_', ' ');
+                string source = ReadString(acquaintance, "verification_source", "");
+                var bonds = new List<string>();
+                if (source == "immediate_family") bonds.Add("your close kin");
+                if (source == "same_clan") bonds.Add("of your clan");
+                if (source == "own_sovereign") bonds.Add("your sovereign");
+                if (ReadInt(pair, "divorced", 0) == 1) bonds.Add("your former spouse");
+                else if (ReadInt(pair, "married", 0) == 1) bonds.Add("your spouse");
+                if (ReadInt(pair, "affair_active", 0) == 1) bonds.Add("your clandestine lover");
+                else if (ReadInt(pair, "lover_active", 0) == 1) bonds.Add("your lover");
+                if (contact.TryGetValue(id,out var shared))
+                {
+                    string history=BondDescription(shared);
+                    if (history.Length>0) bonds.Add(history);
+                }
+                builder.Append("- ").Append(label).Append(" — ").Append(relationship);
+                if (bonds.Count > 0) builder.Append(", ").Append(string.Join(", ", bonds));
+                builder.AppendLine(".");
+            }
+            if (strangers > 0) builder.AppendLine(strangers == 1 ? "One other person is unfamiliar to you."
+                : strangers + " others are unfamiliar to you.");
+            if (privateScene)
+                builder.AppendLine("You can speak to this audience in confidence. Consider what each listener already knows.");
+            else if (audience.Count > 1)
+                builder.AppendLine("Those present can hear you. A familiar form of address, praise, an accusation, or an insult can be repeated. "
+                    + "Consider public rank, marriage obligations and the effect on your house before speaking. "
+                    + "Use a formal address, keep private feelings implicit, or knowingly risk the consequences when your motives warrant it.");
         }
 
         private static Dictionary<string, object> EmptyNpcRelationshipPromptContext(string reason)
@@ -373,6 +499,26 @@ Do not expose a private relationship tag merely because it is supplied as behavi
                 add("single_npc_player_scene_unchanged",
                     ReadInt(single, "targetCount", -1) == 0 && string.IsNullOrWhiteSpace(ReadString(single, "block", "")),
                     "A scene containing only the speaker and player receives no NPC-to-NPC relationship block.");
+
+                var crowded = new Dictionary<string, object>(payload)
+                {
+                    ["sceneParticipants"] = new[] { "speaker", "target", "player", "stranger" }
+                        .Select(id => new Dictionary<string, object> { ["heroStringId"] = id, ["name"] = id + " private name" }).ToList()
+                };
+                var publicBrief = BuildNpcRelationshipPromptContext(campaignId, "speaker", crowded);
+                string publicText = ReadString(publicBrief, "block", "");
+                add("public_audience_uses_directed_knowledge",
+                    ReadInt(publicBrief, "peoplePresentBesidesSpeaker", 0) == 3
+                    && publicText.Contains("Target Noble — close friend") && publicText.Contains("One other person is unfamiliar")
+                    && !publicText.Contains("stranger private name") && !publicText.Contains("Canonical Player Name"),
+                    "The speaker sees known relationships, the person addressing them, and an unnamed bystander.");
+                crowded["privateAudienceHeroStringId"] = "speaker";
+                var whisperedBrief = BuildNpcRelationshipPromptContext(campaignId, "speaker", crowded);
+                add("whisper_excludes_hearing_bystanders", ReadInt(whisperedBrief, "peoplePresentBesidesSpeaker", 0) == 1
+                    && ReadInt(whisperedBrief, "targetCount", -1) == 0
+                    && !ReadString(whisperedBrief, "block", "").Contains("Target Noble")
+                    && !ReadString(whisperedBrief, "block", "").Contains("others are unfamiliar"),
+                    "A private exchange excludes public bystanders from both the audience and the active relationship histories.");
 
                 Dictionary<string, object> mentioned = BuildNpcRelationshipPromptContext(campaignId, "speaker",
                     new Dictionary<string, object>

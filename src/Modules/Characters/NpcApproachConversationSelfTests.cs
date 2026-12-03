@@ -80,7 +80,8 @@ namespace ReignBetaServer
                 ReadBool(admitted, "held", false) && ReadBool(admitted, "successReleased", false) && ReadBool(admitted, "exceptionReleased", false));
 
             var characteristics = DialogueService.PromptParityCharacteristics();
-            characteristics["traits"] = TestDict("basePersonalitySummary", "Patient, compassionate and careful with difficult truths.");
+            characteristics["traits"] = TestDict("basePersonalitySummary", "Patient, compassionate and careful with difficult truths.",
+                "foundationTraits", TestDict("compassion", 2));
             characteristics["background"] = TestDict("summary", "Her responsibility for Ostican weighs heavily on her.");
             characteristics["voice"] = TestDict("speechStyle", "Direct, familiar with trusted friends.");
             var live = TestDict("mood", "worried about the town's stores", "currentPlan", "await Michael's return with supplies or news", "currentCrisis", "uncertain supplies");
@@ -107,9 +108,12 @@ namespace ReignBetaServer
             string final = string.Join("\n", approachEnvelope.Messages.Select(m => ReadString(m, "content", "")));
             string normal = string.Join("\n", ordinaryEnvelope.Messages.Select(m => ReadString(m, "content", "")));
             Check("same_dialogue_foundation_state_history_and_required_sources", new[] {
-                "Patient, compassionate", "responsibility for Ostican", "worried about the town",
+                DialogueService.TraitValueDescriptor("compassion", 2), "Direct, familiar with trusted friends.", "worried about the town",
                 "set aside an evening", "I do not know the date yet", expected, letter, revised, "Ingunde's office"
-            }.All(text => final.Contains(text) && normal.Contains(text)), TestDict("ordinaryCharacters", normal.Length, "approachCharacters", final.Length));
+            }.All(text => !string.IsNullOrWhiteSpace(text) && final.Contains(text) && normal.Contains(text))
+                && new[] { "Patient, compassionate and careful with difficult truths.", "responsibility for Ostican" }
+                    .All(text => !final.Contains(text) && !normal.Contains(text)),
+                TestDict("ordinaryCharacters", normal.Length, "approachCharacters", final.Length));
             Check("known_return_and_relationship_guide_first_reaction", final.Contains("NPC LIVES ARRIVAL")
                 && final.Contains("63") && final.Contains("expected return") && final.Contains("Warmth and availability")
                 && final.Contains("neutral score does not erase acquaintance") && final.Contains("Preserve uncertainty and audience privacy"));

@@ -32,7 +32,7 @@ namespace Reign.Core.Contracts.Actions
                 case "end_temporary_party_guest": case "acknowledge_own_faction_combat_risk":
                 case "hire_player_as_mercenary": case "dismiss_player_mercenary":
                 case "offer_player_vassalage": case "dismiss_player_vassal":
-                case "pledge_rebellion_support":
+                case "pledge_rebellion_support": case ReignNegotiatedRelease.ActionId:
                     return !playerActs;
                 default: return true;
             }

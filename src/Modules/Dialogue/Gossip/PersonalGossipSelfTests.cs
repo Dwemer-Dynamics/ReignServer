@@ -234,6 +234,25 @@ namespace ReignBetaServer
             }
             var groupCase = GossipFields("caseId", "group", "phase", "conversation", "actorHeroId", "source",
                 "conversationMode", "party_chat", "participantHeroIds", new[] { "source", "target" }, "playerTurns", new[] { "Hello." });
+            var crowd = GossipFields("caseId", "stage", "phase", "event_crowd", "eventFixtureId", "meeting-25",
+                "actorHeroId", "source", "observerHeroId", "notable", "guestCount", 25);
+            check("guarded_witness_crowd_accepts_fixed_sizes_and_readback", AcceptsGossipCase(crowd)
+                && AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["guestCount"] = 50L })
+                && AcceptsGossipCase(GossipFields("phase", "event_crowd", "eventFixtureId", "small", "guestCount", 5))
+                && AcceptsGossipCase(GossipFields("phase", "snapshot", "eventFixtureId", "meeting-25")), null);
+            check("guarded_witness_crowd_rejects_wrong_size_scope_and_injected_outcome",
+                !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["guestCount"] = 26 })
+                && !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["guestCount"] = "25" })
+                && !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["guestCount"] = 5 })
+                && !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["observerHeroId"] = "source" })
+                && !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["eventFixtureId"] = "../foreign" })
+                && !AcceptsGossipCase(new Dictionary<string, object>(crowd) { ["conduct"] = "public_commendation" }), null);
+            var stagedSpeech = new Dictionary<string, object>(groupCase) { ["conversationMode"] = "social_event",
+                ["eventFixtureId"] = "meeting-25" };
+            check("guarded_witness_crowd_speech_uses_social_event_and_five_slots", AcceptsGossipCase(stagedSpeech)
+                && !AcceptsGossipCase(new Dictionary<string, object>(stagedSpeech) { ["conversationMode"] = "party_chat" })
+                && !AcceptsGossipCase(new Dictionary<string, object>(stagedSpeech) {
+                    ["participantHeroIds"] = new[] { "source", "target", "third", "fourth", "fifth", "sixth" } }), null);
             check("guarded_group_case_accepts_exact_participants", AcceptsGossipCase(groupCase), null);
             check("guarded_group_case_rejects_duplicate_or_missing_actor", !AcceptsGossipCase(new Dictionary<string, object>(groupCase) {
                     ["participantHeroIds"] = new[] { "source", "source" } })

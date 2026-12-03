@@ -794,7 +794,7 @@ namespace ReignBetaServer
                     if (original != null) candidates.Add(original);
                 }
                 var native = LoadKnownWorldHistoryForDialogue(connection, plan.Timeline, plan.WorldDay, knowledge, query, route, semantic,
-                    ReadBool(ReadDictionary(context, "identityView"), "knowsIdentity", false));
+                    ReadBool(ReadDictionary(context, "identityView"), "knowsIdentity", false), NamedPublicInquirySubjects(npc, context));
                 foreach (var row in native.Where(r => ReadBool(r, "publicWorldNews", false)
                     || plan.Terms.Any(t => Json.Serialize(r).Contains(t, StringComparison.OrdinalIgnoreCase))))
                 {

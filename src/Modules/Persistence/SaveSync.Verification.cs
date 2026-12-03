@@ -285,6 +285,133 @@ namespace ReignBetaServer
             }
         }
 
+        private static void VerifyWitnessPolicySaveBoundary(Action<string,bool,string> add, string token)
+        {
+            if (!ReignPostgreSqlStorage.Options.IsValidation) throw new InvalidOperationException("This check requires isolated storage.");
+            string campaign = "sst_witness_policy_" + token, session = Guid.NewGuid().ToString("N");
+            string root = SaveSyncCampaignRoot(campaign), data = StrictCampaignDirectory(campaign);
+            using (var existing = ReignPostgreSqlStorage.TryOpenRegisteredCampaignConnection(campaign,
+                trackCampaignMutations:false,initializeInfrastructure:false))
+                if (existing != null || Path.Exists(root) || Path.Exists(data)) throw new IOException("Witness fixture is already occupied.");
+            bool? priorEnabled = SaveSyncEnabledOverrideForTests;
+            bool priorOptimization = SaveSyncDisableBackgroundOptimizationForTests;
+            try
+            {
+                SaveSyncEnabledOverrideForTests = true;
+                SaveSyncDisableBackgroundOptimizationForTests = true;
+                PrepareSaveSyncTestCampaign(campaign,"old");
+                var baseline = SaveSyncTestPointPayload(campaign,Guid.NewGuid().ToString("N"),1,"Witness baseline " + token);
+                baseline["worldHistorySequence"] = 0L;
+                string timeline = ReadString(baseline,"timelineId","");
+                WorldSimulationService.WorldHistoryOpenTimelineApi(TestDict("campaignId",campaign,"timelineId",timeline));
+                Dictionary<string,object> Final(Dictionary<string,object> point) => TestDict("campaignId",campaign,
+                    "savePointId",point["savePointId"],"nativeSaveName",point["nativeSaveName"],"successful",true);
+                SaveSyncRegisterApi(baseline);
+                var legacy = SaveSyncFinalizeApi(Final(baseline));
+                baseline["loadSessionId"] = session;
+                baseline["editorNativeOwnerVersion"] = 1;
+                var loaded = SaveSyncLoadApi(baseline,false);
+                string generation = ReadString(loaded,"restoreGeneration","");
+                var checkpoint = SaveSyncTestPointPayload(campaign,Guid.NewGuid().ToString("N"),2,"Witness checkpoint " + token);
+                checkpoint["worldHistorySequence"] = 0L;
+                checkpoint["witnessPolicyBoundary"] = TestDict("version",1,"nativeLoadSessionId",session,"restoreGeneration",generation,
+                    "spymaster",TestDict("version",1,"uncertain",0,"orders",new List<Dictionary<string,object>>()));
+                var registered = SaveSyncRegisterApi(checkpoint);
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                {
+                    string oldSession = Guid.NewGuid().ToString("N");
+                    Dictionary<string,object> Orphan(string stage)
+                    {
+                        string oldId = Guid.NewGuid().ToString("N");
+                        return TestDict("savePointId", oldId, "timelineId", timeline, "status", "ready",
+                            "witnessPolicyBoundary", TestDict("nativeLoadSessionId", oldSession),
+                            WitnessRollbackKey, TestDict("version",1,"stage",stage,"physicalPointId",oldId,"databaseStateToken",token));
+                    }
+                    var unfinished = Orphan("awaiting_native_copy");
+                    var prepared = Orphan("prepared");
+                    var reservations = TestDict("points",new List<Dictionary<string,object>> { unfinished, prepared });
+                    string newId = ReadString(checkpoint,"savePointId","");
+                    var probes = PendingWitnessCopyReservations(check, campaign, reservations, newId, session);
+                    var wrong = new List<Dictionary<string,object>> { TestDict("savePointId",unfinished["savePointId"],"challenge","stale") };
+                    bool fenced = !ReleaseConfirmedUnwrittenReservations(reservations, probes, wrong);
+                    add("witness_cutover_preserves_uncertain_and_prepared_reservations", fenced && probes.Count == 1
+                        && ReadString(probes[0],"savePointId","") == ReadString(unfinished,"savePointId","")
+                        && PendingWitnessCopyReservations(check, campaign, reservations, newId, oldSession).Count == 0,
+                        "A current writer, prior prepared copy and stale challenge keep their protection.");
+                    bool freed = ReleaseConfirmedUnwrittenReservations(reservations, probes, probes);
+                    add("witness_cutover_releases_only_proven_absent_old_copy", freed && !IsWitnessRollbackPoint(unfinished)
+                        && IsWitnessRollbackPoint(prepared) && ReadString(unfinished,"status","") == "ready"
+                        && ReadDictionaryList(reservations,"points").Count == 2,
+                        "A verified missing companion frees one reservation while both ordinary save points remain available.");
+                }
+                var request = Final(checkpoint);
+                request["witnessPolicyVersion"] = 1;
+                Dictionary<string,object> Policy() => ReadDictionary(SaveSyncFinalizeApi(request),"witnessPolicy");
+                var offer = Policy();
+                string id = (string)checkpoint["savePointId"];
+                add("witness_cutover_requires_matching_client_and_preconversion_snapshot",
+                    !legacy.ContainsKey("witnessPolicy") && ReadBool(registered,"ok",false) && generation.Length > 0
+                    && ReadString(offer,"status","") == "native_copy_required"
+                    && IsWitnessRollbackPoint(SaveSyncPoint(ReadSaveSyncLedger(campaign),id)),
+                    "The ordinary native save stays ready. A verified matching load reserves its paired PostgreSQL rollback before requesting native copy proof.");
+                request["witnessOfficeMatched"] = true;
+                request["witnessOfficeSession"] = session;
+                request["witnessRollbackCopy"] = TestDict("campaignId",campaign,"savePointId",id,"sha256","incomplete","bytes",7L);
+                var invalid = Policy();
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                    add("witness_cutover_rejects_incomplete_copy",ReadString(invalid,"status","") == "native_copy_unverified"
+                        && !ReputationStore.WitnessPolicyActive(check,timeline),"An incomplete native acknowledgment cannot enable relationship effects.");
+                const string sample = "isolated native transport receipt";
+                request["witnessRollbackCopy"] = TestDict("campaignId",campaign,"savePointId",id,"sha256",
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sample))),"bytes",Encoding.UTF8.GetByteCount(sample));
+                MarkSaveSyncActiveStateClean(campaign, SaveSyncPoint(ReadSaveSyncLedger(campaign), id));
+                Dictionary<string,object> stalled = null;
+                RejectFixtureActiveStatePublication(SaveSyncActiveStatePath(campaign), () => stalled = Policy());
+                var preparedPin = ReadDictionary(SaveSyncPoint(ReadSaveSyncLedger(campaign), id), WitnessRollbackKey);
+                string heldReceipt = ReadString(preparedPin, "receipt", "");
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                    add("witness_cutover_failed_dirty_marker_precedes_database_activation",
+                        ReadString(stalled, "status", "") == "retry" && ReadString(preparedPin, "stage", "") == "prepared"
+                        && heldReceipt.Length > 0 && !ReputationStore.WitnessPolicyActive(check, timeline)
+                        && IsSaveSyncActiveStateCleanForPoint(campaign, id),
+                        "A failed durable dirty marker leaves the old opinion policy and a retryable protected checkpoint.");
+                var activated = Policy();
+                var replay = Policy();
+                var saved = SaveSyncPoint(ReadSaveSyncLedger(campaign),id);
+                var pin = ReadDictionary(saved,WitnessRollbackKey);
+                using (var live = ReignDatabase.OpenCampaignConnection(campaign))
+                using (var before = ReignPostgreSqlStorage.OpenUtilityConnection(ReignPostgreSqlStorage.SnapshotSchemaName(campaign,SaveSyncPostgreSqlSnapshotPointId(saved))))
+                    add("witness_cutover_keeps_original_snapshot_and_activates_once",
+                        ReadString(activated,"status","") == "activated" && ReadString(replay,"status","") == "active"
+                        && ReadString(activated,"checkpointReceipt","") == heldReceipt && ReadString(replay,"checkpointReceipt","") == heldReceipt
+                        && ReadString(activated,"rollbackSavePointId","") == id && ReadString(replay,"rollbackSavePointId","") == id
+                        && ReadString(pin,"stage","") == "active" && ReadString(pin,"receipt","") == ReputationStore.WitnessPolicyReceipt(live,timeline)
+                        && !ReputationStore.WitnessPolicyActive(before,timeline)
+                        && !ReputationStore.HasAppliedWitnessCredit(before) && !ReputationStore.HasAppliedWitnessCredit(live),
+                        "The same receipt activates once, holds its original database checkpoint, and gives no historical opinion hits.");
+                var reload = new Dictionary<string,object>(checkpoint) {
+                    ["loadSessionId"] = Guid.NewGuid().ToString("N"), ["editorNativeOwnerVersion"] = 1
+                };
+                var restored = SaveSyncLoadApi(reload, false);
+                string restoredGeneration = ReadString(restored, "restoreGeneration", "");
+                var staleFinalize = Policy();
+                using (var check = ReignDatabase.OpenCampaignConnection(campaign))
+                    add("witness_cutover_restores_preconversion_policy_and_rejects_old_finalize",
+                        ReadString(restored, "result", "") == "rolled_back" && ReadBool(restored, "databaseRestored", false)
+                        && restoredGeneration.Length > 0 && restoredGeneration != generation
+                        && ReadString(staleFinalize, "status", "") == "boundary_changed"
+                        && !ReputationStore.WitnessPolicyActive(check, timeline) && !ReputationStore.HasAppliedWitnessCredit(check),
+                        "Loading the original checkpoint restores the prior opinion policy. A finalize from the previous load cannot reactivate it.");
+            }
+            finally
+            {
+                SaveSyncEnabledOverrideForTests = priorEnabled;
+                SaveSyncDisableBackgroundOptimizationForTests = priorOptimization;
+                try { ReignPostgreSqlStorage.DropCampaign(campaign); }
+                finally { TryDeleteDirectory(data); TryDeleteDirectory(root); }
+            }
+        }
+
         private static void VerifyManualEditorNativeDeliveryWithRegisteredSave(Action<string, bool, string> add, string token)
         {
             if (!ReignPostgreSqlStorage.Options.IsValidation)
@@ -432,6 +559,7 @@ namespace ReignBetaServer
             VerifyActiveStatePublicationRetry(add);
             VerifyEditorNativeOwnerLineage(add);
             VerifyLegacyEditorNativeOwnerRevocation(add, token);
+            VerifyWitnessPolicySaveBoundary(add, token);
             VerifyManualEditorNativeDeliveryWithRegisteredSave(add, token);
             var loadedReceiptLedger = TestDict("lastLoadedSavePoint", TestDict("savePointId", "cached_point", "status", "ready"));
             var registeredLoadedPoint = TestDict("savePointId", "cached_point", "snapshotStorageId", "actual_retained_storage");
@@ -1120,6 +1248,27 @@ namespace ReignBetaServer
                         ReadString(row, "campaignId", "") ==
                             supersededSlotOwnerId),
                     "Finalizing a native slot removes the same slot from an older campaign and retires that old campaign when the overwritten slot was its final save.");
+
+                var completedPoint = SaveSyncPoint(ReadSaveSyncLedger(currentSlotOwnerId), "current_" + token);
+                var repeatedFinalize = TestDict("campaignId",currentSlotOwnerId,"savePointId","current_" + token,
+                    "nativeSaveName","Shared Slot","successful",true);
+                var replay = SaveSyncFinalizeApi(repeatedFinalize);
+                repeatedFinalize["successful"] = false;
+                var lateFailure = SaveSyncFinalizeApi(repeatedFinalize);
+                var afterReplay = SaveSyncPoint(ReadSaveSyncLedger(currentSlotOwnerId), "current_" + token);
+                add("ready_native_checkpoint_survives_retry_and_late_failure",
+                    ReadBool(completedPoint,"finalizationCleanupComplete",false)
+                    && ReadString(replay,"result","") == "already_finalized" && ReadString(lateFailure,"result","") == "ready_point_preserved"
+                    && ReadString(afterReplay,"status","") == "ready" && ReadString(afterReplay,"nativeSaveName","") == "Shared Slot"
+                    && ReadString(afterReplay,"saveFinalizedUtc","") == ReadString(completedPoint,"saveFinalizedUtc",""),
+                    "Interrupted slot cleanup resumes once. A repeated success and an out-of-order failure preserve the ready native checkpoint.");
+                var pinnedOlder = TestDict("registeredUtc","2026-01-01T00:00:00Z",WitnessRollbackKey,TestDict("version",1));
+                add("native_overwrite_preserves_newer_and_witness_rollback_points",
+                    !CanSupersedeNativeCheckpoint(currentOwnerLedger,completedPoint)
+                    && !CanSupersedeNativeCheckpoint(completedPoint,pinnedOlder)
+                    && !CanSupersedeNativeCheckpoint(pinnedOlder,completedPoint)
+                    && CanSupersedeNativeCheckpoint(completedPoint,TestDict("registeredUtc","2026-01-01T00:00:00Z")),
+                    "Only a strictly older ordinary slot is superseded. A retained pre-conversion checkpoint survives native slot reuse.");
 
                 PrepareCampaignRetirementTestPoint(
                     immediateRetirementId, "immediate_" + token, "Immediate Save");
@@ -1960,8 +2109,91 @@ namespace ReignBetaServer
                 add("guarded_checkpoint_slot_exposes_duplicate_occupancy",
                     ReadInt(ambiguous, "registrationCount", -1) == 2 && !ambiguous.ContainsKey("point"),
                     "An ambiguous slot exposes its occupancy count and cannot stand in for one exact owned point.");
+                VerifyWitnessRollbackSlotOwnership(campaignId, siblingId, slot, original, archivedPoint, add);
             }
             finally { WriteSaveSyncLedger(campaignId, original); }
+        }
+
+        private static void VerifyWitnessRollbackSlotOwnership(string campaign, string sibling, string slot,
+            Dictionary<string, object> original, Dictionary<string, object> stored, Action<string, bool, string> add)
+        {
+            string oldHash = new string('a', 64), liveHash = new string('b', 64);
+            string oldId = Guid.NewGuid().ToString("N"), liveId = Guid.NewGuid().ToString("N");
+            string physical = SaveSyncPostgreSqlSnapshotPointId(stored);
+            string token = ReignPostgreSqlStorage.SnapshotStateToken(campaign, physical);
+            Dictionary<string, object> MakePoint(string id, string hash)
+            {
+                var point = new Dictionary<string, object>(stored)
+                {
+                    ["campaignId"] = campaign, ["savePointId"] = id, ["postgresqlSnapshotPointId"] = physical,
+                    ["worldHistorySequence"] = 7L, ["worldHistoryHeadEventId"] = "event-" + id
+                };
+                var receipt = WitnessRollbackReceipt(campaign, ReadString(point, "timelineId", ""), id, physical, token, hash);
+                point[WitnessRollbackKey] = TestDict("version", 1, "stage", "active", "receipt", receipt,
+                    "physicalPointId", physical, "databaseStateToken", token, "nativeSha256", hash, "nativeBytes", 1024);
+                return point;
+            }
+            void Store(params Dictionary<string, object>[] points) =>
+                WriteSaveSyncLedger(campaign, new Dictionary<string, object>(original) { ["points"] = points.ToList() });
+            Dictionary<string, object> Lookup(string id = null, string sha = null, string owner = null)
+            {
+                var query = new Dictionary<string, string> { ["campaignId"] = owner ?? campaign, ["checkpointSlot"] = slot };
+                if (id != null) query["observedSavePointId"] = id;
+                if (sha != null) query["observedNativeSha256"] = sha;
+                return SaveSyncStatusRequestApi(query);
+            }
+            var earlier = MakePoint(oldId, oldHash);
+            var current = MakePoint(liveId, liveHash);
+            Store(earlier, current);
+            string before = Json.Serialize(ReadSaveSyncLedger(campaign));
+            var ordinary = Lookup();
+            var observed = Lookup(liveId, liveHash.ToUpperInvariant());
+            var otherFile = Lookup(oldId, oldHash);
+            add("witness_checkpoint_slot_observes_native_bytes_and_keeps_both_rollbacks",
+                ReadInt(ordinary, "registrationCount", 0) == 2 && !ordinary.ContainsKey("point")
+                && ReadInt(observed, "registrationCount", 0) == 2 && ReadInt(observed, "nativeOwnerCount", 0) == 1
+                && ReadInt(observed, "detachedRollbackCount", 0) == 1
+                && ReadInt(observed, "registrationUniqueStateCount", -1) == ReadInt(ordinary, "registrationUniqueStateCount", -2)
+                && ReadString(ReadDictionary(observed, "point"), "savePointId", "") == liveId
+                && ReadString(ReadDictionary(otherFile, "point"), "savePointId", "") == oldId
+                && ReadString(ReadDictionary(observed, "point"), "worldHistoryHeadEventId", "") == "event-" + liveId
+                && ReadString(ReadDictionary(otherFile, "point"), "worldHistoryHeadEventId", "") == "event-" + oldId
+                && Json.Serialize(ReadSaveSyncLedger(campaign)) == before,
+                "The observed native header and bytes identify either file while both retained point IDs and capacity stay intact.");
+            var foreign = Lookup(liveId, liveHash, sibling);
+            add("witness_checkpoint_slot_keeps_foreign_and_inconsistent_observations_unresolved",
+                ReadBool(foreign, "foreignRegistration", false) && !foreign.ContainsKey("nativeOwnerCount")
+                && !Lookup(liveId, oldHash).ContainsKey("point") && !Lookup(Guid.NewGuid().ToString("N"), liveHash).ContainsKey("point")
+                && !Lookup(liveId, "short").ContainsKey("point") && !Lookup(liveId).ContainsKey("point"),
+                "A foreign slot, mismatched digest, incomplete observation or unknown point cannot resolve multiple registrations.");
+            bool unresolved = true;
+            foreach (var stage in new[] { "awaiting_native_copy", "prepared" })
+            {
+                var pending = MakePoint(oldId, oldHash);
+                ((Dictionary<string, object>)pending[WitnessRollbackKey])["stage"] = stage;
+                Store(pending, current);
+                unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            }
+            var unbound = MakePoint(oldId, oldHash);
+            ((Dictionary<string, object>)unbound[WitnessRollbackKey])["receipt"] = new string('c', 64);
+            Store(unbound, current);
+            unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            Store(MakePoint(oldId, liveHash), current);
+            unresolved &= !Lookup(liveId, liveHash).ContainsKey("point");
+            var unpinned = new Dictionary<string, object>(earlier);
+            unpinned.Remove(WitnessRollbackKey);
+            Store(unpinned, current);
+            add("witness_checkpoint_slot_requires_every_other_record_to_be_a_distinct_completed_copy",
+                unresolved && !Lookup(liveId, liveHash).ContainsKey("point"),
+                "An ordinary duplicate, incomplete copy, changed receipt or duplicate native digest preserves ambiguity.");
+            current.Remove(WitnessRollbackKey);
+            var second = MakePoint(Guid.NewGuid().ToString("N"), new string('d', 64));
+            Store(earlier, second, current);
+            var afterConversion = Lookup(liveId, liveHash);
+            add("witness_checkpoint_slot_observes_later_ordinary_save_beside_two_rollbacks",
+                ReadInt(afterConversion, "registrationCount", 0) == 3 && ReadInt(afterConversion, "detachedRollbackCount", 0) == 2
+                && ReadString(ReadDictionary(afterConversion, "point"), "savePointId", "") == liveId,
+                "A subsequent ordinary Current remains addressable after both rollback slots have been filled.");
         }
 
         private static void PrepareSaveSyncTestCampaign(string campaignId, string marker)

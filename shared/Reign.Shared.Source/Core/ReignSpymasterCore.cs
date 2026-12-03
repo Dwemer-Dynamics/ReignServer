@@ -95,7 +95,25 @@ namespace ReignShared.Spymaster
             }
         }
 
-        public static ReignSpymasterCoreQuote Quote(string missionType, int roguery, int clanTier, bool ruler)
+        public static bool UsesKnownRumor(string type) => type == "spread_known_rumor" || type == "embellish_known_rumor";
+
+        public static bool IsFabrication(string type) =>
+            type == "fabricate_positive" || type == "fabricate_moderate" || type == "fabricate_severe";
+
+        public static bool IsMitigation(string type) => type == "mitigate_own_rumor" || type == "mitigate_target_rumor"
+            || type == "mitigate_own_reputation" || type == "mitigate_target_reputation";
+
+        public static bool UsesOfficeReport(string type,string item)
+        {
+            if (UsesKnownRumor(type)) return true;
+            if (!IsMitigation(type) || string.IsNullOrEmpty(item)) return false;
+            string[] parts=item.Split(new[]{':'},3);
+            return parts.Length==3 && long.TryParse(parts[0],out long number) && number>0 &&
+                int.TryParse(parts[1],out int version) && version>0 && parts[2].Length>0;
+        }
+
+        public static ReignSpymasterCoreQuote Quote(string missionType, int roguery, int clanTier, bool ruler,
+            bool expandAudience = false, int evidenceDiscount = 0)
         {
             string type = (missionType ?? string.Empty).ToLowerInvariant();
             int boundedTier = Math.Max(0, Math.Min(6, clanTier));
@@ -111,6 +129,8 @@ namespace ReignShared.Spymaster
                 case "person_skills": baseCost = 1500; duration = 4d; difficulty = 14d; baseNotice = 24d; harmful = false; break;
                 case "person_relationships": baseCost = 2250; duration = 5d; difficulty = 22d; baseNotice = 32d; harmful = false; break;
                 case "person_rumors": baseCost = 3000; duration = 6d; difficulty = 30d; baseNotice = 40d; harmful = false; break;
+                case "spread_known_rumor": baseCost = 4500; duration = 5d; difficulty = 18d; baseNotice = 26d; harmful = true; break;
+                case "embellish_known_rumor": baseCost = 7500; duration = 7d; difficulty = 28d; baseNotice = 34d; harmful = true; break;
                 case "counterintelligence": baseCost = 7500; duration = 8d; difficulty = 25d; baseNotice = 12d; harmful = false; break;
                 case "disrupt_food": baseCost = 7500; duration = 7d; difficulty = 30d; baseNotice = 38d; harmful = true; break;
                 case "disrupt_construction": baseCost = 15000; duration = 9d; difficulty = 40d; baseNotice = 48d; harmful = true; break;
@@ -128,6 +148,11 @@ namespace ReignShared.Spymaster
                 default: baseCost = 1500; duration = 5d; difficulty = 25d; baseNotice = 30d; harmful = false; break;
             }
 
+            if (UsesKnownRumor(type))
+            {
+                difficulty -= evidenceDiscount == 8 ? 8 : evidenceDiscount == 4 ? 4 : 0;
+                if (expandAudience) { difficulty += 8; baseCost += 2250; duration += 1; baseNotice += 8; }
+            }
             bool tiered = type != "land_intelligence" && type != "counterintelligence"
                 && type != "disrupt_food" && type != "disrupt_construction"
                 && type != "disrupt_security" && type != "disrupt_loyalty"

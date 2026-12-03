@@ -55,8 +55,47 @@ namespace ReignBetaServer
                 || !articles.Contains("crier:judgment:" + ReadString(r, "correlation_id", "") + ":" + ReadString(r, "phase", "")));
         }
 
+        private static List<Dictionary<string, object>> NamedPublicInquirySubjects(string observer, Dictionary<string, object> context)
+        {
+            // Null keeps ordinary news. An empty named scope means that none of this
+            // listener's audible names identified a unique person.
+            var inquiry = ReadDictionary(context, "precomputedNpcRelationshipPrompt");
+            return ReadBool(inquiry, "namedWitnessInquiry", false) && inquiry.ContainsKey("publicInquirySubjects")
+                && string.Equals(ReadString(inquiry, "observerId", ""), observer, StringComparison.OrdinalIgnoreCase)
+                ? ReadDictionaryList(inquiry, "publicInquirySubjects") : null;
+        }
+
+        private static IEnumerable<Dictionary<string, object>> ReadNamedInquiryPublicHistory(
+            ReignDbConnection connection, string visible, Dictionary<string, object> args,
+            List<Dictionary<string, object>> people)
+        {
+            foreach (var person in people.GroupBy(row => ReadString(row, "hero_id", ""), StringComparer.Ordinal))
+            {
+                // Native results identify participants even when the summary omits a name.
+                args["person"] = person.Key;
+                foreach (var row in DialogueStore.SelectPublicNativeEventsForParticipant(connection, visible, args))
+                    yield return row;
+            }
+            // Crier actor/target IDs may name a house leader or realm representative.
+            // The frozen public copy identifies the ruler or assembly that made the decision.
+            foreach (string label in people.Select(row => ReadString(row, "label", "")).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                args["query"] = "\"" + label.Replace("\"", "\"\"") + "\"";
+                var name = new Regex(@"(?<![\p{L}\p{M}\p{Nd}])" + Regex.Escape(label) + @"(?![\p{L}\p{M}\p{Nd}])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                foreach (var row in DialogueStore.SelectWorldHistoryFts(connection, visible + " AND e.event_type='public_announcement'", args))
+                {
+                    var article = TryParseJsonObject(ReadString(row, "payload_json", "{}"));
+                    if (name.IsMatch(ReadString(article, "title", "")) || name.IsMatch(ReadString(article, "body", ""))
+                        || name.IsMatch(ReadString(article, "consequences", "")))
+                        yield return row;
+                }
+            }
+        }
+
         private static List<Dictionary<string, object>> LoadPublicWorldNews(ReignDbConnection connection,
-            string timeline, double day, DialogueService.KnowledgeAccessContext observer, string topic)
+            string timeline, double day, DialogueService.KnowledgeAccessContext observer, string topic,
+            List<Dictionary<string, object>> inquirySubjects = null)
         {
             var args = TestDict("timeline", timeline, "day", day, "topic", topic ?? "");
             string visible = PublicWorldHistoryTimelineScope(connection, timeline, observer.AsOfWorldHistorySequence, args)
@@ -73,27 +112,32 @@ namespace ReignBetaServer
                     rows[id] = value;
                 }
             }
-            // Public announcements have their own ambient budget; tournament
-            // traffic cannot displace the latest sentence or other public news.
-            Add(DistinctPublicWorldHistory(DialogueStore.SelectWorldHistoryEvents11(connection, visible,args)).Take(6), false);
-            // Resolve named subjects against the full eligible public archive,
-            // before any ambient limit. Word boundaries prevent Ira/Tirana aliasing.
-            var subjects = DialogueStore.SelectWorldHistoryEntities2(connection, visible,args)
-                .Where(n => Regex.IsMatch(topic ?? "", @"(?<![\p{L}\p{Nd}])" + Regex.Escape(ReadString(n, "name_snapshot", ""))
-                    + @"(?![\p{L}\p{Nd}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-                .Select(n => ReadString(n, "entity_id", "")).Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-            if (subjects.Count > 0)
+            if (inquirySubjects != null)
+                Add(ReadNamedInquiryPublicHistory(connection, visible, args, inquirySubjects), true);
+            else
             {
-                args["subjects"] = Json.Serialize(subjects);
-                Add(DialogueStore.SelectWorldHistoryEvents12(connection, visible,args), true);
-            }
-            // Topic recall also searches every public category without depending
-            // on a world-affairs routing decision or vector availability.
-            string fts = DialogueService.BuildFtsQuery(DialogueService.MemoryQueryTerms(topic));
-            if (fts.Length > 0)
-            {
-                args["query"] = fts;
-                Add(DialogueStore.SelectWorldHistoryFts(connection, visible,args), true);
+                // Public announcements have their own ambient budget; tournament
+                // traffic cannot displace the latest sentence or other public news.
+                Add(DistinctPublicWorldHistory(DialogueStore.SelectWorldHistoryEvents11(connection, visible,args)).Take(6), false);
+                // Resolve named subjects against the full eligible public archive,
+                // before any ambient limit. Word boundaries prevent Ira/Tirana aliasing.
+                var subjects = DialogueStore.SelectWorldHistoryEntities2(connection, visible,args)
+                    .Where(n => Regex.IsMatch(topic ?? "", @"(?<![\p{L}\p{Nd}])" + Regex.Escape(ReadString(n, "name_snapshot", ""))
+                        + @"(?![\p{L}\p{Nd}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    .Select(n => ReadString(n, "entity_id", "")).Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+                if (subjects.Count > 0)
+                {
+                    args["subjects"] = Json.Serialize(subjects);
+                    Add(DialogueStore.SelectWorldHistoryEvents12(connection, visible,args), true);
+                }
+                // Topic recall also searches every public category without depending
+                // on a world-affairs routing decision or vector availability.
+                string fts = DialogueService.BuildFtsQuery(DialogueService.MemoryQueryTerms(topic));
+                if (fts.Length > 0)
+                {
+                    args["query"] = fts;
+                    Add(DialogueStore.SelectWorldHistoryFts(connection, visible,args), true);
+                }
             }
             return DistinctPublicWorldHistory(rows.Values).Where(row => !observer.PlayerIdentityUnknown || !WorldSimulationService.QueryWorldHistoryEntities(connection,
                     ReadString(row, "event_id", "")).Any(n => ReadString(n, "entity_id", "") == observer.PlayerId
@@ -208,7 +252,8 @@ namespace ReignBetaServer
         internal static List<Dictionary<string, object>> LoadKnownWorldHistoryForDialogue(
             ReignDbConnection connection, string timelineId, double worldDay,
             DialogueService.KnowledgeAccessContext knowledge, string topic, Dictionary<string, object> route,
-            Dictionary<string, object> semanticSearch, bool verifiedInterlocutor)
+            Dictionary<string, object> semanticSearch, bool verifiedInterlocutor,
+            List<Dictionary<string, object>> inquirySubjects = null)
         {
             var result = new List<Dictionary<string, object>>();
             if (knowledge == null || !knowledge.HasNpc || worldDay <= 0d
@@ -219,8 +264,10 @@ namespace ReignBetaServer
             WorldSimulationService.EnsureWorldHistorySchema(connection);
             timelineId = FirstNonEmpty(timelineId, WorldSimulationService.ActiveWorldHistoryTimeline(connection));
             EnsurePublicWorldNewsKnowledge(connection);
-            var publicNews = LoadPublicWorldNews(connection, timelineId, worldDay, knowledge, topic);
+            var publicNews = LoadPublicWorldNews(connection, timelineId, worldDay, knowledge, topic, inquirySubjects);
             if (!worldQuestion && !recognize) return publicNews;
+            var namedNewsIds = inquirySubjects == null ? null
+                : publicNews.Select(row => ReadString(row, "event_id", "")).ToHashSet(StringComparer.Ordinal);
 
             var parameters = new Dictionary<string, object>
             {
@@ -247,6 +294,9 @@ OR (k.audience_type='kingdom' AND k.audience_id=$kingdom) OR k.audience_type='gl
                 foreach (var row in rows)
                 {
                     string id = ReadString(row, "event_id", "");
+                    // A broad topic, vector hit or player introduction must not reintroduce
+                    // an unrelated public event through the secondary native-history selection.
+                    if (namedNewsIds != null && !namedNewsIds.Contains(id) && ValidPublicWorldHistory(row)) continue;
                     if (!string.IsNullOrWhiteSpace(id)) candidates[id] = row;
                 }
             };
@@ -331,7 +381,7 @@ OR (k.audience_type='kingdom' AND k.audience_id=$kingdom) OR k.audience_type='gl
                         && WorldSimulationService.RoleContains(ReadString(e, "role", ""), "participant", "winner"));
                     row["tournamentWinningTeam"] = entities.Where(e => WorldSimulationService.RoleContains(ReadString(e, "role", ""), "winner"))
                         .Select(e => ReadString(e, "name_snapshot", "")).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToList();
-                    row["documentedPlayerTournamentWins"] = documentedPlayerTournamentWins;
+                    if (inquirySubjects == null) row["documentedPlayerTournamentWins"] = documentedPlayerTournamentWins;
                 }
                 row["verifiedInterlocutorAchievement"] = recognize && aboutPlayer
                     && ReadString(row, "event_type", "") == "tournament_finished"
