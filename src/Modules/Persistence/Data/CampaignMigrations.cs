@@ -20,6 +20,19 @@ namespace ReignBetaServer
         private const int PoliticalPressureDailyProducerMigrationVersion = 7;
         internal const int NativeEditorOwnershipCampaignMigrationVersion = 8;
         internal const int ArrestLateEvidenceReceiptMigrationVersion = 9;
+        private const int PlayerRelationshipGainMigrationVersion = 10;
+        private const int WitnessedReputationMigrationVersion = 11;
+        private const int RulerNobleWeekMigrationVersion = 12;
+        private const int PlayerCourtAttentionMigrationVersion = 13;
+        private const int WitnessArrivalMigrationVersion = 14;
+        private const int WitnessOpinionMigrationVersion = 15;
+        private const int RelationshipDisclosureMigrationVersion = 16;
+        private const int SpymasterWitnessMigrationVersion = 17;
+        private const int PlayerReputationLogMigrationVersion = 18;
+        private const int FundedOfficeHistoryMigrationVersion = 19;
+        private const int NativePlayerRelationMigrationVersion = 20;
+        private const int WitnessConfirmationMigrationVersion = 21;
+        private const int WitnessInquiryIndexMigrationVersion = 22;
 
         private sealed class CampaignSchemaMigration
         {
@@ -59,6 +72,32 @@ namespace ReignBetaServer
                 "native_editor_ownership", CharactersSchema.ApplyNativeEditorOwnershipMigration),
             new CampaignSchemaMigration(ArrestLateEvidenceReceiptMigrationVersion,
                 "arrest_late_evidence_receipts", WorldSimulationStore.ApplyArrestLateEvidenceReceiptSchemaDdl),
+            new CampaignSchemaMigration(PlayerRelationshipGainMigrationVersion,
+                "player_relationship_gain_receipts", RelationshipsStore.ApplyPlayerRelationshipGainSchema),
+            new CampaignSchemaMigration(WitnessedReputationMigrationVersion,
+                "witnessed_reputation", ReputationStore.ApplyWitnessedReputationSchema),
+            new CampaignSchemaMigration(RulerNobleWeekMigrationVersion,
+                "weekly_ruler_noble_relations", RelationshipsStore.ApplyRulerWeekSchema),
+            new CampaignSchemaMigration(PlayerCourtAttentionMigrationVersion,
+                "court_attention_receipts", ReputationStore.ApplyCourtAttentionSchema),
+            new CampaignSchemaMigration(WitnessArrivalMigrationVersion,
+                "witness_arrival_queue", ReputationStore.ApplyWitnessArrivalSchema),
+            new CampaignSchemaMigration(WitnessOpinionMigrationVersion,
+                "witness_opinion_directions", ReputationStore.ApplyWitnessOpinionSchema),
+            new CampaignSchemaMigration(RelationshipDisclosureMigrationVersion,
+                "relationship_contact_days", RelationshipsStore.ApplyDisclosureSchema),
+            new CampaignSchemaMigration(SpymasterWitnessMigrationVersion,
+                "spymaster_witness_operations", SpymasterStore.ApplyWitnessOperationSchema),
+            new CampaignSchemaMigration(PlayerReputationLogMigrationVersion,
+                "player_reputation_log_indexes", ReputationStore.ApplyPlayerLogIndexes),
+            new CampaignSchemaMigration(FundedOfficeHistoryMigrationVersion,
+                "witness_house_and_funded_office", SpymasterStore.ApplyFundedOfficeSchema),
+            new CampaignSchemaMigration(NativePlayerRelationMigrationVersion,
+                "native_player_relation_receipts", RelationshipsStore.ApplyNativePlayerAwardSchema),
+            new CampaignSchemaMigration(WitnessConfirmationMigrationVersion,
+                "independent_witness_confirmation", ReputationStore.ApplyWitnessConfirmationSchema),
+            new CampaignSchemaMigration(WitnessInquiryIndexMigrationVersion,
+                "witness_inquiry_name_lookup", ReputationStore.ApplyWitnessInquiryIndex),
         };
 
         internal static int LatestCampaignMigrationVersion =>

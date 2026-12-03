@@ -60,6 +60,7 @@ namespace ReignBetaServer
                         // Migration 1 (baseline), then the numbered campaign migrations.
                         PersistenceService.ApplyCampaignBaselineSchema(connection, campaignId, providerGeneration);
                         int migrationVersion = PersistenceService.ApplyCampaignSchemaMigrations(connection);
+                        ReputationStore.RestoreWitnessOpinionHooks(connection);
                         ReignPostgreSqlStorage.DeduplicateCampaignIndexes(campaignId);
                         PersistenceService.MarkCampaignMigrationsReady(connection, migrationVersion);
                         Program.CampaignSchemaReady.Add(schemaKey);

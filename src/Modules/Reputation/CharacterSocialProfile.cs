@@ -30,6 +30,7 @@ namespace ReignBetaServer
             string subjectId, string tagId, string sourceOccurrenceId, string sourceEventId, double worldDay,
             string description, string incidentDescription, Dictionary<string, object> evidence)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return "";
             EnsureCharacterSocialProfileSchema(connection);
             string fallback = FirstNonEmpty(incidentDescription, description, "This reputation became established through recorded events.");
             string activationId = "reputation_activation_" + Guid.NewGuid().ToString("N");
@@ -100,6 +101,7 @@ namespace ReignBetaServer
                 string campaignId = Path.GetFileName(directory);
                 using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
                 {
+                    if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,WorldSimulationService.ActiveWorldHistoryTimeline(connection))) continue;
                     EnsureSocialReputationSchema(connection);
                     NormalizeRecordedReputationReasons(connection);
                 }
@@ -110,6 +112,10 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> CharacterSocialStandingProjection(
             ReignDbConnection connection, string campaignId, string subjectId, bool refresh = true)
         {
+            string activeTimeline = WorldSimulationService.ActiveWorldHistoryTimeline(connection);
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,activeTimeline))
+                return WitnessProfile(connection,campaignId,activeTimeline,subjectId,
+                    ResolveCharacterSocialWorldDay(connection,campaignId,activeTimeline));
             if (refresh) EnsureSocialReputationSchema(connection);
             string timelineId = ResolveCharacterSocialTimeline(connection);
             double worldDay = ResolveCharacterSocialWorldDay(connection, campaignId, timelineId);
@@ -253,6 +259,7 @@ namespace ReignBetaServer
             {
                 EnsureSocialReputationSchema(connection);
                 string timelineId = FirstNonEmpty(ReadString(payload, "timelineId", ""), ResolveCharacterSocialTimeline(connection));
+                if (LegacySocialWritesClosed(connection,campaignId,timelineId)) return LegacySocialReadOnly();
                 double worldDay = ResolveCharacterSocialWorldDay(connection, campaignId, timelineId);
                 if (worldDay <= 0d) return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Current campaign day is unavailable. Load the campaign before adding social standing." };
                 Dictionary<string, object> participant = CharacterSocialParticipant(connection, campaignId, subjectId, role);
@@ -291,6 +298,7 @@ namespace ReignBetaServer
             {
                 EnsureSocialReputationSchema(connection);
                 string timelineId = FirstNonEmpty(ReadString(payload, "timelineId", ""), ResolveCharacterSocialTimeline(connection));
+                if (LegacySocialWritesClosed(connection,campaignId,timelineId)) return LegacySocialReadOnly();
                 double worldDay = ResolveCharacterSocialWorldDay(connection, campaignId, timelineId);
                 if (worldDay <= 0d) return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Current campaign day is unavailable. Load the campaign before adding social standing." };
                 Dictionary<string, object> participant = CharacterSocialParticipant(connection, campaignId, subjectId, "manual");
@@ -343,6 +351,7 @@ namespace ReignBetaServer
             {
                 EnsureSocialReputationSchema(connection);
                 Dictionary<string, object> activation = ReputationStore.SelectReputationActivations2(connection, new Dictionary<string, object> { ["activation"] = activationId }).FirstOrDefault();
+                if (LegacySocialWritesClosed(connection,campaignId,ReadString(activation,"timeline_id","main"))) return LegacySocialReadOnly();
                 if (activation == null)
                     return new Dictionary<string, object> { ["ok"] = false, ["error"] = "The recorded reputation event was not found." };
                 string reason = FirstNonEmpty(ReadString(activation, "incident_description", ""),

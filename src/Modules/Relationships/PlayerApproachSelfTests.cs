@@ -94,6 +94,13 @@ namespace ReignBetaServer
                 "rescueOpeningEvidence", TestDict("eventId", "rescued", "kind", "prison_rescue")), rescue).Count == 0
                 && ApproachOpeningViolations(TestDict("reply", "Thank you for winning the battle.", "rescueOpeningEvidence", TestDict("eventId", "rescued", "kind", "battle_rescue")), rescue).Count > 0,
                 "Prison rescue cannot be described as battle help or bind another event.");
+            const string agreedKind = Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind;
+            var signedRelease = TestDict("rescueOpening", true, "rescueContext", TestDict("eventId", "terms:clause:0", "kind", agreedKind));
+            Check("negotiated_release_opening", ApproachOpeningViolations(TestDict("reply", "You spoke for me when nobody else would.",
+                "rescueOpeningEvidence", TestDict("eventId", "terms:clause:0", "kind", agreedKind)), signedRelease).Count == 0
+                && ApproachOpeningViolations(TestDict("reply", "You won the battle.", "rescueOpeningEvidence",
+                    TestDict("eventId", "terms:clause:0", "kind", "battle_rescue")), signedRelease).Count > 0,
+                "A signed release identifies the agreement and cannot stand in for a prison break or battlefield rescue.");
             string campaign = "__player_approach_test_" + Guid.NewGuid().ToString("N");
             try
             {

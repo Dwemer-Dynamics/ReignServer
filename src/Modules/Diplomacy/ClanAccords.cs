@@ -177,6 +177,8 @@ namespace ReignBetaServer
                         ReadDouble(evt, "worldDay", 0), "clan_accord_season", timeline, ensurePair: true);
                     int delta = kind == "season" ? ClanAccordLedger.SeasonalGoodwill(ReadInt(
                         RelationshipsService.ResolveEffectiveAttitude(connection, campaign, timeline, observer, target, "clan_accord"), "effectiveAttitude", 0)) : -10;
+                    delta = RelationshipsService.BudgetAcceptedDirectGain(connection, timeline, observer, target,
+                        "clan_accord_" + kind, key, ReadDouble(evt, "worldDay", 0), delta, confirmedPlayerId: player);
                     RelationshipsService.ApplyAuthoritativeRelationshipDelta(connection, campaign, observer, target, delta,
                         ReadDouble(evt, "worldDay", 0), "clan_accord_" + kind, timeline);
                     args["delta"] = delta;

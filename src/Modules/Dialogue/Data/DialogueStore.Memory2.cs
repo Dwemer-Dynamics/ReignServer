@@ -532,6 +532,13 @@ AND EXISTS(SELECT 1 FROM world_history_entities n JOIN jsonb_array_elements_text
 ON s.value=n.entity_id WHERE n.event_id=e.event_id) ORDER BY e.world_day DESC,e.sequence DESC;", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> SelectPublicNativeEventsForParticipant(
+            ReignDbConnection connection, string visible, Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"SELECT e.* FROM world_history_events e WHERE " + visible + @"
+AND e.event_type <> 'public_announcement'
+AND EXISTS (SELECT 1 FROM world_history_entities n WHERE n.event_id=e.event_id AND n.entity_id=$person)
+ORDER BY e.world_day DESC,e.sequence DESC LIMIT 24;", parameters);
+
         internal static List<Dictionary<string, object>> SelectWorldHistoryFts(ReignDbConnection connection, object visible, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT e.* FROM world_history_fts JOIN world_history_events e ON e.event_id=world_history_fts.event_id

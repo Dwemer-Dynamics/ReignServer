@@ -12,6 +12,204 @@ if (!fixtureDirectory || !outputDirectory) throw new Error('Provide the Lab fixt
 const html = await fs.readFile(path.join(fixtureDirectory, 'control-center.html'), 'utf8');
 const palette = JSON.parse(await fs.readFile(path.resolve(process.env.REIGN_WORKSPACE || process.cwd(), 'ReignBeta/artwork/ui-modern-style-kit/palette.json'), 'utf8')).tokens;
 const sourceHash = crypto.createHash('sha256').update(html).digest('hex');
+async function verifyMarketObservations(page) {
+  const requests=[];
+  const track=request=>requests.push(request.url());
+  page.on('request',track);
+  const origin={ observedDay:8.25,observedUtc:'2026-11-25T12:00:00Z',evidenceFresh:true };
+  const fixture={schema:'reign-local-market-opinions-v1',timeline:'main',buyQuotes:3,sellQuotes:2,recruitChecks:1,coldReads:0,
+    lastPlace:'fixture_town',lastTrader:'fixture_buyer',lastInput:100,lastOutput:90,lastAction:'buy',lastControlled:false};
+  async function draw(market,stamp=origin) {
+    return page.evaluate(({market,stamp})=>{
+      renderWorldTest({campaignId:'preview',timelineId:'main',warEconomy:{...stamp,localMarketOpinions:market}});
+      const section=document.querySelector('#worldTestCard_war_economy #worldTestLocalMarket');
+      const pairs=(parent,keys,values)=>Object.fromEntries(Array.from(parent.querySelectorAll(keys),
+        key=>[key.textContent,key.nextElementSibling?.matches(values)?key.nextElementSibling.textContent:'']));
+      return {text:section.innerText,fields:pairs(section,'dt','dd'),
+        counts:Object.fromEntries(Array.from(section.querySelectorAll('.worldTestMetric'),e=>[e.querySelector('span').textContent,e.querySelector('b').textContent])),
+        fits:section.clientWidth>0 && section.scrollWidth<=section.clientWidth+1,markup:!!section.querySelector('seller'),
+        otherSections:document.getElementById('worldTestWarEconomyCard').innerText.includes('Recruitment by source')};
+    },{market,stamp});
+  }
+  try {
+    const old=await draw(undefined,{...origin,evidenceFresh:false});
+    assert.match(old.text,/No local market observations in this snapshot/);
+    assert.match(old.text,/game day 8.25.*2026-11-25T12:00:00Z.*stale/);
+    assert.deepEqual(old.counts,{});
+    const quiet=await draw({...fixture,lastAction:'',buyQuotes:0,sellQuotes:0,recruitChecks:0,coldReads:undefined});
+    assert.match(quiet.text,/No priced quote or recruitment check recorded/);
+    assert.deepEqual(quiet.counts,{'Buy quotes':'0','Sell quotes':'0','Recruitment checks':'0'});
+    const foreign=await draw({...fixture,timeline:'other'});
+    assert.match(foreign.text,/No local market observations attributed to this timeline/);
+    assert.deepEqual(foreign.fields,{});
+    assert.deepEqual(foreign.counts,{});
+    const buy=await draw(fixture);
+    assert.match(buy.text,/game day 8.25.*2026-11-25T12:00:00Z.*fresh/);
+    assert.deepEqual(buy.fields,{'Latest observation':'Buy quote',Settlement:'fixture_town',Trader:'fixture_buyer',
+      'Native price':'100 denars','Quoted price':'90 denars','Score source':'Ordinary campaign scores'});
+    assert.deepEqual(buy.counts,{'Buy quotes':'3','Sell quotes':'2','Recruitment checks':'1','Uncached lookups':'0'});
+    const sell=await draw({...fixture,lastAction:'sell',lastControlled:undefined,lastOutput:undefined},{});
+    assert.match(sell.text,/freshness unreported/);
+    assert.equal(sell.fields['Latest observation'],'Sell quote');
+    assert.equal(sell.fields['Score source'],'Unrecorded');
+    assert.equal(sell.fields['Quoted price'],'Unrecorded');
+    const recruit=await draw({...fixture,lastAction:'recruit',lastNotable:'fixture_<seller>',lastInput:-101,lastOutput:0,lastControlled:true});
+    assert.deepEqual(recruit.fields,{'Latest observation':'Recruitment check',Settlement:'fixture_town',Trader:'fixture_buyer',
+      'Volunteer seller':'fixture_<seller>','Native relation argument':'-101 (native default)','Applied seller opinion':'0','Score source':'Controlled fixture scores'});
+    assert.equal(recruit.markup,false);
+    assert.ok([old,quiet,foreign,buy,sell,recruit].every(row=>row.fits && row.otherSections));
+    const unobstructed=await page.locator('#worldTestLocalMarket').evaluate(section=>{
+      section.scrollIntoView({block:'end',behavior:'instant'});
+      const box=section.getBoundingClientRect();
+      return [box.top+2,box.bottom-2].every(y=>section.contains(document.elementFromPoint(box.left+box.width/2,y)));
+    });
+    assert.ok(unobstructed,'Market evidence must be readable below the World Test filters.');
+    assert.deepEqual(requests,[]);
+  } finally { page.off('request',track); }
+}
+
+async function verifyRumorPolicies(page, width) {
+  const campaign = 'w34-world-test', foreignCampaign = 'w34-other', reads = [];
+  const fixture = [
+    { campaignId: campaign, label: 'Archive campaign', timelines: [
+      { timeline_id: 'main', updated_ts: 1 }, { timeline_id: 'observed', updated_ts: 2 }] },
+    { campaignId: foreignCampaign, label: 'Other campaign', timelines: [{ timeline_id: 'main' }] }
+  ];
+  let hold = null;
+  function delayNext(subsystem, timeline) {
+    let release, reached;
+    const matches = request => {
+      const url = new URL(request.url()), query = url.searchParams;
+      return url.pathname.endsWith('/details') && query.get('campaignId') === campaign
+        && query.get('timelineId') === timeline && query.get('subsystem') === subsystem;
+    };
+    const started = page.waitForRequest(matches);
+    const handled = new Promise(resolve => { reached = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    hold = { matches, gate, release, reached };
+    return { entered: started.then(() => handled), async release() {
+      const response = page.waitForResponse(item => matches(item.request()));
+      release();
+      await (await response).finished();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    } };
+  }
+  const pattern = '**/world-test/**';
+  const handle = async route => {
+    const request = route.request(), url = new URL(request.url());
+    const campaignId = url.searchParams.get('campaignId'), timelineId = url.searchParams.get('timelineId');
+    const subsystem = url.searchParams.get('subsystem');
+    if (url.pathname.endsWith('/campaigns')) return route.fulfill({ json: { ok: true, campaigns: fixture } });
+    if (![campaign, foreignCampaign].includes(campaignId)) return route.fallback();
+    const historical = timelineId === 'observed', policy = historical ? 'witnessed' : 'legacy';
+    const scope = { ok: true, campaignId, timelineId };
+    if (url.pathname.endsWith('/overview')) {
+      return route.fulfill({ json: { ...scope, latestObservedDay: 18, overallStatus: 'healthy',
+        relationships: historical ? { playerGainBudget: { decisions: 1, days: 30, recent: [
+          { source_id: 'w34-meeting', source: 'conversation', observer_id: 'listener', world_day: 17 }] } } : {},
+        pipeline: { heartbeats: { rumors: 18 }, initialSocialWorld: { rumorsCreated: 99, reputationsCreated: 50 } },
+        rumors: historical ? { policy, status: 'healthy', expiredActive: 99, sourceOutcomeCount: 27,
+          witnessed: { incidents: 1, recent: [{ incident_no: 12, summary: 'Current witness account', world_time: 16 }],
+            court: { weekly_rolls: 3 } } } : { policy, status: 'healthy', sourceOutcomeCount: 2 } } });
+    }
+    if (!url.pathname.endsWith('/details')) return route.fulfill({ json: scope });
+    reads.push({ campaignId, timelineId, subsystem, method: request.method() });
+    if (hold?.matches(request)) {
+      const pending = hold;
+      pending.reached();
+      await pending.gate;
+      if (hold === pending) hold = null;
+    }
+    if (subsystem === 'ruler correspondence') {
+      return route.fulfill({ json: { ...scope, page: 1, hasMore: false, rows: [
+        { observer_id: 'courtier', target_id: 'ruler', world_day: 14, mbti_chance: 42,
+          political_basis: 'beliefs', political_score: -10, chance: 40, week_key: 2 }] } });
+    }
+    const claim = historical ? 'Retained proximity claim' : campaignId === campaign ? 'Current legacy claim' : 'Other campaign claim';
+    const rows = subsystem === 'rumors'
+      ? [{ occurrence_id: 'shared-id', status: 'active', claim, world_day: 4 }]
+      : subsystem === 'rumor_subjects'
+        ? [{ subject_id: historical ? 'archived-subject' : 'current-subject', status: 'active' }]
+        : [];
+    await route.fulfill({ json: { ...scope, policy, historical, rows, total: rows.length } });
+  };
+  const inspector = page.locator('#worldTestRumorInspector');
+  const archive = page.locator('#worldTestRumorArchive');
+  const rumorCard = page.locator('#worldTestRumorCard');
+  const rumorReads = () => reads.filter(r => r.subsystem === 'rumors' || r.subsystem === 'rumor_subjects');
+  await page.route(pattern, handle);
+  try {
+    await page.evaluate(async () => {
+      document.getElementById('worldTestSubsystem').value = 'relationships';
+      await loadWorldTestCampaigns();
+    });
+    await page.locator('#worldTestWitnessCard').getByText('Current witness account', { exact: false }).waitFor();
+    assert.match(await page.locator('#worldTestWitnessCard').innerText(), /Weekly ruler rolls/);
+    await page.locator('#worldTestWitnessCard').getByRole('button', { name: 'Weekly rolls' }).click();
+    await page.locator('#worldTestDetails').getByText('beliefs').waitFor();
+    const weekly = await page.locator('#worldTestDetails').innerText();
+    assert.match(weekly, /mbti_chance\s+political_basis\s+political_score/);
+    assert.match(weekly, /42\s+beliefs\s+-10/);
+    assert.match(await page.locator('#worldTestPlayerGainCard').innerText(), /w34-meeting/);
+    assert.doesNotMatch(await rumorCard.innerText(), /Expired active|Source outcomes|Retained proximity claim/);
+    const pipeline = await page.locator('#worldTestPipelineCard').innerText();
+    assert.match(pipeline, /witnessed reputation/);
+    assert.doesNotMatch(pipeline, /Rumors created|Reputations created/);
+    assert.deepEqual(rumorReads(), []);
+    assert.equal(await archive.isVisible(), false);
+
+    await page.locator('#worldTestRumorArchiveButton').click();
+    await inspector.getByText('archived-subject').waitFor();
+    assert.match(await archive.innerText(), /Read-only history[\s\S]*Retained proximity claim[\s\S]*Recorded status: active/);
+    assert.equal(await page.locator('#worldTestRumorArchiveButton').getAttribute('aria-expanded'), 'true');
+    const archiveLabelReadable = await rumorCard.evaluate(card => {
+      card.scrollIntoView({block: 'center', behavior: 'instant'});
+      const header=document.querySelector('.worldTestHeader');
+      if(getComputedStyle(header).position==='sticky'){
+        const clearance=card.getBoundingClientRect().top-header.getBoundingClientRect().bottom;
+        if(clearance<12)window.scrollBy(0,clearance-12);
+      }
+      const button=card.querySelector('button');
+      const rect=button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2));
+    });
+    assert.ok(archiveLabelReadable,'The historical archive control must clear the sticky World Test filters.');
+    await page.screenshot({ path: path.join(outputDirectory, `${width}-world-test-legacy-history.png`) });
+    await page.locator('#worldTestRumorArchiveButton').click();
+    assert.equal(await archive.isVisible(), false);
+
+    const oldReceipt = delayNext('rumor_subjects', 'observed');
+    await page.locator('#worldTestRumorArchiveButton').click();
+    await oldReceipt.entered;
+    await page.locator('#worldTestCampaign').selectOption(foreignCampaign);
+    await inspector.getByText('current-subject').waitFor();
+    await oldReceipt.release();
+    assert.match(await rumorCard.innerText(), /Rumor Population Inspector[\s\S]*Other campaign claim/);
+    assert.doesNotMatch(await rumorCard.innerText(), /archived-subject|Retained proximity claim|Read-only history/);
+
+    await page.locator('#worldTestCampaign').selectOption(campaign);
+    await page.locator('#worldTestRumorArchiveButton').waitFor();
+    const oldList = delayNext('rumors', 'main');
+    await page.locator('#worldTestTimeline').selectOption('main');
+    await oldList.entered;
+    const readsBeforeSwitch = rumorReads().length;
+    await page.locator('#worldTestTimeline').selectOption('observed');
+    await page.locator('#worldTestRumorArchiveButton').waitFor();
+    await oldList.release();
+    assert.equal(rumorReads().length, readsBeforeSwitch, JSON.stringify(rumorReads()));
+    assert.doesNotMatch(await rumorCard.innerText(), /Current legacy claim|Retained proximity claim/);
+    assert.equal(await archive.isVisible(), false);
+
+    await page.locator('#worldTestSubsystem').selectOption('rumors');
+    await page.locator('#worldTestDetails').getByText(/Read-only legacy history/).waitFor();
+    assert.match(await page.locator('#worldTestDetails').innerText(), /Retained proximity claim/);
+    assert.ok(reads.every(item => item.method === 'GET'));
+  } finally {
+    hold?.release();
+    await page.unroute(pattern, handle);
+  }
+}
+
 const main = ['general','options','campaigns','llm','models','router','images','characters','memory','prompting','castlechat','diagnostic-tools'];
 const diagnostics = ['diagnostics','conversationdiagnostics','npclivesdiagnostics','logging','logs','audit','dialogueaudit','history','npclab','directorlab','worldtest','testlab','livebridge','verification'];
 const loaders = {
@@ -41,6 +239,19 @@ try {
   });
   await page.goto('http://reign-preview.invalid/preview');
   await page.waitForLoadState('networkidle');
+  const witnessReads = [];
+  await page.route('**/world-test/details?**', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('incident') !== '42') return route.fallback();
+    witnessReads.push({ method: route.request().method(), pageSize: query.get('pageSize') });
+    await route.fulfill({ json: { ok: true, coverage: 'observed', page: 1, hasMore: false, rows: [
+      { kind: 'reaction', person: 'listener', day: 18, record: { incident_no: 42, version: 1, seq: 21,
+        observer_id: 'listener', subject_id: 'courtier', world_time: 18, evidence_weight: 0.75,
+        stake: 1, temperament: 1, judged_base: -18, prior_credit: -7, actual: -7, confirmation: true } },
+      { kind: 'confirmation_result', person: 'listener', day: 18, record: { incident_no: 42,
+        independent_witness: 'Eyewitness <at court>', outcome: 'confirmed_independently' } }
+    ] } });
+  });
   const permittedColors = await page.evaluate(tokens => {
     const probe = document.createElement('span'); probe.style.display = 'none'; document.body.append(probe);
     const colors = Object.values(tokens).map(value => { probe.style.color = value; return getComputedStyle(probe).color; });
@@ -204,6 +415,29 @@ try {
     await page.locator('#characterEditorPanel').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-character.png`), fullPage: true });
     await page.evaluate(() => {
+      characterEditorState.data.socialStanding = {
+        policy: 'witnessed',
+        knownToCharacter: [{number: 23, label: 'Witnessed', description: 'The gate held <at dawn>.', knownDay: 17, version: 2}],
+        knownToPlayer: [{number: 31, label: 'Heard report', description: 'A merchant delivered grain.', knownDay: 19, version: 1}],
+        archive: [{label: 'Martial renown', day: 9, description: 'A record from before conversion.'}]
+      };
+      document.getElementById('characterEditorPanel').innerHTML = renderCharacterSocialStanding();
+    });
+    const panel = page.locator('#characterEditorPanel');
+    const columns = panel.locator('.socialStandingColumn');
+    assert.equal(await columns.count(), 2);
+    assert.match(await columns.first().innerText(), /Accounts this character knows[\s\S]*#23[\s\S]*The gate held <at dawn>\./);
+    assert.match(await columns.last().innerText(), /What you have heard about them[\s\S]*#31[\s\S]*Heard report/);
+    assert.doesNotMatch(await columns.first().innerText(), /#31/);
+    assert.doesNotMatch(await columns.last().innerText(), /#23/);
+    assert.equal(await panel.locator('.socialAddButton, at').count(), 0);
+    assert.equal(await panel.locator('details').getAttribute('open'), null);
+    await panel.locator('summary').click();
+    assert.match(await panel.locator('details').innerText(), /record from before conversion/);
+    await auditStyle(`${width}-witnessed-character`);
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({path: path.join(outputDirectory, `${width}-witnessed-character.png`), fullPage: true});
+    await page.evaluate(() => {
       selectControlCenterTab('worldtest');
       renderWorldTest({ campaignId: 'preview', timelineId: 'main', overallStatus: 'healthy', firstObservedDay: 1, latestObservedDay: 8,
         kingdomLeaders: { status: 'warning', activeKingdoms: 2, matrix: [
@@ -214,6 +448,33 @@ try {
     await auditStyle(`${width}-populated-world`);
     await page.locator('#worldTestKingdomLeadersCard').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDirectory, `${width}-populated-world.png`) });
+    await verifyMarketObservations(page);
+    await auditStyle(`${width}-local-market`);
+    await page.locator('#worldTestLocalMarket').screenshot({ path: path.join(outputDirectory, `${width}-local-market.png`) });
+    await page.evaluate(async () => {
+      const campaigns = document.getElementById('worldTestCampaign');
+      campaigns.replaceChildren(new Option('Preview', 'preview', true, true));
+      document.getElementById('worldTestSubsystem').value = 'witnessed incidents';
+      document.getElementById('worldTestWitnessNumber').value = '42';
+      await loadWorldTestDetails();
+    });
+    const evidence = page.locator('#worldTestDetails details');
+    assert.equal(await evidence.count(), 2);
+    const beforeExpand = witnessReads.length;
+    await evidence.first().locator('summary').click();
+    assert.match(await evidence.first().innerText(), /judged base\s+-18/);
+    assert.match(await evidence.first().innerText(), /prior credit\s+-7/);
+    assert.match(await evidence.first().innerText(), /evidence weight\s+0\.75/);
+    await evidence.last().locator('summary').click();
+    assert.match(await evidence.last().innerText(), /Eyewitness <at court>/);
+    assert.equal(await evidence.last().locator('at').count(), 0);
+    assert.equal(witnessReads.length, beforeExpand);
+    assert.deepEqual(witnessReads.at(-1), { method: 'GET', pageSize: '25' });
+    await auditStyle(`${width}-witness-receipts`);
+    await page.locator('#worldTestDetails').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(outputDirectory, `${width}-witness-receipts.png`) });
+    await verifyRumorPolicies(page, width);
+    await auditStyle(`${width}-world-test-witnessed-policy`);
   }
   await page.evaluate(() => selectControlCenterTab('general'));
   await page.locator('#host').focus();
@@ -238,6 +499,8 @@ try {
   const report = { schema: 'reign-control-center-navigation-ui-v1', ok: true, isolated: true, sourceHash,
     source: path.resolve(fixtureDirectory), results, styleResults, palette, errors, interceptedRequests: requests,
     rememberedPage: true, keyboardAccess: true, unsavedDraftsPreserved: true, retiredClientRemoved: true, logPaging: true,
+    localMarketObservations: { widths: [1672,1024,600], states: ['legacy','quiet','other timeline','buy','sell','recruit'], additionalReads: 0 },
+    witnessedProfiles: { widths: [1672, 1024, 600], distinctObservers: true, readOnlyArchive: true },
     coverage: 'Navigation/loader dispatch and rendered empty-state matrix. Providers, campaigns and backend tool execution are outside this fixture.',
     fidelityScope: 'All Control Center CSS uses frozen palette tokens, with computed-style audits, populated renderer fixtures and control-state checks; existing logo/portrait bytes, native shells and Bannerlord adapters are unchanged.' };
   await fs.writeFile(path.join(outputDirectory, 'ui-report.json'), JSON.stringify(report, null, 2));

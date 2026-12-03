@@ -779,7 +779,7 @@ FROM STDIN (FORMAT BINARY)"))
 
         private static void ApplyAuthoritativeRelationshipDeltaCore(ReignDbConnection connection,
             string campaignId, string observerId, string targetId, int delta, double worldDay, string reason,
-            string timelineId)
+            string timelineId, int initialObserverAffinity=0)
         {
             string pairKey = AmbientPairKey(observerId, targetId);
             bool observerIsA = pairKey.StartsWith(observerId + "|", StringComparison.OrdinalIgnoreCase);
@@ -801,8 +801,8 @@ FROM STDIN (FORMAT BINARY)"))
                 : ReadString(existing, "mbti_b", "XXXX");
             if (!MbtiDefinitions.ContainsKey(typeA) || !MbtiDefinitions.ContainsKey(typeB))
                 throw new InvalidOperationException("An authoritative relationship consequence could not resolve immutable MBTI values for " + pairKey + ".");
-            int affinityAB = existing == null ? 0 : ReadInt(existing, "affinity_a_to_b", 0);
-            int affinityBA = existing == null ? 0 : ReadInt(existing, "affinity_b_to_a", 0);
+            int affinityAB = observerIsA ? initialObserverAffinity : 0;
+            int affinityBA = observerIsA ? 0 : initialObserverAffinity;
             if (observerIsA) affinityAB = Clamp(affinityAB + delta, -100, 100);
             else affinityBA = Clamp(affinityBA + delta, -100, 100);
             int socialAB = ReadInt(ResolveObserverPublicStanding(connection, campaignId,

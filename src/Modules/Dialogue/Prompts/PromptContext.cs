@@ -958,9 +958,7 @@ namespace ReignBetaServer
                     AppendSelectedObject(builder, "Wealth, clan credit, and money", DialogueService.PromptWealthFacts(ReadDictionary(characteristics, "wealth")), DialogueService.PromptWealthKeys);
                     break;
                 case "relevant_memory":
-                    AppendSelectedObject(builder, "Backstory and public reputation", ReadDictionary(characteristics, "background"), new[] { "summary", "centralWound", "publicReputation", "canonBuiltFrom" });
-                    AppendSelectedObject(builder, "Hidden history and private wounds", ReadDictionary(characteristics, "hiddenHistory"), new[] { "privateBackstory", "secretWounds", "privateEntanglements", "knownOnlyTo" });
-                    AppendSelectedObject(builder, "Save quirks and secrets", ReadDictionary(characteristics, "saveQuirks"), new[] { "secretInterest", "jealousyTargetType", "currentTemptation", "secretInterests", "jealousyTargets", "temptations" });
+                    builder.AppendLine(AudienceDisclosurePrompt(characteristics,query));
                     if (summary.Count > 0)
                     {
                         AppendSelectedObject(builder, "Rolling memory summary", summary, summary.Keys.Take(10).ToArray());

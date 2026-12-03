@@ -6,6 +6,11 @@ namespace ReignBetaServer
     /// <summary>The Relationships module's SQL statements used only by its self-tests (verification build only); every statement runs through <see cref="ReignDatabase"/>.</summary>
     internal static partial class RelationshipsSelfTestStore
     {
+        internal static void SeedGainTestPlayer(ReignDbConnection connection, string hero)
+            => ReignDatabase.ExecuteSql(connection, @"INSERT INTO identity_roster
+(hero_id,canonical_name,is_alive,is_adult,is_player) VALUES ($id,$id,1,1,1);",
+                new Dictionary<string, object> { ["id"] = hero });
+
         internal static List<Dictionary<string, object>> SelectLetters(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM letters WHERE status='read' AND letter_id=$id;", parameters, transaction);

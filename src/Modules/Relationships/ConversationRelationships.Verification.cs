@@ -10,6 +10,77 @@ namespace ReignBetaServer
 {
     internal static partial class RelationshipsService
     {
+        private static void VerifyNativePlayerRelationIngest(Action<string,bool,string,object> add)
+        {
+            const string timeline="main", hero="award_noble", player="award_player";
+            string campaign="cr_native_"+Guid.NewGuid().ToString("N");
+            try
+            {
+                WorldSimulationService.WorldHistoryOpenTimelineApi(TestDict("campaignId",campaign,"timelineId",timeline));
+                using var c=ReignDatabase.OpenCampaignConnection(campaign);
+                CharactersService.EnsureIdentitySchema(c);
+                RelationshipsSelfTestStore.SeedGainTestPlayer(c,player);
+                using (var tx=c.BeginTransaction())
+                {
+                    ReputationStore.RecordWitnessPolicyActivation(c,timeline,"verified_native_award_fixture");
+                    tx.Commit();
+                }
+                string generation=ReadString(DialogueService.ReadMemoryPrecisionState(c),"restore_generation","");
+                Dictionary<string,object> Event(int sequence,double day,int before,int change) =>
+                    TestDict("eventId","award_"+sequence,"sequence",sequence,"worldDay",day,"eventType",NativePlayerRelationEvent,
+                        "source","reign_system","phase","completed","isComplete",true,
+                        "entities",new[]{TestDict("entityId",player,"entityType","hero","isPlayer",true),
+                            TestDict("entityId",hero,"entityType","hero","isPlayer",false)},
+                        "payload",TestDict("schema","reign-native-player-relation-v1","observer",hero,"player",player,"playerHeroId",player,
+                            "before",before,"after",Math.Clamp(before+change,-100,100),"effectiveChange",change));
+                Dictionary<string,object> Ingest(string owner,string branch,params Dictionary<string,object>[] events)=>
+                    WorldSimulationService.WorldHistoryIngestBatchApi(TestDict("campaignId",campaign,"timelineId",branch,
+                        "clientId","reign_native_campaign","sharedActivityGeneration",owner,"waitForRetention",true,"events",events));
+                var changes=new[]{Event(1,10.1,40,6),Event(2,10.2,46,8),Event(3,10.3,54,-3),
+                    Event(4,10.4,51,18),Event(5,10.5,69,4),Event(6,10.6,73,-3)};
+                var first=Ingest(generation,timeline,changes);
+                var duplicate=Ingest(generation,timeline,changes);
+                var budget=ReadWorldTestPlayerRelationshipGains(c,timeline,10.7);
+                var receipts=ReadDictionaryList(budget,"nativeChanges").OrderBy(row=>ReadDouble(row,"world_time",0)).ToList();
+                string pair=AmbientPairKey(hero,player);
+                var chemistry=RelationshipsStore.SelectRelationshipPairChemistry8(c,TestDict("pair",pair)).Single();
+                var projection=RelationshipsStore.SelectRelationshipNativeTargets8(c,TestDict("pair",pair)).Single();
+                add("native_awards_share_one_daily_direction_and_correct_the_observed_slot",ReadBool(first,"ok",false) &&
+                    ReadInt(first,"nativeRelationAwardsApplied",-1)==6 && ReadInt(duplicate,"nativeRelationAwardsApplied",-1)==0 &&
+                    receipts.Select(row=>ReadInt(row,"applied",-99)).SequenceEqual(new[]{6,4,-3,8,0,-3}) &&
+                    ReadInt(chemistry,"affinity_a_to_b",-1)==52 && ReadInt(chemistry,"affinity_b_to_a",-1)==0 &&
+                    ReadInt(projection,"target_relation",-1)==52 && ReadInt(projection,"observed_relation",-1)==70,
+                    "Native deltas start at the observed original affinity. Ordinary gains total ten, a later major award tops up once, and losses remain independent.",receipts);
+                var ceiling=Ingest(generation,timeline,Event(7,11.1,100,18),Event(8,11.2,99,18));
+                var stale=Ingest(generation+"_old",timeline,Event(9,11.3,53,1));
+                var otherBranch=Ingest(generation,"discarded",Event(10,11.4,53,2));
+                var next=ReadWorldTestPlayerRelationshipGains(c,timeline,11.4);
+                var later=ReadDictionaryList(next,"nativeChanges").Where(row=>ReadDouble(row,"world_time",0)>=11)
+                    .OrderBy(row=>ReadDouble(row,"world_time",0)).ToList();
+                add("native_awards_respect_capacity_and_campaign_ownership",ReadInt(ceiling,"nativeRelationAwardsApplied",-1)==2 &&
+                    later.Select(row=>ReadInt(row,"applied",-99)).SequenceEqual(new[]{0,1}) && !ReadBool(stale,"ok",true) &&
+                    !ReadBool(otherBranch,"ok",true) && WorldSimulationService.ActiveWorldHistoryTimeline(c)==timeline,
+                    "A capped observation spends no allowance. Only one genuine point fits at 99. Obsolete uploads cannot switch the campaign branch.",later);
+                var nextDay=Ingest(generation,timeline,Event(11,12.1,53,6));
+                int formal, ambient;
+                using (var tx=c.BeginTransaction())
+                {
+                    formal=BudgetAcceptedDirectGain(c,timeline,hero,player,"court_ruling","ruling_12",12.2,8);
+                    ambient=BudgetAcceptedDirectGain(c,timeline,hero,player,"daily_contact","meeting_12",12.3,4);
+                    tx.Commit();
+                }
+                add("native_reign_and_ambient_gains_use_the_same_allowance",ReadInt(nextDay,"nativeRelationAwardsApplied",0)==1 &&
+                    formal==4 && ambient==0,
+                    "After a six-point native award the same day's court gain can spend four and contact can spend zero.",
+                    TestDict("court",formal,"contact",ambient));
+            }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
+            }
+        }
+
         private static List<Dictionary<string, object>> RunConversationRelationshipSelfTests()
         {
             List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
@@ -26,6 +97,101 @@ namespace ReignBetaServer
             string campaign = "cr_" + Guid.NewGuid().ToString("N").Substring(0, 12);
             try
             {
+                VerifyNativePlayerRelationIngest(add);
+                using (var budgetDb = ReignDatabase.OpenCampaignConnection(campaign))
+                using (var tx = budgetDb.BeginTransaction())
+                {
+                    PlayerGainDecision grant(string id, string timeline, double time, int prior, int requested) =>
+                        ApplyPlayerRelationshipGainBudget(budgetDb, id, "qualifying_contact", timeline,
+                            "budget_observer", "budget_player", time, prior, requested);
+                    var ordinary = grant("daily_first", "budget_parent", 11.1, 0, 6);
+                    var unrelated = grant("daily_unrelated", "budget_sibling", 11.1, 0, 9);
+                    RelationshipsStore.InheritPlayerGainsAtFork(budgetDb, tx, "budget_parent", "budget_child", 11.2, 11);
+                    var laterParent = grant("daily_later_parent", "budget_parent", 11.3, 6, 4);
+                    var large = grant("daily_large", "budget_child", 11.4, 6, 18);
+                    var afterLoss = grant("daily_after_loss", "budget_child", 11.5, -10, 4);
+                    var nextDay = grant("daily_next", "budget_child", 12.0, 99, 18);
+                    var atCeiling = grant("daily_clamped", "budget_child", 13.0, 100, 18);
+                    var available = grant("daily_after_zero", "budget_child", 13.1, 90, 12);
+                    add("player_budget_scoped_daily_receipts", ordinary.Applied == 6 && unrelated.Applied == 9
+                        && laterParent.Applied == 4 && large.Applied == 12 && large.UsedLargeGain && afterLoss.Applied == 0
+                        && nextDay.Applied == 1 && nextDay.UsedLargeGain && !atCeiling.UsedLargeGain && available.Applied == 10,
+                        "Verified inheritance includes the parent's saved grants. Other branches and later parent gains stay separate. A loss does not reopen a used large gain.", null);
+                    var diag = ReadWorldTestPlayerRelationshipGains(budgetDb, "budget_child", 13.2);
+                    var ids = ReadDictionaryList(diag, "recent").Select(row => ReadString(row, "source_id", "")).ToHashSet();
+                    add("player_budget_world_test_matches_checkpoint", ids.Contains("daily_first")
+                        && !ids.Contains("daily_unrelated") && !ids.Contains("daily_later_parent")
+                        && ReadInt(diag, "decisions", 0) == 6 && ReadInt(diag, "reduced", 0) == 2
+                        && ReadInt(diag, "capacityLimited", 0) == 3,
+                        "World Test distinguishes budget restrictions from the direct affinity ceiling and uses the same checkpoint as the writer.", diag);
+                    const string acceptedPlayer = "gain_player", acceptedObserver = "gain_ruler";
+                    RelationshipsSelfTestStore.SeedGainTestPlayer(budgetDb, acceptedPlayer);
+                    int direct(string branch, string source, string operation, int requested, string from = acceptedObserver,
+                        string to = acceptedPlayer) => BudgetAcceptedDirectGain(budgetDb, branch, from, to, source,
+                            operation, 24.1, requested);
+                    int trial = direct("earned", "clan_accord_season", "season_2", 6);
+                    RelationshipsStore.InheritPlayerGainsAtFork(budgetDb, tx, "earned", "earned_fork", 24.1, 24);
+                    int inheritedReplay = direct("earned_fork", "clan_accord_season", "season_2", 6);
+                    int acceptedMarriage = direct("earned_fork", "arranged_marriage_leaders", "proposal_5", 20);
+                    int marriageReplay = direct("earned_fork", "arranged_marriage_leaders", "proposal_5", 20);
+                    int loss = direct("earned_fork", "ruler_judgment", "adverse_5", -50);
+                    int later = direct("earned_fork", "ruler_diplomacy", "pact_5", 4);
+                    add("accepted_actions_share_player_daily_allowance", trial == 6 && inheritedReplay == 0
+                        && acceptedMarriage == 14 && marriageReplay == 0 && loss == -50 && later == 0,
+                        "Seasonal goodwill and a marriage share a directional budget. A replay, fork and later penalty cannot renew it.", null);
+                    add("accepted_actions_exclude_other_directions", direct("earned_fork", "ruler_judgment", "award", 9, "other") == 9
+                        && direct("earned_fork", "ruler_diplomacy", "reverse", 35, acceptedPlayer, acceptedObserver) == 35
+                        && direct("earned_fork", "ruler_diplomacy", "peers", 35, acceptedObserver, "other") == 35
+                        && ReadInt(ReadWorldTestPlayerRelationshipGains(budgetDb, "earned_fork", 24.2), "decisions", -1) == 4,
+                        "Other observers retain their own budget. The player's outward feelings and NPC peers never spend one.", null);
+                    var completed = new List<Dictionary<string, object>> {
+                        TestDict("subjectId", acceptedPlayer, "targetId", acceptedObserver, "nativeRelationDelta", 4),
+                        TestDict("subjectId", acceptedObserver, "targetId", acceptedPlayer, "nativeRelationDelta", 0) };
+                    var identities = LoadNativeRelationPlayerHeroIds(budgetDb);
+                    int cappedNative = CompletedActionNativeDelta(completed, identities);
+                    completed[1]["nativeRelationDelta"] = -2;
+                    int signedNative = CompletedActionNativeDelta(completed, identities);
+                    completed[1]["idempotent"] = true;
+                    add("completed_action_projects_the_npc_budgeted_direction", cappedNative == 0 && signedNative == -2
+                        && CompletedActionNativeDelta(completed, identities) == 0,
+                        "The opposite direction and a replay cannot reintroduce an NPC gain into the player's native slot.", null);
+                    const string owner="disclosure_owner", listener="disclosure_peer";
+                    var contact=new Dictionary<string,object> { ["timeline"]="disclosure_parent", ["pair"]=AmbientPairKey(owner,listener),
+                        ["source"]="contact_one", ["day"]=4, ["time"]=4.1, ["ts"]=1L, ["party"]=1, ["playerTurn"]="words_a", ["npcTurn"]="words_b" };
+                    RelationshipsStore.RecordContactDay(budgetDb,contact);
+                    RelationshipsStore.RecordContactDay(budgetDb,contact);
+                    contact["development"]="mutual_affection";
+                    RelationshipsStore.RecordBondDevelopment(budgetDb,contact);
+                    RelationshipsStore.InheritDisclosureAtFork(budgetDb,tx,"disclosure_parent","disclosure_child",4.2);
+                    contact["day"]=5; contact["time"]=5.1; contact["source"]="contact_two"; contact["development"]="withdrawn_affection";
+                    RelationshipsStore.RecordContactDay(budgetDb,contact);
+                    RelationshipsStore.RecordBondDevelopment(budgetDb,contact);
+                    var parent=RelationshipsStore.ReadDisclosureAudience(budgetDb,"disclosure_parent",owner,new[]{listener},5.2).Single();
+                    var child=RelationshipsStore.ReadDisclosureAudience(budgetDb,"disclosure_child",owner,new[]{listener},6).Single();
+                    add("disclosure_contact_day_and_bond_fork",ReadInt(parent,"contact_days",0)==2 && ReadInt(child,"contact_days",0)==1
+                        && BondDescription(parent).Contains("traveled") && BondDescription(parent).Contains("ended")
+                        && BondDescription(child).Contains("declared") && !BondDescription(child).Contains("ended"),
+                        "Repeating an exchange cannot earn another contact day. Travel and accepted declarations share the pair's history and a later separation stays on its branch.",null);
+                    add("disclosure_trust_and_time_boundaries", EarnedDisclosureStage(100,1,0,100,true)==1
+                        && EarnedDisclosureStage(84,100,100,100,true)==4 && EarnedDisclosureStage(85,12,21,100,true)==5
+                        && EarnedDisclosureStage(85,11,21,100,true)==4 && EarnedDisclosureStage(85,12,20,100,true)==4
+                        && EarnedDisclosureStage(100,100,100,0,false)==4 && EarnedDisclosureStage(30,3,3,50,true)==2
+                        && EarnedDisclosureStage(30,3,3,0,true)==1 && EarnedDisclosureStage(0,50,50,50,true)==0,
+                        "Only the observer's direct trust, actual contact days, elapsed days and privacy unlock the appropriate level.",null);
+                    var publicAudience=DisclosureListeners(owner,listener,new Dictionary<string,object> {["sceneParticipants"]=new[]{new Dictionary<string,object>{["heroStringId"]="guest"}}},
+                        new[]{owner,listener},false,out bool publicPrivacy);
+                    var privateAudience=DisclosureListeners(owner,listener,new Dictionary<string,object>{ ["privateAudienceHeroStringId"]=owner },
+                        publicAudience,false,out bool whisperPrivacy);
+                    add("disclosure_private_aside_and_bystanders",publicAudience.Contains("guest") && !publicPrivacy
+                        && privateAudience.SequenceEqual(new[]{listener}) && whisperPrivacy,
+                        "An inactive social guest is in the public audience. An actual private aside includes only its recipient.",null);
+                    add("disclosure_requires_reciprocal_spoken_declaration", AcceptedBondDevelopment(new[]{"I love you."},new[]{"I love you, too."})=="mutual_affection"
+                        && AcceptedBondDevelopment(new[]{"I love you."},new[]{"If I love you, then what?"})==""
+                        && AcceptedBondDevelopment(new[]{"I love you."},DialogueService.AcceptedRelationshipSpeech("*She thinks I love you.* Thank you."))==""
+                        && AcceptedBondDevelopment(new[]{"I no longer love you."},new[]{"I understand."})=="withdrawn_affection",
+                        "Only the pair's accepted speech can ground the relationship update.",null);
+                    tx.Rollback();
+                }
                 Func<string, string, int, string, double, string, Dictionary<string, object>> assessment = (observer, target, affinity, tier, confidence, valence) =>
                     new Dictionary<string, object> { ["observerHeroStringId"] = observer, ["targetHeroStringId"] = target,
                         ["severityTier"] = tier, ["actKind"] = tier, ["confidence"] = confidence, ["importance"] = 0.5d,
@@ -252,13 +418,14 @@ namespace ReignBetaServer
                     ReadDictionaryList(recoveredTransformative, "receipts").FirstOrDefault();
                 add("recent_pair_matched_benefit_evidence_is_recovered",
                     ReadString(recoveredTransformativeReceipt, "severityTier", "") == "transformative"
-                    && ReadInt(recoveredTransformativeReceipt, "finalDelta", 0) >= 12
+                    && ReadInt(recoveredTransformativeReceipt, "finalDelta", -1) == 0
+                    && ReadStringList(recoveredTransformativeReceipt, "modifiers").Contains("player_daily_gain_limit")
                     && ReadStringList(recoveredTransformativeReceipt, "evidenceSourceIds")
                         .Contains("gift_evidence", StringComparer.OrdinalIgnoreCase)
                     && ReadStringList(recoveredTransformativeReceipt, "modifiers")
                         .Contains("recovered_recent_verified_benefit_gift_evidence",
                             StringComparer.OrdinalIgnoreCase),
-                    "A verified recent transfer for the exact giver-recipient pair remains usable when the model omits its source ID.",
+                    "A second same-day assessment recovers the verified gift and its severity after the large gain has used the daily allowance.",
                     recoveredTransformative);
                 using (ReignDbConnection connection =
                     ReignDatabase.OpenCampaignConnection(campaign))

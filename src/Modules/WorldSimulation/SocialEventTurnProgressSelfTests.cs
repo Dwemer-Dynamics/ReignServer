@@ -31,11 +31,16 @@ namespace ReignBetaServer
                 };
                 int calls = 0;
                 bool awareness = true;
+                bool audiencePreserved = true;
+                payload["sceneParticipants"] = ids.Concat(new[] { "quiet_guest", "player" })
+                    .Select(id => TestDict("heroStringId", id)).ToList();
                 bool failNext = false;
                 var produced = new List<string>();
                 Func<Dictionary<string, object>, Dictionary<string, object>> responder = request =>
                 {
                     calls++;
+                    audiencePreserved &= ReadDictionaryList(request, "sceneParticipants").Count == ids.Count + 2
+                        && ReadDictionaryList(request, "attendees").Count == ids.Count;
                     var prior = ReadDictionaryList(request, "groupTurnResponses");
                     awareness &= prior.Select(row => ReadString(row, "heroStringId", "")).SequenceEqual(produced)
                         && ReadInt(request, "groupSpeakerIndex", -1) == produced.Count
@@ -68,6 +73,8 @@ namespace ReignBetaServer
                     "Concurrent retries of cursor zero return the durable first reply without generating another participant.");
 
                 payload["replyCursor"] = 4;
+                check("envelope_audience_reaches_writer", calls == 1 && audiencePreserved,
+                    "The selected speaker receives the native turn roster, including a guest outside the speaking group.");
                 var ahead = SocialEventTurnWithResponder(payload, responder);
                 check("reject_cursor_ahead", !ReadBool(ahead, "ok", true) && calls == 1,
                     "An unearned cursor cannot skip a participant or advance the turn.");

@@ -6,6 +6,9 @@ namespace ReignBetaServer
         internal static void RegisterSpymasterRoutes(Program.ReignRouteTable routes)
         {
             routes.Post("/court/spymaster/memory", request => CourtService.CapitalCourtApi(request.JsonBody, SpymasterService.SpymasterMemoryApi));
+            routes.Post("/court/spymaster/witness", request => ReadString(request.JsonBody,"action","") is "resolve" or "dispatch"
+                ? SpymasterService.WitnessSpyApi(request.JsonBody)
+                : CourtService.CapitalCourtApi(request.JsonBody,SpymasterService.WitnessSpyApi));
             routes.Post("/court/spymaster/social/status", request => CourtService.CapitalCourtApi(request.JsonBody, SpymasterService.SpymasterSocialStatusApi));
             routes.Post("/court/spymaster/social/apply", request => CourtService.CapitalCourtApi(request.JsonBody, SpymasterService.SpymasterSocialApplyApi));
             routes.Post("/court/spymaster/exposure", request => CourtService.CapitalCourtApi(request.JsonBody, SpymasterService.SpymasterExposureApi));

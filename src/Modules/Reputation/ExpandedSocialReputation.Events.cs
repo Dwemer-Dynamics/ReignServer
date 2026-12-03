@@ -319,7 +319,8 @@ namespace ReignBetaServer
             ReignDbConnection sharedConnection = null,
             bool deferSubjectReconciliation = false,
             Dictionary<string, object> socialCatalog = null,
-            Action<string, Dictionary<string, object>> telemetrySink = null)
+            Action<string, Dictionary<string, object>> telemetrySink = null,
+            RelationshipsService.RelationshipFileSnapshot witnessFiles = null, bool inOutcomeTransaction = false)
         {
             if (!string.Equals(ReadFirstString(item, "eventType", "event_type", "type"), "social_outcome", StringComparison.OrdinalIgnoreCase))
                 return;
@@ -342,6 +343,30 @@ namespace ReignBetaServer
                 Dictionary<string, object> receipt = ReputationStore.SelectSocialOutcomeReceipts(connection, new Dictionary<string, object> { ["id"] = eventId }).FirstOrDefault();
                 if (ReadInt(receipt, "completed", 0) != 0) return;
                 long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                bool converted = RelationshipsService.WitnessOpinionsActive(connection, campaignId, timelineId);
+                bool numberedOnly = archetypeId.StartsWith("witness_",StringComparison.Ordinal);
+                var actors = NativeWitnessActors(payload);
+                if (actors.Count > 0 || converted || numberedOnly)
+                {
+                    if (actors.Count > 0 && witnessFiles == null)
+                        witnessFiles = RelationshipsService.RelationshipFileSnapshot.Capture(campaignId, timelineId, actors);
+                    using var write = converted && !inOutcomeTransaction
+                        ? PersistenceService.EnterCampaignWorkLock(RelationshipsService.CampaignRelationshipWriteLock(campaignId)) : null;
+                    using var standing = new RelationshipsService.RelationshipStandingContext(connection, campaignId, timelineId,
+                        witnessFiles ?? RelationshipsService.RelationshipFileSnapshot.Refusing(campaignId, timelineId), deferPublication: true);
+                    using var tx = inOutcomeTransaction ? null : connection.BeginTransaction();
+                    long number = actors.Count == 0 ? 0 : AcceptNativeWitnessOutcome(connection, campaignId,
+                        timelineId, payload, eventId, worldDay, witnessFiles);
+                    if (converted || numberedOnly)
+                    {
+                        if (receipt == null) ReputationStore.InsertSocialOutcomeReceipts(connection,
+                            new() { ["event"]=eventId, ["campaign"]=campaignId, ["timeline"]=timelineId, ["subject"]=subjectId, ["archetype"]=archetypeId, ["ts"]=ts });
+                        ReputationStore.UpdateSocialOutcomeReceipts3(connection, new() { ["event"]=eventId,
+                            ["result"]=Json.Serialize(new { ok=true, source="witnessed_outcomes", incident=number }), ["ts"]=ts });
+                    }
+                    tx?.Commit();
+                    if (converted || numberedOnly) return;
+                }
                 if (receipt == null)
                     ReputationStore.InsertSocialOutcomeReceipts(connection, new Dictionary<string, object> { ["event"] = eventId, ["campaign"] = campaignId, ["timeline"] = timelineId, ["subject"] = subjectId, ["archetype"] = archetypeId, ["ts"] = ts });
 
@@ -563,6 +588,7 @@ namespace ReignBetaServer
             string sourceEventId,
             Dictionary<string, object> socialCatalog = null)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return;
             Dictionary<string, object> catalog = socialCatalog
                 ?? ReadActiveSocialCatalog(connection);
             Dictionary<string, Dictionary<string, object>> definitions = ReadDictionaryList(catalog, "tags")
