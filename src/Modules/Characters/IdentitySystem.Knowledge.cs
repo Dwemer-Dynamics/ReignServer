@@ -806,6 +806,30 @@ namespace ReignBetaServer
                 ReadString(x, "hero_id", "").Equals(observerId, StringComparison.OrdinalIgnoreCase));
             Dictionary<string, object> subject = roster.FirstOrDefault(x =>
                 ReadString(x, "hero_id", "").Equals(subjectId, StringComparison.OrdinalIgnoreCase));
+            return ResolveAcquaintance(observerId, subjectId, observer, subject, stored);
+        }
+
+        internal static Dictionary<string, Dictionary<string, object>> ReadAudienceAcquaintances(
+            ReignDbConnection connection, string observerId, IReadOnlyList<string> subjectIds)
+        {
+            var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            if (subjectIds.Count == 0) return result;
+            var rows = CharactersStore.ReadAudienceIdentityRows(connection, observerId, subjectIds);
+            var people = rows.Roster.ToDictionary(row => ReadString(row, "hero_id", ""), StringComparer.OrdinalIgnoreCase);
+            var known = rows.Acquaintances.ToDictionary(row => ReadString(row, "subject_id", ""), StringComparer.OrdinalIgnoreCase);
+            people.TryGetValue(observerId, out var observer);
+            foreach (string id in subjectIds)
+            {
+                people.TryGetValue(id, out var subject);
+                known.TryGetValue(id, out var stored);
+                result[id] = ResolveAcquaintance(observerId, id, observer, subject, stored);
+            }
+            return result;
+        }
+
+        private static Dictionary<string, object> ResolveAcquaintance(string observerId, string subjectId,
+            Dictionary<string, object> observer, Dictionary<string, object> subject, Dictionary<string, object> stored)
+        {
             string source = ImplicitIdentitySource(observer, subject);
             if (string.IsNullOrWhiteSpace(source)) return stored;
             if (IdentityStateVerified(stored)) return stored;

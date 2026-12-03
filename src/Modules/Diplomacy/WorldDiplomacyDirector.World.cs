@@ -152,6 +152,7 @@ namespace ReignBetaServer
                         ["targetKingdomId"] = ReadString(attitude,
                             "targetKingdomId", ""),
                         ["effectiveAttitude"] = effective,
+                        ["allianceHouseAdjustment"] = ReadInt(attitude,"allianceHouseAdjustment",0),
                         ["cooperationPreferencePoints"] = Clamp(effective / 4,
                             -25, 25),
                         ["hostilityPreferencePoints"] = Clamp(-effective / 4,

@@ -359,6 +359,11 @@ namespace ReignBetaServer
                         "subjectId", "heroId").Equals(subjectId,
                             StringComparison.OrdinalIgnoreCase))
                     .Take(SocialSubjectBatchSize).ToList();
+                var witnessIds = rows.SelectMany(row => NativeWitnessActors(TryParseJsonObject(ReadString(row, "payload_json", "{}"))))
+                    .Distinct(StringComparer.Ordinal).ToList();
+                var witnessFiles = witnessIds.Count == 0 ? null : RelationshipsService.RelationshipFileSnapshot.Capture(campaignId, timelineId, witnessIds);
+                using var relationWrite = witnessFiles != null && RelationshipsService.WitnessOpinionsActive(connection, campaignId, timelineId)
+                    ? PersistenceService.EnterCampaignWorkLock(RelationshipsService.CampaignRelationshipWriteLock(campaignId)) : null;
                 Stopwatch eventTransactionTimer = Stopwatch.StartNew();
                 Interlocked.Increment(ref SocialOutcomeTransactionAttempts);
                 ReputationStore.Begin(connection);
@@ -386,7 +391,7 @@ namespace ReignBetaServer
                                 timelineId, item, false, connection, true,
                                 socialCatalog, (chunkKey, counters) =>
                                     MergeSocialOutcomeTelemetry(
-                                        batchTelemetry, counters));
+                                        batchTelemetry, counters), witnessFiles, inOutcomeTransaction: true);
                             ExecuteTransactionControlSql(connection,
                                 "RELEASE SAVEPOINT social_subject_event;");
                             processed++;
@@ -492,12 +497,13 @@ namespace ReignBetaServer
                                     "last_world_day", 0d);
                                 string eventId = ReadString(lane,
                                     "last_event_id", "");
-                                RecomputeDerivedSocialReputations(connection,
-                                    campaignId, timelineId, subjectId,
-                                    worldDay, eventId, socialCatalog);
-                                ReconcileSocialRelationshipsForSubjects(
-                                    connection, campaignId, timelineId,
-                                    new[] { subjectId }, worldDay, true, true);
+                                if (!RelationshipsService.WitnessOpinionsActive(connection, campaignId, timelineId))
+                                {
+                                    RecomputeDerivedSocialReputations(connection,
+                                        campaignId, timelineId, subjectId, worldDay, eventId, socialCatalog);
+                                    ReconcileSocialRelationshipsForSubjects(connection, campaignId, timelineId,
+                                        new[] { subjectId }, worldDay, true, true);
+                                }
                                 ReputationStore.UpdateSocialSubjectWorkQueue6(connection, new Dictionary<string, object>
                                     {
                                         ["ts"] = DateTimeOffset.UtcNow

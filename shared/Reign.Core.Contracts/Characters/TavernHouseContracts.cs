@@ -20,6 +20,7 @@ namespace ReignBeta.Shared.Characters
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
+        public string PreviousName { get; set; } = "";
         public bool Female { get; set; }
         public bool Madam { get; set; }
         public int Age { get; set; }
@@ -101,6 +102,7 @@ namespace ReignBeta.Shared.Characters
         public int Generation { get; set; }
         public string CultureId { get; set; } = "";
         public string Name { get; set; } = "";
+        public string PortraitCacheName { get; set; } = "";
         public string Body { get; set; } = "";
         public List<TavernHouseEquipmentPart> CivilianEquipment { get; set; } = new List<TavernHouseEquipmentPart>();
         public string Biography { get; set; } = "";

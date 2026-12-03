@@ -12,6 +12,28 @@ namespace ReignBetaServer
             Action<string, bool, object> check = (id, passed, data) => results.Add(
                 TestDict("caseId", "temporary_guest_dialogue_" + id, "passed", passed, "summary", id, "data", data));
             const string heroId = "fixture_speaker";
+            var release = TestDict("kind", Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind,
+                "heroId", heroId, "playerId", "player", "eventId", "accepted-release");
+            var releasePayload = TestDict("heroStringId", heroId, "playerId", "player", "rescueContext", release);
+            var invitation = TestDict("termKind", "open_ended", "durationDays", 40, "deferStart", true);
+            BindTemporaryGuestActionTerms("accept_temporary_party_guest", invitation, releasePayload, TestDict());
+            check("release_binds_term_without_creating_consent", ReadInt(invitation, "durationDays", 0) == 15
+                && ReadString(invitation, "termKind", "") == "fixed" && !ReadBool(invitation, "deferStart", true)
+                && !invitation.ContainsKey("consentConfirmed"), invitation);
+            releasePayload["heroStringId"] = "other";
+            var ordinary = TestDict("termKind", "open_ended");
+            BindTemporaryGuestActionTerms("accept_temporary_party_guest", ordinary, releasePayload, TestDict());
+            check("release_term_cannot_follow_another_speaker", ordinary.Count == 1 && ReadString(ordinary, "termKind", "") == "open_ended", ordinary);
+            var proposal = new Reign.Core.Contracts.Actions.ActionAgreement { NpcId = "captor", PlayerId = "player",
+                Channel = Reign.Core.Contracts.Actions.AgreementChannel.InPerson };
+            var clause = new Reign.Core.Contracts.Actions.ActionClause { ActorId = "captor", RecipientId = "player" };
+            bool exact = Reign.Core.Contracts.Actions.ReignNegotiatedRelease.ValidParties(proposal, clause);
+            proposal.Channel = Reign.Core.Contracts.Actions.AgreementChannel.Correspondence;
+            check("release_requires_present_captor_and_same_imprisonment", exact
+                && !Reign.Core.Contracts.Actions.ReignNegotiatedRelease.ValidParties(proposal, clause)
+                && Reign.Core.Contracts.Actions.ReignNegotiatedRelease.SameCaptivity("dungeon:A", "dungeon:A", "8.25", "8.25")
+                && !Reign.Core.Contracts.Actions.ReignNegotiatedRelease.SameCaptivity("dungeon:A", "party:A", "8.25", "8.25")
+                && !Reign.Core.Contracts.Actions.ReignNegotiatedRelease.SameCaptivity("dungeon:A", "dungeon:A", "8.25", "13.5"), null);
             var native = TestDict("schema", "reign-temporary-guest-dialogue-v1", "enabled", true,
                 "heroId", heroId, "agreementId", "guest_fixture_agreement", "purpose", "One-day Phycaon outing",
                 "termKind", "Fixed", "phase", "Active", "startedDay", 110d, "reviewDueDay", 111d,

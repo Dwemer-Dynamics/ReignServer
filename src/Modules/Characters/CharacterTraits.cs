@@ -245,6 +245,15 @@ namespace ReignBetaServer
             return BuildPersonalitySummaryFromPortrait(FirstNonEmpty(name, "This character"), BuildDeterministicPersonalityPortrait(wrapper, FirstNonEmpty(name, "This character"), ""));
         }
 
+        // The stable prefix is shared by different audiences. Derive outward
+        // behavior from the complete numerical trait profile, including percentages
+        // on older saves. An authored summary can contain a named private event.
+        internal static string PublicPersonalityForConversation(string name,Dictionary<string,object> document)
+        {
+            var portrait=BuildDeterministicPersonalityPortrait(document,name,"");
+            return BuildPersonalitySummaryFromPortrait(name,portrait);
+        }
+
         internal static bool EnsurePersonalityPortraitData(Dictionary<string, object> traits, string name, bool force)
         {
             if (traits == null || traits.Count == 0) return false;

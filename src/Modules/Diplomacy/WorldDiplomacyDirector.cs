@@ -73,7 +73,7 @@ namespace ReignBetaServer
             {
                 return DirectorError("World diplomacy requires at least two live kingdoms in the snapshot.");
             }
-            AttachDirectorRulerAttitudes(campaignId, timelineId, kingdoms);
+            AttachDirectorRulerAttitudes(campaignId, timelineId, worldDay, kingdoms);
 
             Dictionary<string, object> settings = SettingsService.LoadSettings();
             string diplomacyApiUrl = LlmProviderService.LlmApiUrl(settings);
@@ -586,12 +586,16 @@ namespace ReignBetaServer
         }
 
         private static void AttachDirectorRulerAttitudes(string campaignId,
-            string timelineId, List<Dictionary<string, object>> kingdoms)
+            string timelineId, double worldDay, List<Dictionary<string, object>> kingdoms)
         {
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 RelationshipsService.EnsureMbtiRelationshipSchema(connection);
                 RelationshipsService.EnsureWorldRelationshipSchema(connection);
+                var rulers = kingdoms.Select(k=>ReadString(k,"leaderHeroId","")).Where(id=>id.Length>0).ToArray();
+                var houseDecisions = new ReputationService.HouseDecisionContext(connection,campaignId,timelineId,worldDay,rulers,false,
+                    targets: rulers.SelectMany(observer=>kingdoms.Where(k=>ReadString(k,"leaderHeroId","")!=observer)
+                        .Select(k=>new ReputationService.HouseDecisionTarget(observer,ReadString(k,"rulingClanId",""),ReadString(k,"leaderHeroId","")))));
                 foreach (Dictionary<string, object> observer in kingdoms)
                 {
                     string observerHeroId = ReadString(observer,
@@ -611,6 +615,8 @@ namespace ReignBetaServer
                                 "world_diplomacy");
                         attitude["targetKingdomId"] =
                             ReadString(target, "kingdomId", "");
+                        attitude["allianceHouseAdjustment"] = houseDecisions.Adjustment(observerHeroId,
+                            ReadString(target,"rulingClanId",""),targetHeroId);
                         attitudes.Add(attitude);
                     }
                     observer["rulerAttitudes"] = attitudes;

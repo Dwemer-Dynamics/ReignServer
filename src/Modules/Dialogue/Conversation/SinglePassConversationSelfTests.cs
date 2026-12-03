@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace ReignBetaServer
@@ -11,21 +12,46 @@ namespace ReignBetaServer
             var rows = new List<Dictionary<string, object>>();
             void Check(string id, bool ok) => rows.Add(TestDict("caseId", "single_pass_" + id, "passed", ok, "summary", id));
             const string speech = "I'll put it to each of them. If the caravan stands, would you go?";
+            int configuredLimit = SettingsService.CheckNpcReplyLimitSettings(Check);
             foreach (string mode in new[] { "dialogue", "party_chat", "social_event", "castle_chat", "court_life", "family_chambers", "royal_council" })
             {
                 int calls = 0;
                 var payload = TestDict("worldDay", 20.25d);
                 var result = GenerateSinglePassConversation(TestDict(), payload, mode, responder: _ =>
-                { calls++; return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", speech))); });
+                {
+                    calls++;
+                    return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", speech,
+                        "emotion", "thoughtful", "memoryWrites", new[] { TestDict("text", "They discussed the caravan.") })));
+                });
                 var parsed = TryParseJsonObject(ReadString(result, "content", ""));
                 Check(mode + "_one_call_missing_optional_metadata_delivers", calls == 1 && ReadBool(result, "ok", false)
                     && ReadString(parsed, "reply", "") == speech && !parsed.ContainsKey("structuredActionDecision"));
                 string final = speech;
                 parsed["repairStatus"] = TestDict("allChecksCleared", false);
                 Check(mode + "_no_late_semantic_veto", FinalizeConversationGrounding(payload, "npc", parsed, ref final) && final == speech);
+                string envelopeBeforeLimit = Json.Serialize(parsed);
+                const string prefix = "The tavern\n\n";
+                const string suffix = "\n\n" + ConversationResponseService.DialogueActionFailureNotice;
+                final = prefix + speech + suffix;
+                Check(mode + "_npc_reply_limit_keeps_machine_fields_and_delivery_hash",
+                    FinalizeConversationGrounding(payload, "npc", parsed, ref final, configuredLimit, prefix)
+                    && final == prefix + "I'll put it to each of them." + suffix && Json.Serialize(parsed) == envelopeBeforeLimit
+                    && ReadString(ReadDictionary(payload, "conversationGrounding"), "replyHash", "") == ConversationExactTextHash(final));
                 Check(mode + "_clone_keeps_server_policy", IsSinglePassConversation(CloneDictionary(payload)));
                 Check(mode + "_no_time_charge", IntoxicationWorldHour(payload) == 486d && ReadDouble(payload, "worldDay", 0) == 20.25d);
             }
+            Check("npc_reply_limit_preserves_sentence_and_closing_quote",
+                LimitPublishedConversationReply("“Ask Dr. Arun first.” Then bring the horse.", 24) == "“Ask Dr. Arun first.”");
+            Check("npc_reply_limit_preserves_word_and_grapheme_boundaries",
+                LimitPublishedConversationReply("I will go together with you", 12) == "I will go…"
+                && LimitPublishedConversationReply("👩🏽‍🚒 rides soon.", 1) == "👩🏽‍🚒"
+                && LimitPublishedConversationReply("待って。あとで話そう。", 5) == "待って。");
+            Check("npc_reply_limit_does_not_change_silence_or_diagnostics",
+                LimitPublishedConversationReply("", 12) == ""
+                && LimitPublishedConversationReply(ConversationResponseService.DialogueActionFailureNotice, 12)
+                    == ConversationResponseService.DialogueActionFailureNotice);
+            Check("npc_reply_limit_zero_leaves_prompt_unchanged",
+                ConversationReplyLengthInstruction(0) == "" && ConversationReplyLengthInstruction(configuredLimit).Contains("33 characters", StringComparison.Ordinal));
             var forged = TestDict("conversationDeliveryPolicy", "single_pass", "singlePass", true);
             Check("serialized_flags_have_no_authority", !IsSinglePassConversation(forged));
             var transport = TestDict("ok", false, "content", Json.Serialize(TestDict("reply", speech)), "error", "connection failed");
@@ -59,6 +85,12 @@ namespace ReignBetaServer
                 "content", Json.Serialize(TestDict("reply", speech, "structuredActionDecision", TestDict("kind", "accept", "proposalId", "forged", "revision", 99, "termsHash", "wrong", "clauses", new object[0])))));
             var actionParsed = TryParseJsonObject(ReadString(actionResult, "content", ""));
             CaptureStructuredActionDecision(actionPayload, actionParsed);
+            string actionSpeech = speech;
+            var actionDecision = ReadDictionary(actionParsed, "structuredActionDecision");
+            Check("npc_reply_limit_does_not_change_structured_action_decision",
+                FinalizeConversationGrounding(actionPayload, "npc", actionParsed, ref actionSpeech, configuredLimit)
+                && actionSpeech.Length <= configuredLimit
+                && ReferenceEquals(actionDecision, ReadDictionary(actionParsed, "structuredActionDecision")));
             Check("invalid_consent_does_not_hide_speech_or_authorize_action", ReadBool(actionResult, "ok", false)
                 && ReadString(actionParsed, "reply", "") == speech
                 && !ReadBool(ReadDictionary(actionPayload, "validatedStructuredActionDecision"), "valid", true));
@@ -173,6 +205,43 @@ namespace ReignBetaServer
                 && Reason(Bind(partyWinner, partySpeaker with { CorrelationId = "other" })) == "transport_scope_mismatch"
                 && Reason(Bind(partyWinner, partySpeaker with { CampaignId = "other" })) == "transport_scope_mismatch"
                 && Reason(Bind(partyWinner, origin)) == "transport_scope_mismatch");
+        }
+    }
+
+    internal static partial class SettingsService
+    {
+        internal static int CheckNpcReplyLimitSettings(Action<string, bool> check)
+        {
+            const int limit = 33;
+            string fixture = Path.Combine(Path.GetTempPath(), "reign-npc-reply-limit-" + Guid.NewGuid().ToString("N"));
+            string settingsPath = Path.Combine(fixture, "settings.json");
+            Directory.CreateDirectory(fixture);
+            try
+            {
+                int ReadLimit() => ReadNpcReplyMaxCharacters(ReadSettingsWithDefaults(settingsPath));
+                check("npc_reply_limit_defaults_for_new_settings", ReadLimit() == DefaultNpcReplyMaxCharacters);
+                File.WriteAllText(settingsPath, "{\"maxTokens\":900}");
+                check("npc_reply_limit_defaults_for_existing_settings", ReadLimit() == DefaultNpcReplyMaxCharacters);
+                var save = SaveSettingsCore(TestDict(NpcReplyMaxCharactersKey, limit), out _, out _, settingsPath);
+                int reloadedLimit = ReadLimit();
+                check("npc_reply_limit_settings_save_and_load", ReadBool(save, "ok", false)
+                    && ReadNpcReplyMaxCharacters(save) == limit && reloadedLimit == limit
+                    && ReadInt(ReadSettingsWithDefaults(settingsPath), "maxTokens", 0) == 900);
+                foreach (var invalid in new (string Name, object Value)[]
+                    { ("negative", -1), ("fraction", 10.5d), ("overflow", 2147483648L), ("boolean", true), ("null", null) })
+                {
+                    var rejected = SaveSettingsCore(TestDict(NpcReplyMaxCharactersKey, invalid.Value), out _, out _, settingsPath);
+                    check("npc_reply_limit_rejects_" + invalid.Name, !ReadBool(rejected, "ok", true) && ReadLimit() == limit);
+                }
+                var reset = SaveSettingsCore(TestDict(NpcReplyMaxCharactersKey, 0), out _, out _, settingsPath);
+                check("npc_reply_limit_retains_explicit_zero", ReadBool(reset, "ok", false) && ReadLimit() == 0);
+                return reloadedLimit;
+            }
+            finally
+            {
+                File.Delete(settingsPath);
+                Directory.Delete(fixture);
+            }
         }
     }
 }

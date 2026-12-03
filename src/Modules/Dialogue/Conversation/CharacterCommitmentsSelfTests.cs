@@ -90,14 +90,19 @@ namespace ReignBetaServer
                 string largeDetail = new string('x', 300000);
                 var fullCli = TestDict("ok", true, "results", new[] { TestDict("caseId", "retained_large_pass", "passed", true, "actual", largeDetail),
                     TestDict("caseId", "retained_large_failure", "passed", false, "summary", largeDetail) });
-                var compactCli = Program.PersistBoundedMotiveCliReport(fullCli, cliEvidence);
+                var compactCli = Program.PersistBoundedCliReport(fullCli, cliEvidence);
                 string retainedCli = File.ReadAllText(ReadString(compactCli, "resultsPath", ""));
                 Check("large_cli_evidence_retained_without_false_success", !ReadBool(compactCli, "ok", true) && ReadInt(compactCli, "failedCount", 0) == 1
                     && Json.Serialize(compactCli).Length < 8192 && ReadDictionaryList(TryParseJsonObject(retainedCli), "results").Count == 2
                     && ReadString(ReadDictionaryList(TryParseJsonObject(retainedCli), "results")[0], "actual", "") == largeDetail
                     && ReadString(compactCli, "resultsSha256", "") == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(ReadString(compactCli, "resultsPath", "")))).ToLowerInvariant());
                 var manyFailures = Enumerable.Range(0, 80).Select(index => TestDict("caseId", "failed_" + index, "passed", false, "summary", largeDetail.Substring(0, 10000))).ToList();
-                var boundedFailures = Program.PersistBoundedMotiveCliReport(TestDict("ok", false, "results", manyFailures), cliEvidence);
+                var courtReport = Program.PersistBoundedCliReport(fullCli, cliEvidence, court: true);
+                Check("court_json_retains_full_evidence_without_losing_a_failed_row",
+                    ReadString(courtReport, "schema", "") == "reign-court-cli-summary-v1" && !ReadBool(courtReport, "passed", true)
+                    && ReadString(courtReport, "resultsSha256", "") == ReadString(compactCli, "resultsSha256", "")
+                    && File.Exists(ReadString(courtReport, "resultsPath", "")) && Json.Serialize(courtReport).Length < 8192);
+                var boundedFailures = Program.PersistBoundedCliReport(TestDict("ok", false, "results", manyFailures), cliEvidence);
                 Check("cli_failure_detail_cap_keeps_exact_failure_count", ReadInt(boundedFailures, "failedCount", 0) == 80
                     && ReadDictionaryList(boundedFailures, "failures").Count == 32 && ReadBool(boundedFailures, "failureDetailsLimited", false)
                     && Json.Serialize(boundedFailures).Length < 32768 && ReadDictionaryList(TryParseJsonObject(File.ReadAllText(ReadString(boundedFailures, "resultsPath", ""))), "results").Count == 80);

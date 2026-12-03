@@ -251,6 +251,7 @@ namespace ReignBetaServer
             }
 
             Dictionary<string, object> settings = SettingsService.LoadSettings();
+            int replyCharacterLimit = SettingsService.ReadNpcReplyMaxCharacters(settings);
             string requestedConversationSessionId = ReadFirstString(payload, "conversationSessionId", "sessionId", "conversationId");
             int liveHistoryLimit = Math.Max(2, Math.Min(100, ReadInt(payload, "historyLimit", ReadInt(settings, "recentRawConversationTurns", 30))));
             List<Dictionary<string, object>> priorLines = CanonicalizePromptTranscript(
@@ -374,7 +375,8 @@ namespace ReignBetaServer
             {
                 if (LlmProviderService.ActiveCodexConversationScope.Value != null) payload["codexParallelPreparation"] = new Dictionary<string, object>
                 { ["consistentSnapshot"] = true, ["characterInitialized"] = true, ["requiredStateUpdatesComplete"] = true };
-                promptEnvelope = DialogueService.BuildDialoguePromptEnvelope(campaignId, heroId, heroName, promptPlayerName, playerName, promptPlayerText, sceneContext, profile, characteristics, state, relationships, summary, priorLines, selectedContextPulls, contextBundles, compactActionCatalog, identityView, payload);
+                promptEnvelope = DialogueService.BuildDialoguePromptEnvelope(campaignId, heroId, heroName, promptPlayerName, playerName, promptPlayerText, sceneContext, profile, characteristics, state, relationships, summary, priorLines, selectedContextPulls, contextBundles, compactActionCatalog, identityView, payload,
+                    replyCharacterLimit: replyCharacterLimit);
                 promptTrace.Set("promptChars", promptEnvelope.TotalChars);
             }
             Dictionary<string, object> motiveDecision = ReadDictionary(promptEnvelope.Diagnostics, "motiveDecision") ?? new Dictionary<string, object>();
@@ -478,7 +480,8 @@ namespace ReignBetaServer
             // NPC Lives owns the eventual generation/session-checked publication.
             // Return only grounded prose; no player turn or ordinary side effects.
             if (CharactersService.IsNpcLifeApproach(payload))
-                return CharactersService.BuildNpcApproachDraft(payload, llm, parsed, reply, motiveDecision, identityView, priorLines, heroId, heroName, playerName);
+                return CharactersService.BuildNpcApproachDraft(payload, llm, parsed, reply, motiveDecision, identityView, priorLines, heroId, heroName, playerName,
+                    replyCharacterLimit);
             // A bounded leave reply replaces its whole draft. Do this before
             // deriving memory/state/action caches, not only at final grounding.
             if (!governmentCertificationMemoryIsolation && !agencyVisibleFailure)
@@ -597,7 +600,10 @@ namespace ReignBetaServer
                 stateUpdates.Clear();
             }
             List<Dictionary<string, object>> suggestedActions = npcOpening || parsed == null ? new List<Dictionary<string, object>>() : ActionPipelineService.NormalizeSuggestedActions(parsed.ContainsKey("suggestedActions") ? parsed["suggestedActions"] : null, compactActionCatalog);
-            DialogueService.CaptureStructuredActionDecision(payload, parsed);
+            bool canRecoverGoldGift = privateGovernmentChannel && !npcOpening && !delimitedSpeechOnly && !agencyVisibleFailure
+                && !isTestDirective && !governmentCertificationMemoryIsolation && !actionAcceptanceCooperation && !recallOnlyTurn
+                && ReadString(payload, "conversationMode", "") == "in_person";
+            DialogueService.CaptureStructuredActionDecision(payload, parsed, canRecoverGoldGift ? priorLines : null, reply);
             List<Dictionary<string, object>> identityIntroductionResults = new List<Dictionary<string, object>>();
             OperationsService.WriteAudit(campaignId, correlationId, "server", "dialogue", "model.parsed", heroId, "", "", parsed == null ? "warning" : "completed", phaseTimer.ElapsedMilliseconds, parsed == null ? "Model response was not valid JSON; visible reply fallback was used." : "Dialogue model JSON parsed.", new Dictionary<string, object>
             {
@@ -706,7 +712,8 @@ namespace ReignBetaServer
             }
             reply = WorldSimulationService.FinalizeDialogueActionOutcome(reply, payload, hero, queuedDialogueActions, dialogueActionErrors);
             reply = DialogueService.RenderGroundedSceneHeading(payload, heroId, parsed, reply, out string displayPrefix);
-            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply))
+            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply,
+                    replyCharacterLimit, displayPrefix))
             {
                 agencyVisibleFailure = true;
                 memoryWrites.Clear(); beliefWrites.Clear(); comprehensionWrites.Clear(); relationshipAssessments.Clear();

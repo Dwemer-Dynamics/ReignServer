@@ -775,11 +775,14 @@ namespace ReignBetaServer
                         Dictionary<string, object> before = RelationshipsService.ResolveRulerDiplomaticAttitude(connection,
                             campaignId, timelineId, observer, target, eventKind);
                         int beforeEffective = ReadInt(before, "effectiveAttitude", 0);
-                        if (affinityDelta != 0)
+                        int appliedDelta = RelationshipsService.BudgetAcceptedDirectGain(connection, timelineId, observer,
+                            target, "ruler_diplomacy", incidentId, worldDay, affinityDelta);
+                        if (appliedDelta != 0)
                             RelationshipsService.ApplyAuthoritativeRelationshipDelta(connection, campaignId, observer,
-                                target, affinityDelta, worldDay, correlationId, timelineId);
+                                target, appliedDelta, worldDay, correlationId, timelineId);
                         int boundedPublic = Clamp(publicDelta, -6, 3);
-                        if (boundedPublic != 0 && !string.IsNullOrWhiteSpace(publicSubjectId))
+                        if (boundedPublic != 0 && !string.IsNullOrWhiteSpace(publicSubjectId)
+                            && !RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId))
                         {
                             ReputationService.EnsureRumorSchema(connection);
                             ApplyDiplomaticPublicStandingIncident(connection, campaignId, timelineId,
@@ -789,11 +792,11 @@ namespace ReignBetaServer
                         }
                         Dictionary<string, object> after = RelationshipsService.ResolveRulerDiplomaticAttitude(connection,
                             campaignId, timelineId, observer, target, eventKind);
-                        int afterEffective = ReadInt(after, "effectiveAttitude", beforeEffective + affinityDelta);
+                        int afterEffective = ReadInt(after, "effectiveAttitude", beforeEffective + appliedDelta);
                         WriteRulerDiplomaticIncidentReceipt(connection, null, campaignId, timelineId, worldDay,
                             eventKind, stableIncidentId, sourceId, observer, target, observerKingdom, targetKingdom,
                             affinityDelta, publicSubjectId, boundedPublic, beforeEffective, afterEffective,
-                            enableBreakthroughs, correlationId, payload);
+                            enableBreakthroughs, correlationId, payload, appliedDelta);
                         DiplomacyStore.Commit(connection);
                     }
                     catch
@@ -847,13 +850,15 @@ namespace ReignBetaServer
 
             int before = ReadInt(RelationshipsService.ResolveRulerDiplomaticAttitude(connection, campaignId,
                 timelineId, observer, target, eventKind), "effectiveAttitude", 0);
+            int appliedDelta = RelationshipsService.BudgetAcceptedDirectGain(connection, timelineId, observer, target,
+                "ruler_diplomacy", incidentId, worldDay, affinityDelta);
             RelationshipsService.ApplyAuthoritativeRelationshipDeltaInTransaction(connection, transaction,
-                campaignId, timelineId, observer, target, affinityDelta, worldDay, correlationId);
+                campaignId, timelineId, observer, target, appliedDelta, worldDay, correlationId);
             int after = ReadInt(RelationshipsService.ResolveRulerDiplomaticAttitude(connection, campaignId,
-                timelineId, observer, target, eventKind), "effectiveAttitude", before + affinityDelta);
+                timelineId, observer, target, eventKind), "effectiveAttitude", before + appliedDelta);
             WriteRulerDiplomaticIncidentReceipt(connection, transaction, campaignId, timelineId, worldDay,
                 eventKind, stableIncidentId, sourceId, observer, target, observerKingdom, targetKingdom,
-                affinityDelta, "", 0, before, after, enableBreakthroughs, correlationId, payload);
+                affinityDelta, "", 0, before, after, enableBreakthroughs, correlationId, payload, appliedDelta);
             return true;
         }
 
@@ -862,7 +867,7 @@ namespace ReignBetaServer
             string eventKind, string stableIncidentId, string sourceId, string observer, string target,
             string observerKingdom, string targetKingdom, int affinityDelta, string publicSubjectId,
             int publicDelta, int beforeEffective, int afterEffective, bool enableBreakthroughs,
-            string correlationId, Dictionary<string, object> payload)
+            string correlationId, Dictionary<string, object> payload, int appliedDelta)
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             DiplomacyStore.InsertRulerDiplomaticIncidents(connection, new Dictionary<string, object>
@@ -881,7 +886,7 @@ namespace ReignBetaServer
                 beforeEffective, afterEffective, 0, 0, sourceId, correlationId,
                 eventKind, new Dictionary<string, object>
                 {
-                    ["incidentId"] = stableIncidentId, ["affinityDelta"] = affinityDelta,
+                    ["incidentId"] = stableIncidentId, ["affinityDelta"] = appliedDelta, ["requestedAffinityDelta"] = affinityDelta,
                     ["publicSubjectId"] = publicSubjectId ?? "", ["publicDelta"] = publicDelta,
                     ["eventKind"] = eventKind ?? "", ["sourceId"] = sourceId ?? ""
                 }, transaction);

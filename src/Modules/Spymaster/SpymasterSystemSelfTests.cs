@@ -617,6 +617,7 @@ namespace ReignBetaServer
                     && Math.Abs(ReignSpymasterCore.SocialMitigationFactor - 0.35d) < 0.0001d,
                 "Reputation mitigation has a 15% total-removal boundary and otherwise leaves 35% of the prior value.", null);
             RunSpymasterMitigationSelfTests(add);
+            RunWitnessIntelligenceSelfTests(add);
 
             add("breakout_bounds_and_scaling", Math.Abs(ReignSpymasterCore.BreakoutChance(0, 100d, 6) - 5d) < 0.0001d
                     && Math.Abs(ReignSpymasterCore.BreakoutChance(500, 0d, 0) - 85d) < 0.0001d
@@ -645,6 +646,146 @@ namespace ReignBetaServer
                 add("coverage_" + coverage.Substring(0, 2), true,
                     "Executable contract registered; the live in-game profile emits assertions and snapshots for this requirement.", coverage);
             return rows;
+        }
+
+        private static void RunWitnessIntelligenceSelfTests(Action<string,bool,string,object> add)
+        {
+            string campaign="_spymaster_witness_"+Guid.NewGuid().ToString("N");
+            const string timeline="main";
+            try
+            {
+                using var c=ReignDatabase.OpenCampaignConnection(campaign);
+                WorldSimulationService.WorldHistoryOpenTimelineApi(TestDict("campaignId",campaign,"timelineId",timeline));
+                CourtService.EnsureCourtSchema(c);CharactersService.EnsureIdentitySchema(c);
+                RelationshipsService.EnsureWorldRelationshipSchema(c);
+                SpymasterSelfTestStore.SeedWitnessOffice(c,campaign,timeline);
+                string generation=ReadString(DialogueService.ReadMemoryPrecisionState(c),"restore_generation","");
+                long number;
+                var exposure=new ReputationService.WitnessExposure("contact","witness",0,0,0,
+                    Array.Empty<ReputationService.WitnessStake>(),Array.Empty<ReputationService.WitnessContact>());
+                var deed=new ReputationService.WitnessedFact(campaign,timeline,3,"field_result","fight","map_event","hash",
+                    "retreat","target","","target","The noble withdrew before the fight was decided.",-18,.7,"firsthand","realm","target_house");
+                using(var tx=c.BeginTransaction())
+                {
+                    ReputationStore.RecordWitnessPolicyActivation(c,timeline,"isolated_preconversion_checkpoint");
+                    number=ReputationService.RecordWitnessedFact(c,deed,new[]{exposure});
+                    ReputationService.RecordWitnessedFact(c,deed with {Key="private",Receipt="private1"},new[]{exposure with {Hero="ruler"}});
+                    tx.Commit();
+                }
+                Dictionary<string,object> Mission(string id,string type,double start,string item="",bool wider=false)
+                {
+                    bool known=ReignSpymasterCore.UsesKnownRumor(type);
+                    var quote=ReignSpymasterCore.Quote(type,100,0,false,wider,known?8:0);
+                    return TestDict("MissionId",id,"MissionType",type,"TargetType","person","TargetStringId","target",
+                        "SpymasterHeroStringId","spy","SocialItemId",item,"WitnessOfficeId","spymaster:realm","WitnessReach",wider?1:0,
+                        "Roguery",100,"ClanTier",0,"TargetIsRuler",false,"ExpandRumorAudience",wider,"RumorEvidenceDiscount",known?8:0,
+                        "StartedDay",start,"DueDay",start+quote.DurationDays,"GoldCost",quote.GoldCost,
+                        "SuccessChance",quote.SuccessChance,"DetectionChance",quote.DetectionChance,"State",0);
+                }
+                Dictionary<string,object> Call(string action,Dictionary<string,object> m,double day,object roster=null) =>
+                    WitnessSpyApi(TestDict("action",action,"worldDay",day,"mission",m,"campaignId",campaign,"timelineId",timeline,
+                        "restoreGeneration",generation,"gossipPresence",roster));
+                Dictionary<string,object> Successful(Dictionary<string,object> m,double day) =>
+                    new(m){["State"]=1,["OutcomeRoll"]=0,["ResolvedDay"]=day};
+                var inquiry=Mission("investigation","person_rumors",4);
+                string key=number+":1:investigation";
+                var early=Mission("premature","spread_known_rumor",5,key);
+                var admitted=Call("assign",inquiry,4);
+                var locked=Call("issue",early,5);
+                add("witness_investigation_pending_cannot_authorize",ReadBool(admitted,"ok",false)&&!ReadBool(locked,"ok",true),
+                    "The assigned investigation grants no exploitation rights until it returns.",locked);
+                var failed=Successful(inquiry,10);failed["OutcomeRoll"]=100;
+                var bad=Call("resolve",failed,10);
+                add("witness_investigation_actual_roll_required",!ReadBool(bad,"ok",true),"A failed field roll supplies no discovery.",bad);
+                var report=Call("resolve",Successful(inquiry,10),10);
+                var items=ReadDictionaryList(report,"items");
+                add("witness_discovery_exact_qualified_contact",items.Count==1 && ReadString(items[0],"id","")==key &&
+                    ReadInt(items[0],"discount",-1)==8,"The office discovers one exact firsthand report; a player-only report stays private.",report);
+                add("witness_discovery_lost_reply_replays",Json.Serialize(report)==Json.Serialize(Call("resolve",Successful(inquiry,10),11)),
+                    "A retry returns the original report even when the campaign has advanced.",null);
+                var initial=Mission("pressure","embellish_known_rumor",11,key,true);
+                var competing=Mission("competing","embellish_known_rumor",11,key,true);
+                var one=Call("issue",initial,11);var two=Call("issue",competing,11);
+                var conflict=new Dictionary<string,object>(initial){["TargetStringId"]="another_noble"};
+                add("witness_exploitation_scope_and_quote",ReadBool(one,"ok",false)&&!ReadBool(two,"ok",true)&&
+                    ReadInt(one,"gold",-1)==9750 && !ReadBool(Call("issue",conflict,11),"ok",true),
+                    "The stronger telling has a separate prepaid quote and changed order terms are refused.",one);
+                object Person(string hero)=>TestDict("heroId",hero,"kingdomId","realm","settlementId","capital","isAlive",true,
+                    "available",true,"isPrisoner",false,"isPlayer",hero=="ruler");
+                Dictionary<string,object> Roster(double day)=>TestDict("schema","reign-gossip-presence-v1","timelineId",timeline,
+                    "worldDay",day,"rosterComplete",true,"people",new[]{Person("contact"),Person("recipient"),Person("spy"),Person("target")});
+                Dictionary<string,object> Tick(double day)
+                {
+                    var ready=DialogueService.PersonalGossipStatusApi(new Dictionary<string,string>{["campaignId"]=campaign,["deliveryOnly"]="true"});
+                    return DialogueService.PersonalGossipTickApi(TestDict("campaignId",campaign,"timelineId",timeline,"worldDay",day,
+                        "gossipClockEpoch",ReadString(ready,"clockEpoch",""),"gossipPresence",Roster(day)));
+                }
+                int Known(long incident,string observer)=>ReputationStore.HighestKnownWitnessVersion(c,
+                    TestDict("timeline",timeline,"incident",incident,"recipient",observer));
+                var presence=Roster(19);
+                var unpaid=Call("resolve",Successful(initial,19),19,presence);
+                var dispatched=Call("dispatch",initial,11);
+                add("witness_funding_precedes_field_result",!ReadBool(unpaid,"ok",true) && ReadBool(dispatched,"ok",false) &&
+                    Json.Serialize(dispatched)==Json.Serialize(Call("dispatch",initial,11)),
+                    "A quote alone cannot produce a field result. A funded assignment can repeat its acknowledgement.",unpaid);
+                var result=Call("resolve",Successful(initial,19),19,presence);
+                var duplicate=Call("resolve",Successful(initial,19),19,presence);
+                var blocked=Call("resolve",Successful(competing,19),19,presence);
+                add("witness_embellishment_version_and_delivery_once",ReadInt(result,"version",0)==2 &&
+                    ReadInt(result,"deliveries",0)>0 && Json.Serialize(result)==Json.Serialize(duplicate) &&
+                    ReadInt(blocked,"deliveries",0)==0,"Competing orders cannot raise the allegation twice. Retrying cannot duplicate a delivery.",new[]{result,blocked});
+                var browse=Call("list",early,20);
+                add("witness_updated_story_needs_current_discovery",ReadDictionaryList(browse,"items").Count==0,
+                    "The picker withdraws a superseded account without revealing the new version.",browse);
+                var invention=Mission("invented","fabricate_moderate",21);
+                invention["FabricatedText"]="The target sold an honor that belonged to another house.";
+                var authorized=Call("assign",invention,21);
+                var changed=new Dictionary<string,object>(Successful(invention,32)){["FabricatedText"]="A different story."};
+                var staleRoster=Roster(32);staleRoster["timelineId"]="discarded";
+                var wrongText=Call("resolve",changed,32,Roster(32));
+                var wrongRoster=Call("resolve",Successful(invention,32),32,staleRoster);
+                var invented=Call("resolve",Successful(invention,32),32,Roster(32));
+                long inventedNumber=ReadLong(invented,"number",0);
+                add("witness_fabrication_bound_to_paid_text_and_native_contacts",ReadBool(authorized,"ok",false) &&
+                    !ReadBool(wrongText,"ok",true) && !ReadBool(wrongRoster,"ok",true) && inventedNumber>0 &&
+                    ReadInt(invented,"deliveries",0)>0 && Known(inventedNumber,"recipient")==0 &&
+                    Json.Serialize(invented)==Json.Serialize(Call("resolve",Successful(invention,32),33)),
+                    "A paid fabrication produces one numbered allegation and real messages. Recipients learn it on delivery.",invented);
+                var arrival=Tick(33);
+                string fabricatedKey=inventedNumber+":1:followup";
+                var dispute=Mission("dispute","mitigate_target_rumor",43,fabricatedKey);
+                var undiscovered=Call("issue",dispute,43);
+                var followup=Mission("followup","person_rumors",34);
+                Call("assign",followup,34);
+                var learned=Call("resolve",Successful(followup,42),42);
+                var eligible=ReadDictionaryList(Call("list",dispute,43),"items");
+                var claim=eligible.FirstOrDefault(row=>ReadString(row,"id","")==fabricatedKey);
+                dispute["WitnessReach"]=ReadInt(claim,"reach",0);
+                var easy=Call("list",early,43);
+                var wrongSubject=Call("list",Mission("wrong_subject","mitigate_own_rumor",43),43);
+                var severe=Call("list",Mission("severe","mitigate_target_reputation",43),43);
+                add("witness_fabrication_discoverable_but_not_discounted_evidence",ReadBool(arrival,"ok",false) &&
+                    Known(inventedNumber,"recipient")==1 && !ReadBool(undiscovered,"ok",true) &&
+                    ReadDictionaryList(learned,"items").Any(row=>ReadString(row,"id","")==fabricatedKey) && claim!=null &&
+                    ReadDictionaryList(easy,"items").All(row=>ReadLong(row,"number",0)!=inventedNumber) &&
+                    !ReadBool(wrongSubject,"ok",true) && ReadDictionaryList(severe,"items").All(row=>ReadLong(row,"number",0)!=inventedNumber),
+                    "Investigation can uncover an invented allegation for mitigation. It cannot authorize the easier exploitation quote.",learned);
+                var admittedDispute=Call("issue",dispute,43);var fundedDispute=Call("dispatch",dispute,43);
+                var counter=Call("resolve",Successful(dispute,55),55,Roster(55));
+                var beforeDelivery=Known(inventedNumber,"recipient");
+                Tick(56);
+                add("witness_counterstatement_reaches_only_prior_listeners",ReadBool(admittedDispute,"ok",false) &&
+                    ReadBool(fundedDispute,"ok",false) && ReadInt(counter,"version",0)==2 && ReadInt(counter,"deliveries",0)>0 &&
+                    beforeDelivery==1 && Known(inventedNumber,"recipient")==2 && Known(inventedNumber,"target")==0 &&
+                    ReputationStore.PriorWitnessCredits(c,inventedNumber,"recipient").All(row=>ReadInt(row,"desired",-1)==0) &&
+                    Json.Serialize(counter)==Json.Serialize(Call("resolve",Successful(dispute,55),56)),
+                    "Retraction cancels previously credited harm when an informed listener receives it, even after a lost reply.",counter);
+            }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
+            }
         }
 
         private static void RunSpymasterMitigationSelfTests(Action<string, bool, string, object> add)

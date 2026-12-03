@@ -364,10 +364,11 @@ namespace ReignBetaServer
             return entries;
         }
 
-        internal static string BuildCoreSkillAwarenessPrompt(Dictionary<string, object> profile, Dictionary<string, object> characteristics)
+        internal static string BuildCoreSkillAwarenessPrompt(Dictionary<string, object> profile, Dictionary<string, object> characteristics,
+            bool includePersonalInterests = true)
         {
             List<SkillAwarenessEntry> top = ResolveSkillAwarenessEntries(profile, characteristics).Take(3).ToList();
-            string interests = BuildDefiningInterestsPrompt(characteristics);
+            string interests = includePersonalInterests ? BuildDefiningInterestsPrompt(characteristics) : "";
             if (top.Count == 0 && interests.Length == 0) return "";
             StringBuilder builder = new StringBuilder();
             builder.AppendLine("Skill awareness model: " + SkillAwarenessModelId + ".");

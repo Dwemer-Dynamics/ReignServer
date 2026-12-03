@@ -224,6 +224,66 @@ namespace ReignBetaServer
             CaptureStructuredActionDecision(wire, TestDict("reply", "Yes, take it."));
             Check("spoken_yes_without_hidden_decision_grants_nothing", !ReadBool(ReadDictionary(wire, "validatedStructuredActionDecision"), "valid", true)
                 && proposal.NpcAcceptedHash.Length == 0);
+
+            const string giftQuote = "Yours, traveler, freely given, exactly as promised.";
+            const string giftReply = "The house pays honest odds.\n\n*She draws a portion from the purse and holds it out.*\n\n" + giftQuote;
+            var stake = TestDict("role", "npc", "speakerHeroStringId", "npc", "sessionId", "session",
+                "text", "Three thousand denars rode on your first wave, and it came home.");
+            var payout = TestDict("role", "npc", "speakerHeroStringId", "npc", "sessionId", "session",
+                "text", "My winnings came to 4,003 denars.");
+            Dictionary<string, object> ResolveGift(string reply, Dictionary<string, object>[] history,
+                int gold = 6000, bool receipt = false, ActionDecision explicitDecision = null)
+            {
+                var giftContext = TestDict("playerId", "player", "npcId", "npc", "conversationId", "conversation",
+                    "adultParticipant", true, "appraisals", TestDict("npcGold", gold));
+                if (receipt) giftContext["nativeReceipt"] = TestDict("State", "Completed");
+                var giftWire = TestDict("structuredActionProtocolVersion", ActionNegotiation.ProtocolVersion,
+                    "playerHeroStringId", "player", "speakerHeroStringId", "npc", "conversationSessionId", "session",
+                    "structuredActionContext", giftContext);
+                var parsedGift = TestDict("reply", reply, "structuredActionDecision", explicitDecision ?? new ActionDecision(),
+                    "obligationWrites", new[] { TestDict("recordKind", "promise", "status", "active", "owed_by", "npc", "owed_to", "player",
+                        "description", "A gift from the tournament winnings.", "sourceEvidence", TestDict("turnId", "current_npc",
+                            "speakerId", "npc", "evidenceType", "spoken_statement", "quote", giftQuote)) });
+                CaptureStructuredActionDecision(giftWire, Json.Deserialize<Dictionary<string, object>>(Json.Serialize(parsedGift)), history, reply);
+                return ReadDictionary(giftWire, "validatedStructuredActionDecision");
+            }
+
+            var recoveredGift = ResolveGift(giftReply, new[] { stake });
+            var giftProposal = recoveredGift["proposal"] as ActionAgreement;
+            var giftClause = giftProposal?.Clauses.SingleOrDefault();
+            Check("vague_gold_gift_uses_quarter_of_stated_stake_and_requires_player_consent",
+                ReadBool(recoveredGift, "giftShareFallbackApplied", false) && giftClause?.ActionId == "give.gold"
+                && giftClause.ActorId == "npc" && giftClause.RecipientId == "player" && giftClause.Arguments["quantity"] == "750"
+                && giftProposal.PlayerAcceptedHash.Length == 0 && !giftProposal.HasRequiredConsents);
+            var payoutProposal = ResolveGift(giftReply, new[] { payout, stake })["proposal"] as ActionAgreement;
+            Check("vague_gold_gift_prefers_stated_payout_and_rounds_down", payoutProposal?.Clauses.Single().Arguments["quantity"] == "1000");
+            var otherSpeaker = CloneDictionary(stake); otherSpeaker["speakerHeroStringId"] = "other_npc";
+            var otherSession = CloneDictionary(stake); otherSession["sessionId"] = "other_session";
+            var conflictingStake = CloneDictionary(stake); conflictingStake["text"] = "I wagered 5,000 denars.";
+            Check("vague_gold_gift_requires_an_unambiguous_amount_from_the_same_npc_and_session",
+                ReadString(ResolveGift(giftReply, new[] { otherSpeaker, otherSession }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply, new[] { stake, conflictingStake }), "kind", "") == "none");
+            Check("vague_gold_gift_leaves_conditional_or_explicit_or_unaffordable_terms_alone",
+                ReadString(ResolveGift(giftReply + " *She sets aside half as your share.*", new[] { stake }), "kind", "") == "none"
+                && ReadString(ResolveGift("She recalled the words \"" + giftQuote + "\" as she counted the purse and its shares.", new[] { stake }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply.Replace(giftQuote, "If we win, " + giftQuote), new[] { stake }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply + " Once you carry my banner.", new[] { stake }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply, new[] { stake }, gold: 749), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply, new[] { stake }, receipt: true), "kind", "") == "none");
+            var lostStake = CloneDictionary(stake); lostStake["text"] = "I lost the wager.";
+            var unclearStake = CloneDictionary(stake); unclearStake["text"] = "Either two or three thousand denars rode on you.";
+            Check("vague_gold_gift_requires_a_successful_wager_and_a_clear_stake",
+                ReadString(ResolveGift(giftReply.Replace("The house pays honest odds.", ""), new[] { stake }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply, new[] { stake, lostStake }), "kind", "") == "none"
+                && ReadString(ResolveGift(giftReply, new[] { unclearStake }), "kind", "") == "none");
+            var explicitGift = new ActionDecision { Kind = "propose", Clauses = new List<ActionProposedTerm>
+            {
+                new ActionProposedTerm { ActionId = "give.gold", ActorId = "npc", RecipientId = "player",
+                    Arguments = new List<ActionArgument> { new ActionArgument { Key = "quantity", Value = "500" } } }
+            } };
+            var explicitGiftProposal = ResolveGift(giftReply, new[] { stake }, explicitDecision: explicitGift)["proposal"] as ActionAgreement;
+            Check("vague_gold_gift_does_not_override_a_typed_offer", explicitGiftProposal?.Clauses.Single().Arguments["quantity"] == "500");
+
             foreach (string kind in new[] { "accept", "reject", "none" })
             {
                 var answer = TestDict("ok", true, "content", Json.Serialize(TestDict("reply", "Visible answer",

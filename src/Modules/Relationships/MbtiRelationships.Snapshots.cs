@@ -162,6 +162,8 @@ namespace ReignBetaServer
                 }
 
                 string runId = "mbti_run_" + Guid.NewGuid().ToString("N");
+                var rulerWeek = RelationshipsStore.ReadRulerWeek(connection, timelineId, day, loadPairs: true);
+                var weekNobles = RulerWeekPairs(rulerWeek);
                 Stopwatch lifecycleLoadTimer = Stopwatch.StartNew();
                 List<Dictionary<string, object>> independentLifecycleRows =
                     LoadCoPresentLifecycleRows(connection, day, groupsByDay);
@@ -341,6 +343,7 @@ namespace ReignBetaServer
                     StringComparer.OrdinalIgnoreCase);
                 Stopwatch personalityLoadTimer = Stopwatch.StartNew();
                 HashSet<string> needed = new HashSet<string>(pairs.Values.SelectMany(x => new[] { x.HeroAId, x.HeroBId }), StringComparer.OrdinalIgnoreCase);
+                var playerDirections=LoadNativeRelationPlayerHeroIds(connection);
                 Dictionary<string, Dictionary<string, object>> notableMbti =
                     new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
                 string neededHeroesJson = Json.Serialize(needed.OrderBy(value => value,
@@ -668,7 +671,7 @@ namespace ReignBetaServer
                             {
                                 skippedSettlementGate++;
                             }
-                            else
+                            else if (!RulerCadenceReplacesDaily(rulerWeek, scheduledDay.Day, dailyHeroA, dailyHeroB))
                             {
                                 bool loverMagnitude =
                                     UsesLoverRelationshipMagnitude(lifecycleRow);
@@ -694,6 +697,14 @@ namespace ReignBetaServer
                                 deltaBA = (rollBA <= dailyChanceBA ? 1 : -1)
                                     * magnitudeBA;
                                 int oldAB = affinityAB, oldBA = affinityBA;
+                                // Each co-presence day already owns one roll per direction. Spend the
+                                // allowance against the running affinity, including earlier catch-up days.
+                                if (deltaAB>0 && playerDirections.Contains(pair.HeroBId))
+                                    deltaAB=BudgetAcceptedDirectGain(connection,timelineId,pair.HeroAId,pair.HeroBId,"ambient_contact",scheduledDay.Day.ToString(CultureInfo.InvariantCulture),
+                                        scheduledDay.Day,deltaAB,confirmedPlayerId:pair.HeroBId,currentAffinity:oldAB);
+                                else if (deltaBA>0 && playerDirections.Contains(pair.HeroAId))
+                                    deltaBA=BudgetAcceptedDirectGain(connection,timelineId,pair.HeroBId,pair.HeroAId,"ambient_contact",scheduledDay.Day.ToString(CultureInfo.InvariantCulture),
+                                        scheduledDay.Day,deltaBA,confirmedPlayerId:pair.HeroAId,currentAffinity:oldBA);
                                 affinityAB = Clamp(affinityAB + deltaAB, -100, 100);
                                 affinityBA = Clamp(affinityBA + deltaBA, -100, 100);
                                 if (CourtPopularityQualification(oldAB) != CourtPopularityQualification(affinityAB))
@@ -703,9 +714,9 @@ namespace ReignBetaServer
                                 affinityChanges += Math.Abs(affinityAB - oldAB) + Math.Abs(affinityBA - oldBA);
                                 rolledDirections += 2;
                                 pairRolledDirections += 2;
-                                if (deltaAB > 0) { positiveRolls++; pairPositiveRolls++; }
+                                if (rollAB <= dailyChanceAB) { positiveRolls++; pairPositiveRolls++; }
                                 else { negativeRolls++; pairNegativeRolls++; }
-                                if (deltaBA > 0) { positiveRolls++; pairPositiveRolls++; }
+                                if (rollBA <= dailyChanceBA) { positiveRolls++; pairPositiveRolls++; }
                                 else { negativeRolls++; pairNegativeRolls++; }
                             }
 
@@ -1186,6 +1197,7 @@ namespace ReignBetaServer
                     finalTelemetryMs = finalFlushMs - finalPairFlushMs - finalProvenanceFlushMs - flingProcessingMs;
 
                     Stopwatch courtPopularityTimer = Stopwatch.StartNew();
+                    int weeklyRulerDirections = ProcessWeeklyRulerRelations(connection, campaignId, timelineId, rulerWeek, weekNobles, day);
                     List<string> changedCourtPopularitySubjects =
                         ReputationService.RecomputeCourtPopularityReputationsBatch(connection,
                             campaignId, timelineId,
@@ -1296,6 +1308,7 @@ namespace ReignBetaServer
                         ["courtPopularityChangedSubjects"] =
                             changedCourtPopularitySubjects.Count,
                         ["nativeSyncPlan"] = continuousWorker ? null : nativeSyncPlan,
+                        ["weeklyRulerDirections"] = weeklyRulerDirections,
                         ["fiveDayDecay"] = decay, ["lifecycleChanges"] = lifecycleChanges,
                         ["catchUpDays"] = catchUpDayCount,
                         ["lifecycleRumorsCreated"] = lifecycleRumors, ["lifecycleActionsQueued"] = lifecycleActions,

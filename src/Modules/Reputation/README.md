@@ -9,6 +9,14 @@ the social-balance test harness.
 
 ## Main files
 
+The [relationship source and consumer registry](../../../docs/server/WitnessRelationSources.md) records who owns each direct change, which incidents can change an observer’s opinion, and what needs proof at conversion.
+
+`WitnessedIncidents.cs` records numbered, accepted events and observer decisions.
+`Data/ReputationStore.WitnessedIncidents.cs` owns the versioned SQL records and
+their visibility after Save Sync restores. The accepted dialogue transaction binds
+public words to their author and admitted listeners. World Test distinguishes
+firsthand knowledge, protective silence, delivery intent and actual relation effects.
+
 - `ReputationRoutes.cs`: this module's route registrations (see `Platform/RouteTable.cs`).
 - `SocialReputation.cs`, `ExpandedSocialReputation.cs`, `CharacterSocialProfile.cs`, `PublicStanding.cs`.
 - `CourtSocialReputation.cs`, `RulerFavorContact.cs`, `WhoremongerReputation.cs`.

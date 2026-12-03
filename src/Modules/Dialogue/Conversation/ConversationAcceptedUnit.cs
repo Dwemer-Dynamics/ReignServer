@@ -67,6 +67,8 @@ namespace ReignBetaServer
                 && sendOrigin.CorrelationId == ReadString(unit.Payload, "correlationId", "")
                 && sendOrigin.PlayerContributionSha256 == ConversationExactTextHash(unit.PlayerText ?? "")
                 && WorldSimulationService.IsCurrentPartyAgencySendOrigin(sendOrigin);
+            var hearing = !groundingFailed && !intentionalSilence && !IsTechnicalConversationNotice(unit.Reply)
+                ? PrepareWitnessHearing(unit) : null;
             lock (RelationshipsService.CampaignRelationshipWriteLock(unit.Campaign))
             {
                 using (var setup = ReignDatabase.OpenCampaignConnection(unit.Campaign)) EnsureAcceptedConversationUnitSchema(setup);
@@ -119,6 +121,8 @@ namespace ReignBetaServer
                     var audience = unit.PrivateWhisper ? new[] { unit.Hero, unit.Player }
                         : DialogueService.TextListFromJson(ReadString(sourceRows.LastOrDefault(row => ReadString(row, "speaker_id", "") == unit.Hero),
                             "participants_json", "[]")).ToArray();
+                    var witnessed = PublishesWitnessedConduct(unit) && !suppressReplyEffects
+                        ? AcceptWitnessedConduct(connection, unit, sourceRows, hearing) : new List<long>();
                     var scene = unit.PublishScene && !suppressReplyEffects
                         ? FinalizeConversationSceneState(unit.Campaign, unit.Payload, unit.Hero, unit.PlayerText,
                             unit.Reply, unit.SceneMode ?? unit.EventType, unit.Parsed, connection, audience)
@@ -165,6 +169,12 @@ namespace ReignBetaServer
                     var references = StoreAcceptedConversationReferences(connection, unit, sourceRows.Concat(
                         ReadStringList(privateExchange, "turnIds").SelectMany(id => DialogueStore.SelectConversationTurns6(connection, TestDict("id", id)))).ToList(),
                         suppressReplyEffects || ReadString(ReadDictionary(unit.Payload, "npcLeaveResponseGuard"), "repair", "") == "bounded_local");
+                    if (!suppressReplyEffects && !groundingFailed)
+                    {
+                        var contactRows = unit.PrivateWhisper ? ReadStringList(privateExchange,"turnIds")
+                            .SelectMany(id=>DialogueStore.SelectConversationTurns6(connection,TestDict("id",id))).ToList() : sourceRows;
+                        RelationshipsService.AcceptDisclosureContact(connection,unit,contactRows);
+                    }
                     boundary?.Invoke("after_reference_graph");
                     bool memoryComplete = !technicalNotice
                         && ReadString(ReadDictionary(memory, "continuity"), "status", "complete") == "complete"
@@ -176,7 +186,7 @@ namespace ReignBetaServer
                         "memory", memory, "effects", effects, "privateExchange", privateExchange,
                         "personalRelationshipOwner", personalMatter ? "npc_lives" : "",
                         "scene", scene, "viewWardrobe", viewWardrobe, "social", social, "introductions", introductions, "playerAttention", attention, "npcLives", npcLives,
-                        "communications", communications, "references", references,
+                        "communications", communications, "references", references, "witnessedIncidents", witnessed,
                         "sourceIds", ReadStringList(source, "turnIds").Concat(ReadStringList(privateExchange, "turnIds")).ToArray(),
                         "effectPayload", TestDict("conversationAgencyReceipt", ReadDictionary(effectPayload, "conversationAgencyReceipt"),
                             "intoxicationReceipt", ReadDictionary(effectPayload, "intoxicationReceipt")));
@@ -221,6 +231,7 @@ namespace ReignBetaServer
                 if (!ReadBool(exchange, "ok", false) || !ReadBool(accepted, "ok", false))
                     throw new InvalidOperationException("The conversation's source publication did not accept its dependent records.");
                 var effectReceipt = ReadDictionary(accepted, "effects");
+                if (hearing != null) RelationshipsService.InvalidateRelationshipPairStateCache(unit.Campaign);
                 if (unit.DelimitedSpeechOnly)
                 {
                     unit.Payload.Remove("conversationAgencyReceipt");

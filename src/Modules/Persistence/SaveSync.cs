@@ -143,6 +143,7 @@ namespace ReignBetaServer
             }
 
             Dictionary<string, object> point = NormalizeSaveSyncPoint(payload);
+            CaptureWitnessPolicyBoundary(campaignId, point, payload);
             if (requireOwnedHistoryBoundary)
                 point["ownedJusticeHistoryBoundary"] = ReadDictionary(payload, "ownedJusticeHistoryBoundary");
             CaptureEditorNativePointLineage(ledger, point, payload,
@@ -320,9 +321,23 @@ namespace ReignBetaServer
                 Dictionary<string, object> point = SaveSyncPoint(ledger, savePointId);
                 if (point == null) return SaveSyncMissingFinalizeResult(campaignId, savePointId);
                 bool successful = ReadBool(payload, "successful", false);
-                point["nativeSaveName"] = DialogueService.LimitText(ReadString(payload, "nativeSaveName", ReadString(point, "nativeSaveName", "")), 240);
-                point["saveFinalizedUtc"] = DateTime.UtcNow.ToString("o");
-                point["status"] = successful ? "ready" : "save_failed";
+                bool wasReady = ReadString(point, "status", "") == "ready";
+                string nativeName = DialogueService.LimitText(ReadString(payload, "nativeSaveName", ReadString(point, "nativeSaveName", "")), 240);
+                if (wasReady && (!successful || ReadBool(point, "finalizationCleanupComplete", false)
+                    || !string.Equals(nativeName, ReadString(point, "nativeSaveName", ""), StringComparison.OrdinalIgnoreCase)))
+                {
+                    var repeated = TestDict("ok", true, "result", successful ? "already_finalized" : "ready_point_preserved",
+                        "campaignId", campaignId, "savePointId", savePointId, "uniqueStateCount", SaveSyncUniqueStateCount(ledger),
+                        "uniqueStateLimit", SaveSyncUniqueStateLimit);
+                    if (successful) CompleteWitnessPolicyFinalize(campaignId, ledger, point, payload, repeated);
+                    return repeated;
+                }
+                if (!wasReady)
+                {
+                    point["nativeSaveName"] = nativeName;
+                    point["saveFinalizedUtc"] = DateTime.UtcNow.ToString("o");
+                    point["status"] = successful ? "ready" : "save_failed";
+                }
                 if (!successful)
                 {
                     DeleteSaveSyncPointStorageIfUnreferenced(campaignId, ledger, point);
@@ -345,6 +360,8 @@ namespace ReignBetaServer
                     supersededCampaigns =
                         RemoveSupersededNativeSavePointsFromOtherCampaigns(
                             campaignId, point);
+                    point["finalizationCleanupComplete"] = supersededCampaigns.All(row => !row.ContainsKey("error"));
+                    WriteSaveSyncLedger(campaignId, ledger);
                 }
                 int uniqueStates = SaveSyncUniqueStateCount(ledger);
                 Dictionary<string, object> result = new Dictionary<string, object>
@@ -367,6 +384,7 @@ namespace ReignBetaServer
                         ReadInt(row, "deletedPoints", 0))
                 };
                 AppendSaveSyncAudit(campaignId, "save_point.finalized", result);
+                if (successful) CompleteWitnessPolicyFinalize(campaignId, ledger, point, payload, result);
                 return result;
             }
             finally { Program.CampaignDataGate.ExitWriteLock(); }
@@ -543,6 +561,7 @@ namespace ReignBetaServer
                 {
                     Dictionary<string, object> ledger = ReadSaveSyncLedger(campaignId);
                     List<Dictionary<string, object>> matches = ReadDictionaryList(ledger, "points")
+                        .Where(point => !IsWitnessRollbackPoint(point))
                         .Where(point =>
                             (!string.IsNullOrWhiteSpace(savePointId)
                                 && ReadString(point, "savePointId", "").Equals(savePointId, StringComparison.OrdinalIgnoreCase))

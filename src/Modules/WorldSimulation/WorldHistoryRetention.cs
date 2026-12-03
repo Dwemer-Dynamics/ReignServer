@@ -35,7 +35,7 @@ namespace ReignBetaServer
         private static readonly HashSet<string> EphemeralWorldHistoryTypes =
             new HashSet<string>(new[]
             {
-                "hero_relation_changed", "relationship_roll", "relationship_projection",
+                "hero_relation_changed", "native_player_relation_change", "relationship_roll", "relationship_projection",
                 "native_relation_projection", "native_relation_sync", "trait_sync",
                 "heartbeat", "poll", "retry", "receipt",
                 "unattributed_state_change"

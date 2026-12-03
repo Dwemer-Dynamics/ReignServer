@@ -275,10 +275,16 @@ namespace ReignBetaServer
                 .DefaultIfEmpty(0d).Max();
             bool hasSpouseLetter = events.Any(item => RelationshipsService.IsSpouseLetterPayload(ReadDictionary(item, "payload")
                 ?? TryParseJsonObject(ReadString(item,"payload_json","{}"))));
+            var awards=events.Where(item=>ReadFirstString(item,"eventType","event_type","type")==RelationshipsService.NativePlayerRelationEvent)
+                .OrderBy(item=>ReadLong(item,"sequence",0)).Select(RelationshipsService.ReadNativeRelationAward).Where(award=>award!=null).ToList();
+            bool hasNativeAward=awards.Count>0;
+            int nativeAwardsApplied=0;
             using var timelineScope = EnterWorldHistoryTimelineScope(campaignId);
+            var awardFiles=hasNativeAward ? RelationshipsService.RelationshipFileSnapshot.Capture(campaignId,timelineId,
+                awards.SelectMany(award=>new[]{award.Observer,award.Player})) : null;
             // Spouse-letter projections enter the relationship monitor. Reserve
             // it before the ingest transaction takes any table/advisory locks.
-            using var relationshipOwnership = hasSpouseLetter
+            using var relationshipOwnership = hasSpouseLetter || hasNativeAward
                 ? PersistenceService.EnterCampaignWorkLock(RelationshipsService.CampaignRelationshipWriteLock(campaignId)) : null;
 
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
@@ -288,16 +294,21 @@ namespace ReignBetaServer
                 // retention compaction cannot retain that lock for its entire batch.
                 EnsureWorldHistorySchema(connection);
                 DialogueService.EnsureSharedActivityMemorySchema(connection);
-                if (hasSpouseLetter)
+                if (hasSpouseLetter || hasNativeAward)
                 {
                     RelationshipsService.EnsureRelationshipAndCorrespondenceSchema(connection);
                     RelationshipsService.EnsureMbtiRelationshipSchema(connection);
                     RelationshipsService.EnsureRelationshipLifecycleSchema(connection);
+                    if (hasNativeAward) RelationshipsService.EnsureWorldRelationshipSchema(connection);
                 }
                 if (!DialogueService.SharedActivityGenerationMatches(connection, payload))
                     return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Stale activity upload from an obsolete save generation." };
+                using (var standing=hasNativeAward ? new RelationshipsService.RelationshipStandingContext(connection,campaignId,timelineId,awardFiles,deferPublication:true) : null)
                 using (ReignDbTransaction transaction = connection.BeginTransaction())
                 {
+                    if (hasNativeAward && (clientId!="reign_native_campaign" || !payload.ContainsKey("sharedActivityGeneration") ||
+                        !NoticeAcknowledgementOwnerMatches(connection,transaction,payload,campaignId,timelineId)))
+                        return new() { ["ok"]=false,["error"]="The native relation receipt belongs to a different campaign generation." };
                     HashSet<string> seenEventIds =
                         LoadExistingWorldHistoryEventIds(connection, events,
                             transaction);
@@ -394,8 +405,11 @@ namespace ReignBetaServer
                         foreach (var performanceEvent in WorldSimulationStore.SelectWorldHistoryEvents5(connection, TestDict("id", performanceEventId, "timeline", timelineId)))
                             DialogueService.ProjectPlayerPerformanceEvent(connection, performanceEvent);
                     }
+                    if (hasNativeAward && ReputationStore.WitnessPolicyActive(connection,timelineId))
+                        nativeAwardsApplied=RelationshipsService.ApplyNativeRelationAwards(connection,campaignId,timelineId,awards);
                     transaction.Commit();
                 }
+                if (nativeAwardsApplied!=0) RelationshipsService.InvalidateRelationshipPairStateCache(campaignId);
                 // The resolved active timeline is now durable. Keep the existing
                 // relationship scope for the rest of the spouse-letter path.
                 timelineScope.Dispose();
@@ -437,6 +451,7 @@ namespace ReignBetaServer
                 ["eventsPerSecond"] = Math.Round(eventsPerSecond, 2),
                 ["headSequence"] = headSequence, ["headEventId"] = headEventId,
                 ["directSocialOutcomesAcknowledged"] = directSocialOutcomesAcknowledged,
+                ["nativeRelationAwardsApplied"] = nativeAwardsApplied,
                 ["compaction"] = compaction, ["errors"] = errors
             };
         }

@@ -90,6 +90,20 @@ namespace ReignBeta.Shared.Characters
         public const int MaximumParticipants = 4;
 
         public static bool IsActive(TavernHousePerson? person) => person != null && person.Initialized && !person.Retired && !person.Recruited;
+
+        public static bool TryGetAuthoredRename(TavernHousePerson person, TavernHouseCastPerson authored, string heroName,
+            out string previousBiography)
+        {
+            previousBiography = "";
+            if (!IsActive(person) || person.Generation != 0 || person.Id != authored.Id || person.CastId != authored.Id
+                || string.IsNullOrEmpty(authored.PreviousName) || authored.PreviousName == authored.Name
+                || person.Name != authored.PreviousName || heroName != authored.PreviousName
+                || !authored.Biography.StartsWith(authored.Name + " ", StringComparison.Ordinal))
+                return false;
+            previousBiography = authored.PreviousName + authored.Biography.Substring(authored.Name.Length);
+            return true;
+        }
+
         public static double ReplacementDay(double departureDay, bool recruited) => departureDay + (recruited ? ReplacementDelayDays : 0);
         public static bool ReplacementDue(TavernHouseSlot slot, double day) => slot != null && string.IsNullOrEmpty(slot.PersonId) && day >= slot.ReplacementDay;
 
@@ -144,6 +158,8 @@ namespace ReignBeta.Shared.Characters
             var all = catalog.Towns.SelectMany(t => t.People).ToArray();
             if (all.Any(p => p == null || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name)
                 || string.IsNullOrWhiteSpace(p.AppearanceSeed) || string.IsNullOrWhiteSpace(p.Biography) || p.Age < 19 || p.Age > 30
+                || (!string.IsNullOrEmpty(p.PreviousName) && (p.PreviousName == p.Name
+                    || !p.Biography.StartsWith(p.Name + " ", StringComparison.Ordinal)))
                 || p.BodyKey == null || p.BodyKey.Length != 128 || p.BodyKey.Any(c => !Uri.IsHexDigit(c))
                 || double.IsNaN(p.BodyWeight) || double.IsInfinity(p.BodyWeight) || p.BodyWeight < 0 || p.BodyWeight > 1
                 || double.IsNaN(p.BodyBuild) || double.IsInfinity(p.BodyBuild) || p.BodyBuild < 0 || p.BodyBuild > 1

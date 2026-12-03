@@ -265,10 +265,10 @@ namespace ReignBetaServer
                     if(!new double[]{0,4,6,10,24,25,40}.Contains(ReadDouble(input,"damagePercent",10)))return null;
                 }
                 if (mode != "passive_world" || ReadString(run, "mode", "") != "passive_world"
-                    || !new[] { "snapshot", "npc_caravan_probe", "household_stipend_probe", "recruitment", "production_probe", "relief_probe", "funding_probe", "market_food_probe", "household_probe", "raid_food_probe", "raid_partial_setup", "raid_setup", "readiness_probe", "replacement_setup", "funding_trace", "civilian_crew_probe", "ship_funding_probe", "cohort_control", "save_prepare", "save_verify" }.Contains(profile)
+                    || !new[] { "snapshot", "market_opinion_probe", "npc_caravan_probe", "household_stipend_probe", "recruitment", "production_probe", "relief_probe", "funding_probe", "market_food_probe", "household_probe", "raid_food_probe", "raid_partial_setup", "raid_setup", "readiness_probe", "replacement_setup", "funding_trace", "civilian_crew_probe", "ship_funding_probe", "cohort_control", "save_prepare", "save_verify" }.Contains(profile)
                     || string.IsNullOrWhiteSpace(ReadString(input, "campaignTestRunId", ""))
                     || string.IsNullOrWhiteSpace(ReadString(input, "expectedSaveName", ""))
-                    || ((profile is "npc_caravan_probe" or "household_stipend_probe")
+                    || ((profile is "market_opinion_probe" or "npc_caravan_probe" or "household_stipend_probe")
                         && (string.IsNullOrWhiteSpace(ReadString(input, "partyId", ""))
                             || string.IsNullOrWhiteSpace(ReadString(input, "settlementId", ""))
                             || !string.IsNullOrEmpty(ReadString(input, "source", ""))))

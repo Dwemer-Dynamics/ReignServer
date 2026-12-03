@@ -11,7 +11,8 @@ namespace ReignBetaServer
 {
     internal static partial class WorldSimulationService
     {
-        private static Dictionary<string, object> BuildWorldTestPipeline(ReignDbConnection connection, string campaignId, string timelineId, double latestDay, Dictionary<string, object> nativePayload)
+        private static Dictionary<string, object> BuildWorldTestPipeline(ReignDbConnection connection, string campaignId,
+            string timelineId, double latestDay, Dictionary<string, object> nativePayload, bool witnessedPolicy, double rumorEvidenceDay)
         {
             EnsureWorldHistorySchema(connection);
             List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId);
@@ -56,6 +57,11 @@ namespace ReignBetaServer
                     ["campaignId"] = campaignId, ["timelineId"] = timelineId,
                     ["resumeWorkers"] = false
                 });
+            if (witnessedPolicy)
+            {
+                initializationSocial.Remove("rumorsCreated");
+                initializationSocial.Remove("reputationsCreated");
+            }
             int compactionBacklog = ReadInt(storage, "compactionBacklog", 0);
             string status = failed > 0 || !string.IsNullOrWhiteSpace(relationshipMbtiError)
                 || ReadBool(nativePayload, "timelineRegression", false) ? "error"
@@ -114,9 +120,9 @@ namespace ReignBetaServer
                 {
                     ["native"] = latestDay,
                     ["relationships"] = relationshipDay,
-                    ["rumors"] = Math.Max(
-                        ReadDouble(WorldSimulationStore.SelectRumorOccurrences2(connection).FirstOrDefault(), "day", -1d),
-                        ReadDouble(WorldSimulationStore.SelectWorldHistoryEvents22(connection, new Dictionary<string, object> { ["timeline"] = timelineId }).FirstOrDefault(), "day", -1d)),
+                    ["rumors"] = witnessedPolicy ? rumorEvidenceDay : Math.Max(rumorEvidenceDay,
+                        ReadDouble(WorldSimulationStore.SelectWorldHistoryEvents22(connection,
+                            new Dictionary<string, object> { ["timeline"] = timelineId }).FirstOrDefault(), "day", -1d)),
                     ["rebellions"] = LatestNativeArray(connection, campaignId, timelineId, "rebellions", "weeklyRolls").Select(x => ReadDouble(x, "rolledDay", -1d)).DefaultIfEmpty(-1d).Max()
                 },
                 ["anomalies"] = anomalies
@@ -189,17 +195,25 @@ namespace ReignBetaServer
                 }
                 else if (key == "rumors")
                 {
-                    compact["rumorCount"] = ReadInt(source, "rumorCount", 0);
-                    compact["sourceOutcomeCount"] = ReadInt(source, "sourceOutcomeCount", 0);
-                    compact["processedSourceOutcomes"] = ReadInt(source, "processedSourceOutcomes", 0);
-                    compact["pendingSourceOutcomes"] = ReadInt(source, "pendingSourceOutcomes", 0);
-                    compact["failedSourceOutcomes"] = ReadInt(source, "failedSourceOutcomes", 0);
-                    compact["eligibleHooks"] = ReadInt(source, "eligibleHooks", 0);
-                    compact["exposureAttempts"] = ReadInt(source, "exposureAttempts", 0);
-                    compact["exposurePassed"] = ReadInt(source, "exposurePassed", 0);
-                    compact["exposureFailed"] = ReadInt(source, "exposureFailed", 0);
-                    compact["occurrencesCreated"] = ReadInt(source, "occurrencesCreated", 0);
-                    compact["promotionPassed"] = ReadInt(source, "promotionPassed", 0);
+                    string policy = ReadString(source, "policy", "legacy");
+                    compact["policy"] = policy;
+                    if (policy == "witnessed")
+                    {
+                        var evidence = ReadDictionary(source, "witnessed");
+                        var court = ReadDictionary(evidence, "court");
+                        compact["incidents"] = ReadInt(evidence, "incidents", 0);
+                        compact["learned"] = ReadInt(evidence, "learned", 0);
+                        compact["applied"] = ReadInt(evidence, "applied", 0);
+                        compact["weeklyRolls"] = ReadInt(court, "weekly_rolls", 0);
+                        compact["attentionRolls"] = ReadInt(court, "attention_rolls", 0);
+                    }
+                    else
+                    {
+                        foreach (string metric in new[] { "rumorCount", "sourceOutcomeCount", "processedSourceOutcomes",
+                            "pendingSourceOutcomes", "failedSourceOutcomes", "eligibleHooks", "exposureAttempts",
+                            "exposurePassed", "exposureFailed", "occurrencesCreated", "promotionPassed" })
+                            compact[metric] = ReadInt(source, metric, 0);
+                    }
                 }
                 else if (key == "rebellions")
                 {
@@ -427,7 +441,7 @@ namespace ReignBetaServer
         }
 
         internal static double LatestKnownWorldDay(ReignDbConnection connection,
-            string campaignId, string timelineId)
+            string campaignId, string timelineId, double? rumorEvidenceDay = null)
         {
             string relationshipKey = "mbti_relationship_last_processed_day:"
                 + timelineId;
@@ -441,10 +455,8 @@ namespace ReignBetaServer
                 {
                     ["campaign"] = campaignId, ["timeline"] = timelineId
                 }).FirstOrDefault(), "day", -1d);
-            double rumor = ReadDouble(WorldSimulationStore.SelectRumorOccurrences3(connection, new Dictionary<string, object>
-                {
-                    ["campaign"] = campaignId, ["timeline"] = timelineId
-                }).FirstOrDefault(), "day", -1d);
+            double rumor = rumorEvidenceDay ?? ReadWorldTestRumorEvidenceDay(
+                connection, campaignId, timelineId, WorldTestRumorPolicy(connection, timelineId));
             double rollup = ReadDouble(WorldSimulationStore.SelectWorldTestDailyRollups(connection, new Dictionary<string, object>
                 {
                     ["campaign"] = campaignId, ["timeline"] = timelineId
@@ -761,6 +773,7 @@ namespace ReignBetaServer
             try
             {
                 results.AddRange(RelationshipsService.RunWorldRelationshipModelSelfTests());
+                VerifySocialEventPlayerGainTimeline(add);
                 Dictionary<string, object> missingOverview = WorldTestOverviewApi(new Dictionary<string, string>
                 {
                     ["campaignId"] = "default", ["timelineId"] = "main"
@@ -1149,16 +1162,61 @@ namespace ReignBetaServer
                     ReputationService.EnsureRumorSchema(observedConnection);
                     WorldSimulationStore.UpsertRumorOccurrences(observedConnection, new Dictionary<string, object> { ["campaign"] = observedCampaign });
                     WorldSimulationStore.UpsertRumorSubjectTags(observedConnection);
+                    WorldSimulationStore.InsertWorldTestRumorScopeControls(observedConnection, observedCampaign);
                 }
-                Dictionary<string, object> receiptDetails = WorldTestDetailsApi(new Dictionary<string, string>
+                var rumorRequest = new Dictionary<string, string>
                 {
                     ["campaignId"] = observedCampaign, ["timelineId"] = "main",
+                    ["subsystem"] = "rumors"
+                };
+                var legacyRumors = WorldTestDetailsApi(rumorRequest);
+                var legacyOverview = BuildWorldTestOverviewUncached(observedCampaign, "main", 0, 100, 50);
+                add("legacy_rumor_scope_before_limit",
+                    ReadString(legacyRumors, "policy", "") == "legacy" && !ReadBool(legacyRumors, "historical", true)
+                    && ReadInt(legacyRumors, "total", 0) == 1
+                    && ReadString(ReadDictionaryList(legacyRumors, "rows").SingleOrDefault(), "occurrence_id", "") == "rumor_inspector_fixture"
+                    && ReadInt(ReadDictionary(legacyOverview, "rumors"), "rumorCount", 0) == 1,
+                    "Foreign campaigns and discarded timelines cannot crowd out the selected legacy occurrence before LIMIT.");
+                var receiptRequest = new Dictionary<string, string>(rumorRequest)
+                {
                     ["subsystem"] = "rumor subjects", ["search"] = "rumor_inspector_fixture"
-                });
+                };
+                var receiptDetails = WorldTestDetailsApi(receiptRequest);
                 List<object> receiptRows = CharactersService.ReadObjectList(receiptDetails, "rows");
                 add("rumor_subject_drilldown", receiptRows.Count == 1
                     && ReadString(receiptRows[0] as Dictionary<string, object>, "subject_id", "") == "npc_observer",
                     "The read-only social inspector can load character-owned subject tags for one selected occurrence.");
+                bool CrossScopeSubjectHidden(string occurrence)
+                {
+                    receiptRequest["search"] = occurrence;
+                    return ReadInt(WorldTestDetailsApi(receiptRequest), "total", -1) == 0;
+                }
+                add("legacy_rumor_subject_scope", CrossScopeSubjectHidden("rumor_archive_wrong_1")
+                    && CrossScopeSubjectHidden("rumor_archive_wrong_2"),
+                    "An exact occurrence ID cannot retrieve a foreign campaign or discarded timeline's subject tags.");
+                using (ReignDbConnection observedConnection = ReignDatabase.OpenCampaignConnection(observedCampaign))
+                {
+                    ReputationStore.RecordWitnessPolicyActivation(observedConnection, "main", "world_test_archive_fixture");
+                    long sequence = ReputationStore.NextWitnessSequence(observedConnection, new() { ["timeline"] = "main" });
+                    RelationshipsStore.RecordNativePlayerAward(observedConnection, new()
+                    {
+                        ["timeline"] = "main", ["seq"] = sequence, ["event"] = "world_test_meeting_fixture",
+                        ["observer"] = "npc_observer", ["player"] = "main_hero", ["time"] = 8.25d,
+                        ["before"] = 0, ["after"] = 2, ["requested"] = 2, ["applied"] = 2
+                    });
+                }
+                var currentOverview = BuildWorldTestOverviewUncached(observedCampaign, "main", 0, 100, 50);
+                var currentRumors = ReadDictionary(currentOverview, "rumors");
+                var currentCompact = ReadDictionary(CompactWorldTestRollup(currentOverview), "rumors");
+                var archivedRumors = WorldTestDetailsApi(rumorRequest);
+                add("witnessed_rumors_archive_only",
+                    ReadString(currentRumors, "policy", "") == "witnessed" && !currentRumors.ContainsKey("rumorCount")
+                    && ReadString(currentRumors, "status", "") == "healthy" && ReadDouble(currentRumors, "latestSuccessfulDay", -1) == 8.25d
+                    && ReadDouble(ReadDictionary(currentOverview, "clocks"), "rumorDay", -1) == 8.25d
+                    && ReadString(currentCompact, "policy", "") == "witnessed" && !currentCompact.ContainsKey("rumorCount")
+                    && ReadString(archivedRumors, "policy", "") == "witnessed" && ReadBool(archivedRumors, "historical", false)
+                    && ReadInt(archivedRumors, "total", 0) == 1,
+                    "The current meeting sets the witnessed clock while retained proximity rows appear only in explicit history.");
                 observedHeartbeat["campaignId"] = legacyObservedCampaign;
                 observedHeartbeat["campaignLabel"] = "Legacy observed fixture";
                 WorldTestHeartbeatApi(observedHeartbeat);
@@ -1215,6 +1273,60 @@ namespace ReignBetaServer
                 PersistenceService.TryDeleteDirectory(isolatedCampaignsRoot);
             }
             return results;
+        }
+
+        private static void VerifySocialEventPlayerGainTimeline(Action<string, bool, string> add)
+        {
+            const string timeline = "recovered_branch", observer = "event_guest", player = "event_player";
+            string campaign = "wt_social_gain_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                WorldHistoryOpenTimelineApi(TestDict("campaignId", campaign, "timelineId", timeline));
+                using (var connection = ReignDatabase.OpenCampaignConnection(campaign))
+                using (var transaction = connection.BeginTransaction())
+                {
+                    RelationshipsService.BudgetAcceptedDirectGain(connection, timeline, observer, player,
+                        "court_ruling", "earlier_gain", 42.1, 9, confirmedPlayerId: player);
+                    RelationshipsService.BudgetAcceptedDirectGain(connection, "main", observer, player,
+                        "court_ruling", "other_branch_gain", 42.1, 3, confirmedPlayerId: player);
+                    transaction.Commit();
+                }
+
+                Dictionary<string, object> Turn(string turn, double day, int nativeRelation) =>
+                    SocialEventTurnWithResponder(TestDict("campaignId", campaign, "timelineId", timeline,
+                        "eventId", "court_dance", "turnId", turn, "playerHeroStringId", player,
+                        "playerText", "Thank you for the dance.", "worldDay", day, "activeHeroIds", new[] { observer },
+                        "attendees", new[] { TestDict("heroStringId", observer, "name", "Event Guest") },
+                        "participantRequests", new[] { TestDict("speakerHeroStringId", observer) },
+                        "relationshipPairs", new[] { TestDict("subjectId", observer, "targetId", player, "nativeRelation", nativeRelation) }),
+                        _ => TestDict("ok", true, "reply", "Thank you as well.", "relationshipAssessments", new[] {
+                            TestDict("observerHeroStringId", observer, "targetHeroStringId", player,
+                                "valence", "positive", "actKind", "routine_conversation", "severityTier", "routine") }));
+
+                var allowed = Turn("dance_first", 42.2, 0);
+                var clipped = Turn("dance_second", 42.3, 1);
+                var replay = Turn("dance_second", 42.3, 1);
+                using var diagnosticDb = ReignDatabase.OpenCampaignConnection(campaign);
+                var budget = RelationshipsService.ReadWorldTestPlayerRelationshipGains(diagnosticDb, timeline, 42.3);
+                var socialRows = ReadDictionaryList(budget, "recent")
+                    .Where(row => ReadString(row, "source", "") == "social_event").Reverse().ToList();
+                var main = RelationshipsService.ReadWorldTestPlayerRelationshipGains(diagnosticDb, "main", 42.3);
+                add("social_event_player_gains_use_the_active_timeline",
+                    ReadBool(allowed, "completedExchange", false)
+                    && ReadDictionaryList(allowed, "relationshipReceipts").Select(row => ReadInt(row, "nativeRelationDelta", 0)).SequenceEqual(new[] { 1 })
+                    && ReadBool(clipped, "completedExchange", false) && ReadDictionaryList(clipped, "relationshipReceipts").Count == 0
+                    && ReadBool(replay, "idempotent", false) && ReadDictionaryList(replay, "relationshipReceipts").Count == 0
+                    && ReadInt(budget, "decisions", 0) == 3 && ReadInt(budget, "reduced", 0) == 1
+                    && socialRows.All(row => ReadString(row, "timeline_id", "") == timeline && ReadInt(row, "requested_gain", 0) == 1)
+                    && socialRows.Select(row => ReadInt(row, "applied_gain", -1)).SequenceEqual(new[] { 1, 0 })
+                    && ReadInt(main, "decisions", 0) == 1,
+                    "Two group turns share the branch's earlier nine-point gain. World Test records the awarded point and the clipped point once, separately from main.");
+            }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
+            }
         }
 #endif
     }

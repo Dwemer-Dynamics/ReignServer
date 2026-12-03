@@ -6,6 +6,14 @@ namespace ReignBetaServer
     /// <summary>The Spymaster module's SQL statements used only by its self-tests (verification build only); every statement runs through <see cref="ReignDatabase"/>.</summary>
     internal static partial class SpymasterSelfTestStore
     {
+        internal static void SeedWitnessOffice(ReignDbConnection c,string campaign,string timeline) =>
+            ReignDatabase.ExecuteSql(c,@"INSERT INTO identity_roster(hero_id,is_alive,is_adult,is_lord,is_player,is_ruler,kingdom_id,clan_id)
+VALUES('ruler',1,1,1,1,1,'realm','crown'),('spy',1,1,1,0,0,'realm','agents'),('contact',1,1,1,0,0,'realm','agents'),
+ ('recipient',1,1,1,0,0,'realm','agents'),('target',1,1,1,0,0,'realm','target_house');
+INSERT INTO court_office_history(assignment_id,campaign_id,timeline_id,office,hero_id,assigned_day,created_ts,updated_ts)
+VALUES('office',$campaign,$timeline,'spymaster','spy',0,0,0);",
+                new(){["campaign"]=campaign,["timeline"]=timeline});
+
         internal static int ReadMitigationFixtureValue(ReignDbConnection connection, string occurrence)
         {
             var parameters = new Dictionary<string, object> { ["occurrence"] = occurrence };

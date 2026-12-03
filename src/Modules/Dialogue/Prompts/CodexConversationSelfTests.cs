@@ -130,6 +130,7 @@ namespace ReignBetaServer
             var rescue = CodexConversationSchemas.Select(CodexConversationContractKind.Individual, actual, defaults,
                 TestDict("rescueOpening", true, "rescueContext", TestDict("eventId", "native_rescue", "kind", "battle_rescue")));
             bool rescueAllowed = CheckStrictSchema(rescue.Schema, out _)
+                && Json.Serialize(ReadDictionary(rescue.Schema, "properties")).Contains(Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind)
                 && ReadDictionary(rescue.Schema, "properties").ContainsKey("rescueOpeningEvidence");
             return SelfTest(jealousy && followup && rescueAllowed,
                 "strict provider schemas allow required opening proof and leave ordinary follow-ups unchanged",

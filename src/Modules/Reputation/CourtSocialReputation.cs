@@ -311,6 +311,7 @@ namespace ReignBetaServer
             Dictionary<string, object> catalogOverride = null,
             string directProducer = "")
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return false;
             Dictionary<string, object> catalog = catalogOverride
                 ?? ReadActiveSocialCatalog(connection);
             Dictionary<string, object> definition = ReadDictionaryList(catalog, "tags").FirstOrDefault(x =>
@@ -401,6 +402,7 @@ namespace ReignBetaServer
             double worldDay,
             string sourceEventId)
         {
+            if (RelationshipsService.WitnessOpinionsActive(connection,campaignId,timelineId)) return false;
             EnsureCourtSocialReputationSchema(connection);
             Dictionary<string, object> subject = ReputationStore.SelectIdentityRoster(connection, new Dictionary<string, object> { ["id"] = subjectId }).FirstOrDefault();
             bool eligible = subject != null
@@ -683,8 +685,19 @@ namespace ReignBetaServer
                         ["groupIntroductions"] = groupIntroductions,
                         ["reason"] = "completed_speech_before_interruption" };
                 if (!string.IsNullOrWhiteSpace(favoriteId))
-                    ProcessPlayerRulerFavoringExchanges(connection, campaignId, timelineId,
+                {
+                    if (ReputationStore.WitnessPolicyActive(connection, timelineId))
+                    {
+                        var exchanges = turns.Where(row => exchangeIds.Contains(ReadString(row, "exchange_id", "")))
+                            .GroupBy(row => ReadString(row, "exchange_id", ""), StringComparer.Ordinal)
+                            .Select(group => (Id: group.Key, Day: group.Max(row => ReadDouble(row, "world_day", worldDay))))
+                            .OrderBy(x => x.Day).ToList();
+                        var attention = RecordPlayerRulerAttention(connection, campaignId, timelineId, playerId, favoriteId, exchanges);
+                        if (attention != null) results.Add(attention);
+                    }
+                    else ProcessPlayerRulerFavoringExchanges(connection, campaignId, timelineId,
                         sessionId, playerId, favoriteId, exchangeIds, contactDay, results);
+                }
                 ProcessValidatedConversationSocialSignals(connection, campaignId, timelineId, session, turns, worldDay, results);
             }
             if (!campaignId.StartsWith("__", StringComparison.Ordinal))
