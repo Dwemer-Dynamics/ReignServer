@@ -592,6 +592,7 @@ namespace ReignBetaServer
             Dictionary<string, object> evaluation = RelationshipsService.ConversationRelationshipEvaluateApi(new Dictionary<string, object>
             {
                 ["campaignId"] = campaignId, ["exchangeId"] = turnId, ["mode"] = "social_event",
+                ["timelineId"] = ReadString(payload, "timelineId", ""),
                 ["playerHeroStringId"] = playerId, ["worldDay"] = ReadDouble(payload, "worldDay", 0d),
                 ["participants"] = DialogueService.MergeStringLists(activeIds, new[] { playerId }), ["assessments"] = assessments,
                 ["relationshipPairs"] = ReadDictionaryList(payload, "relationshipPairs"),

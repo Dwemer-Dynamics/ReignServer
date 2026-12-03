@@ -94,6 +94,33 @@ namespace ReignBetaServer
                 Require(!TavernHouseRules.ValidateQuote(overflow, out _), "Payment total overflow was accepted.");
                 return true;
             });
+            Check("authored_rename_is_bound_to_original_identity", () =>
+            {
+                var authored = new TavernHouseCastPerson { Id = "original", Name = "Bahira al-Attar",
+                    PreviousName = "Bahira al-Darin", Biography = "Bahira al-Attar grew up in Quyaz." };
+                var person = new TavernHousePerson { Id = authored.Id, CastId = authored.Id, HeroId = "native-id",
+                    Name = authored.PreviousName, Biography = "A player-authored biography.", Initialized = true };
+                bool Eligible(string heroName) => TavernHouseRules.TryGetAuthoredRename(person, authored, heroName, out _);
+                Require(TavernHouseRules.TryGetAuthoredRename(person, authored, person.Name, out string previousBiography)
+                    && previousBiography == "Bahira al-Darin grew up in Quyaz.", "An exact legacy worker did not resolve its authored biography.");
+                Require(!Eligible("A player-chosen name"), "A customized native name was eligible for replacement.");
+                person.Generation = 1;
+                Require(!Eligible(person.Name), "A replacement worker was eligible for the authored rename.");
+                person.Generation = 0;
+                person.Id = "other";
+                Require(!Eligible(person.Name), "A mismatched identity was eligible for the authored rename.");
+                person.Id = authored.Id;
+                person.Recruited = true;
+                Require(!Eligible(person.Name), "An established companion was eligible for the tavern rename.");
+                person.Recruited = false;
+                person.PortraitCacheName = person.Name;
+                person.Name = authored.Name;
+                person = Json.Deserialize<TavernHousePerson>(Json.Serialize(person));
+                Require(!Eligible(person.Name) && person.HeroId == "native-id" && person.CastId == authored.Id
+                    && person.PortraitCacheName == authored.PreviousName && person.Biography == "A player-authored biography.",
+                    "Reload lost the portrait key, changed personal data or repeated the rename.");
+                return true;
+            });
             Check("receipt_scope_and_immutability", () =>
             {
                 var quote = Quote(2, 15);

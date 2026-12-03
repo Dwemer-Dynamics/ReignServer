@@ -600,7 +600,10 @@ namespace ReignBetaServer
                 stateUpdates.Clear();
             }
             List<Dictionary<string, object>> suggestedActions = npcOpening || parsed == null ? new List<Dictionary<string, object>>() : ActionPipelineService.NormalizeSuggestedActions(parsed.ContainsKey("suggestedActions") ? parsed["suggestedActions"] : null, compactActionCatalog);
-            DialogueService.CaptureStructuredActionDecision(payload, parsed);
+            bool canRecoverGoldGift = privateGovernmentChannel && !npcOpening && !delimitedSpeechOnly && !agencyVisibleFailure
+                && !isTestDirective && !governmentCertificationMemoryIsolation && !actionAcceptanceCooperation && !recallOnlyTurn
+                && ReadString(payload, "conversationMode", "") == "in_person";
+            DialogueService.CaptureStructuredActionDecision(payload, parsed, canRecoverGoldGift ? priorLines : null, reply);
             List<Dictionary<string, object>> identityIntroductionResults = new List<Dictionary<string, object>>();
             OperationsService.WriteAudit(campaignId, correlationId, "server", "dialogue", "model.parsed", heroId, "", "", parsed == null ? "warning" : "completed", phaseTimer.ElapsedMilliseconds, parsed == null ? "Model response was not valid JSON; visible reply fallback was used." : "Dialogue model JSON parsed.", new Dictionary<string, object>
             {

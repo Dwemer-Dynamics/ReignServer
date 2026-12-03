@@ -773,6 +773,7 @@ namespace ReignBetaServer
             try
             {
                 results.AddRange(RelationshipsService.RunWorldRelationshipModelSelfTests());
+                VerifySocialEventPlayerGainTimeline(add);
                 Dictionary<string, object> missingOverview = WorldTestOverviewApi(new Dictionary<string, string>
                 {
                     ["campaignId"] = "default", ["timelineId"] = "main"
@@ -1272,6 +1273,60 @@ namespace ReignBetaServer
                 PersistenceService.TryDeleteDirectory(isolatedCampaignsRoot);
             }
             return results;
+        }
+
+        private static void VerifySocialEventPlayerGainTimeline(Action<string, bool, string> add)
+        {
+            const string timeline = "recovered_branch", observer = "event_guest", player = "event_player";
+            string campaign = "wt_social_gain_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                WorldHistoryOpenTimelineApi(TestDict("campaignId", campaign, "timelineId", timeline));
+                using (var connection = ReignDatabase.OpenCampaignConnection(campaign))
+                using (var transaction = connection.BeginTransaction())
+                {
+                    RelationshipsService.BudgetAcceptedDirectGain(connection, timeline, observer, player,
+                        "court_ruling", "earlier_gain", 42.1, 9, confirmedPlayerId: player);
+                    RelationshipsService.BudgetAcceptedDirectGain(connection, "main", observer, player,
+                        "court_ruling", "other_branch_gain", 42.1, 3, confirmedPlayerId: player);
+                    transaction.Commit();
+                }
+
+                Dictionary<string, object> Turn(string turn, double day, int nativeRelation) =>
+                    SocialEventTurnWithResponder(TestDict("campaignId", campaign, "timelineId", timeline,
+                        "eventId", "court_dance", "turnId", turn, "playerHeroStringId", player,
+                        "playerText", "Thank you for the dance.", "worldDay", day, "activeHeroIds", new[] { observer },
+                        "attendees", new[] { TestDict("heroStringId", observer, "name", "Event Guest") },
+                        "participantRequests", new[] { TestDict("speakerHeroStringId", observer) },
+                        "relationshipPairs", new[] { TestDict("subjectId", observer, "targetId", player, "nativeRelation", nativeRelation) }),
+                        _ => TestDict("ok", true, "reply", "Thank you as well.", "relationshipAssessments", new[] {
+                            TestDict("observerHeroStringId", observer, "targetHeroStringId", player,
+                                "valence", "positive", "actKind", "routine_conversation", "severityTier", "routine") }));
+
+                var allowed = Turn("dance_first", 42.2, 0);
+                var clipped = Turn("dance_second", 42.3, 1);
+                var replay = Turn("dance_second", 42.3, 1);
+                using var diagnosticDb = ReignDatabase.OpenCampaignConnection(campaign);
+                var budget = RelationshipsService.ReadWorldTestPlayerRelationshipGains(diagnosticDb, timeline, 42.3);
+                var socialRows = ReadDictionaryList(budget, "recent")
+                    .Where(row => ReadString(row, "source", "") == "social_event").Reverse().ToList();
+                var main = RelationshipsService.ReadWorldTestPlayerRelationshipGains(diagnosticDb, "main", 42.3);
+                add("social_event_player_gains_use_the_active_timeline",
+                    ReadBool(allowed, "completedExchange", false)
+                    && ReadDictionaryList(allowed, "relationshipReceipts").Select(row => ReadInt(row, "nativeRelationDelta", 0)).SequenceEqual(new[] { 1 })
+                    && ReadBool(clipped, "completedExchange", false) && ReadDictionaryList(clipped, "relationshipReceipts").Count == 0
+                    && ReadBool(replay, "idempotent", false) && ReadDictionaryList(replay, "relationshipReceipts").Count == 0
+                    && ReadInt(budget, "decisions", 0) == 3 && ReadInt(budget, "reduced", 0) == 1
+                    && socialRows.All(row => ReadString(row, "timeline_id", "") == timeline && ReadInt(row, "requested_gain", 0) == 1)
+                    && socialRows.Select(row => ReadInt(row, "applied_gain", -1)).SequenceEqual(new[] { 1, 0 })
+                    && ReadInt(main, "decisions", 0) == 1,
+                    "Two group turns share the branch's earlier nine-point gain. World Test records the awarded point and the clipped point once, separately from main.");
+            }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
+            }
         }
 #endif
     }

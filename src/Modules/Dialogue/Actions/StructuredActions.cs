@@ -142,6 +142,7 @@ namespace ReignBetaServer
             + "Supply ALL terms. Defaults: dueDay=0, durationDays=0, installments=1, intervalDays=0, conditionKind=\"\", conditionTargetId=\"\". "
             + "A counteroffer is a definite offer you are willing to honor if the player accepts its complete typed terms. It must actually change the pending package. Never repeat the unchanged clauses while adding a price or further demands only in speech. "
             + "A requested payment requires a separate give.gold clause: the payer is actorId, the payee is recipientId, and arguments contains {key:\"quantity\",value:\"the exact denar amount\"}; never use terms.gold for give.gold. Retain the reciprocal service clauses too. "
+            + "Treat a voluntary denar gift as a give.gold offer from you to the player, even if the player never asked for it. Honor a stated gift amount or share. For a vague portion, offer one quarter of the stated payout, rounded down to whole denars. If only a successful wager's stake was stated, it can size a voluntary gift without implying those were the winnings. If neither amount is established, name a specific affordable gift or leave the amount open. Describe the coins as offered until a successful native receipt confirms the transfer. "
             + "If you still require explanations, proof, undefined assurances or an unsupported condition, use none or reject while negotiating; do not publish a binding counter/proposal. Principled unconditional free support may accept the exact pending offer. "
             + "Use only registered action/argument keys and exact known entity/asset IDs. Arguments are key/value arrays, never objects. Do not emit native storage fields Id/Timing/DisplayText, prose displayText, consent flags, scripts or freeform conditions. "
             + "Never force player travel. Use supplied appraisal bounds for requested payments; missing assets in bounded discovery are unknown, not absent. Ask for details instead of inventing IDs or prices. Retain all attached terms, including multi-asset exchanges. "
@@ -512,7 +513,8 @@ namespace ReignBetaServer
             return true;
         }
 
-        internal static void CaptureStructuredActionDecision(Dictionary<string, object> payload, Dictionary<string, object> parsed)
+        internal static void CaptureStructuredActionDecision(Dictionary<string, object> payload, Dictionary<string, object> parsed,
+            IReadOnlyList<Dictionary<string, object>> giftShareHistory = null, string giftReply = "")
         {
             if (!UsesStructuredActions(payload)) return;
             var context = ReadDictionary(payload, "structuredActionContext") ?? new Dictionary<string, object>();
@@ -537,6 +539,17 @@ namespace ReignBetaServer
                 bool exactEcho = CanonicalizeExactUnchangedTermEcho(offered, decision, raw, player, npc, conversation, day);
                 var errors = ActionNegotiation.ValidateDecision(offered, decision, player, npc, conversation, day);
                 if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
+                if (offered == null && decision.Kind == "none")
+                {
+                    var gift = ResolveNpcGoldGiftShare(payload, parsed, context, giftReply, giftShareHistory);
+                    if (gift != null)
+                    {
+                        errors = ActionNegotiation.ValidateDecision(null, gift, player, npc, conversation, day);
+                        if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
+                        decision = gift;
+                        output["giftShareFallbackApplied"] = true;
+                    }
+                }
                 var consentIssues = StructuredActionAcceptanceContradictions(parsed, payload);
                 if (consentIssues.Count > 0) throw new InvalidOperationException(ReadString(consentIssues[0], "detail", "Unresolved action consent."));
                 CharactersService.ValidateTavernActionDecision(offered, decision, player, npc, conversation, day);
