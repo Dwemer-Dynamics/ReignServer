@@ -137,7 +137,7 @@ namespace Reign.Core.Contracts.Actions
                 {
                     var proposal = CreateProposal(offered, decision, playerId, npcId, conversationId, now);
                     errors.AddRange(AgreementRules.Validate(proposal, ReignActionCatalog.Find, now));
-                    if (decision.Kind == "counter" && offered != null && RepeatsOfferedTerms(offered, proposal))
+                    if (decision.Kind == "counter" && offered != null && SameExecutableClauses(offered, proposal))
                         errors.Add("A counteroffer must change the offered terms. Include every requested payment or supported condition; use none while still negotiating, or accept only for unconditional consent to the exact offer.");
                 }
                 catch (ArgumentException ex) { errors.Add(ex.Message); }
@@ -145,7 +145,20 @@ namespace Reign.Core.Contracts.Actions
             return errors.Distinct().ToList();
         }
 
-        private static bool RepeatsOfferedTerms(ActionAgreement offered, ActionAgreement proposal)
+        public static bool IsPendingNpcOffer(ActionAgreement offer, string playerId, string npcId,
+            string conversationId, AgreementChannel channel, double now) =>
+            offer.Origin == ActionOrigin.Conversation && offer.State == AgreementState.Counteroffered
+            && offer.PlayerId == playerId && offer.NpcId == npcId && offer.ProposerId == npcId
+            && offer.ConversationId == conversationId && offer.Channel == channel
+            && !string.IsNullOrEmpty(offer.NpcAcceptedHash) && string.IsNullOrEmpty(offer.PlayerAcceptedHash)
+            && (offer.ExpiresDay == 0 || offer.ExpiresDay >= now);
+
+        public static bool RepeatsPendingNpcOffer(ActionAgreement pending, ActionAgreement candidate, double now) =>
+            IsPendingNpcOffer(pending, candidate.PlayerId, candidate.NpcId, candidate.ConversationId, candidate.Channel, now)
+            && pending.AdvancePayment == candidate.AdvancePayment && SameExecutableClauses(pending, candidate)
+            && pending.NpcAcceptedHash == pending.TermsHash();
+
+        private static bool SameExecutableClauses(ActionAgreement offered, ActionAgreement proposal)
         {
             if (offered.Clauses.Count != proposal.Clauses.Count) return false;
             for (int index = 0; index < offered.Clauses.Count; index++)

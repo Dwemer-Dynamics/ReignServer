@@ -250,8 +250,14 @@ AND ($observer='' OR EXISTS (SELECT 1 FROM witness_knowledge k JOIN visible s ON
 ORDER BY i.world_time DESC,i.incident_no DESC LIMIT $limit OFFSET $offset;", p);
         }
 
-        internal static List<Dictionary<string, object>> WitnessIncidentReceipts(ReignDbConnection c, Dictionary<string, object> p) =>
-            ReignDatabase.QuerySql(c, WitnessScope + WitnessDeliveryReceipts + @", events(kind,person,day,owner,seq,payload) AS (
+        internal static List<Dictionary<string, object>> WitnessIncidentReceipts(ReignDbConnection c, Dictionary<string, object> p)
+        {
+            string ordinarySources = WorldSimulationService.TableExists(c, "witness_group_origins") ? @"
+UNION ALL SELECT 'ordinary_witness_source','',world_time,timeline_id,seq,payload_json::jsonb
+ FROM witness_group_origins WHERE incident_no=$incident
+UNION ALL SELECT 'ordinary_witness_routes','',world_time,timeline_id,seq,jsonb_build_object('routes',routes_json::jsonb)
+ FROM witness_group_dispatches WHERE incident_no=$incident" : "";
+            return ReignDatabase.QuerySql(c, WitnessScope + WitnessDeliveryReceipts + @", events(kind,person,day,owner,seq,payload) AS (
 SELECT 'version','',world_time,timeline_id,seq,to_jsonb(z) FROM witness_versions z WHERE incident_no=$incident
 UNION ALL SELECT 'knowledge',observer_id,world_time,timeline_id,seq,to_jsonb(k) FROM witness_knowledge k WHERE incident_no=$incident
 UNION ALL SELECT 'reaction',observer_id,world_time,timeline_id,seq,to_jsonb(r) FROM witness_reactions r WHERE incident_no=$incident
@@ -264,12 +270,14 @@ UNION ALL SELECT 'spymaster_discovery',d.contact_id,d.world_time,d.timeline_id,d
 UNION ALL SELECT 'confirmation_roll',d.recipient_id,a.world_time,a.timeline_id,a.seq,to_jsonb(a)
  FROM witness_confirmation_attempts a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident
 UNION ALL SELECT 'confirmation_result',d.recipient_id,a.world_time,a.timeline_id,a.seq,to_jsonb(a)
- FROM witness_confirmation_results a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident)
+ FROM witness_confirmation_results a JOIN witness_delivery_intents d USING(intent_id) WHERE d.incident_no=$incident"
+                + ordinarySources + @")
 SELECT kind,person,day,payload::text AS record FROM events e
 JOIN visible v ON v.owner=e.owner AND v.through_seq>=e.seq WHERE e.day BETWEEN $from AND $to
-AND ($observer='' OR e.person=$observer OR kind='version')
+AND ($observer='' OR e.person=$observer OR kind IN ('version','ordinary_witness_source','ordinary_witness_routes'))
 AND ($result='' OR COALESCE(payload->>'status',payload->>'outcome','')=$result)
 ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
+        }
 
         internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p,
             bool forConversation = false)
@@ -278,7 +286,7 @@ ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
 SELECT DISTINCT ON (k.incident_no) k.incident_no,k.version,k.evidence AS learned_evidence,k.route,k.world_time AS learned_day,k.protective_silence FROM witness_knowledge k
 JOIN visible vis ON vis.owner=k.timeline_id AND vis.through_seq>=k.seq
 JOIN witness_incidents source ON source.incident_no=k.incident_no
-WHERE k.observer_id=$observer AND k.world_time<=$to
+ WHERE k.observer_id=$observer AND k.world_time<=$to AND source.source_kind<>'accepted_personal_reaction'
 AND ($subject='' OR source.subject_id=$subject OR source.second_subject=$subject)
 ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), accounts AS (
 SELECT i.incident_no,i.source_kind,i.source_key,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,

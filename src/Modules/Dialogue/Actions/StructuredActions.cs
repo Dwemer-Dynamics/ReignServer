@@ -135,9 +135,10 @@ namespace ReignBetaServer
             + "Acceptance records only your consent: it cannot supply the player's consent, transfer ownership, grant constitutional authority or replace required government votes. "
             + "For a pending proposal, speech and hidden decision must agree: accept, reject, counter with all revised terms, or remain undecided. Never claim fulfillment, custody or payment before a matching successful native receipt. "
             + "The player has already offered the attached exact terms. An accept must be unconditional consent to those terms now: do not ask them to say yes again or add another condition. If you still need that agreement, use none; do not label it accept and do not erase the condition merely to obtain acceptance. "
+            + "Discussing temporary service in speech does not create a native guest agreement. The attached invitation can be its first formal offer. Accept its exact revision with empty clauses if you agree. For new guest terms, a number of days belongs in terms.durationDays with terms.termKind=fixed. An open-ended guest term has no number of days. "
             + "When accepting summon_meeting or change_meeting, naturally state the supplied arrivalDays wait and stayDays after actual arrival. With attendanceMode=solo_camp the summoned person attends alone on that schedule, their owned party stays protected at its original camp throughout the wait and meeting, and they return to it after the final meeting hold. Both participants remain for the agreed full stay after actual arrival. A historical legacy_party agreement retains its supplied party-attendance terms. Do not invent an earlier arrival or claim an arrival already occurred. "
-            + "NPC-ORIGINATED OFFERS: Without a player attachment you may originate or renew a definite actionable offer or request, including one the player invited. Use propose with complete clauses, even while awaiting player acceptance. "
-            + "For propose, proposalId and termsHash must be empty strings and revision must be 0; the game assigns identity and hash. A proposal performs no transfer and grants no player consent. Without an attachment use none only when making no new actionable offer. "
+            + "NPC-ORIGINATED OFFERS: If you are making a definite offer or request that uses a supported action and whose terms you would honor once the player agrees, put those exact terms in kind=propose on this reply. Take the initiative when it fits your motives, including when the player invites it in ordinary speech. For example, if you decide you want to ride with the player as an open-ended guest, say you are offering to join and attach accept_temporary_party_guest with you as actor, the player as recipient, and terms.termKind=open_ended. "
+            + "Use none for ordinary talk, passing ideas, unagreed terms or a question for missing facts. Refer to an equivalent offer the player can already review instead of issuing it again. For a player's attached proposal use accept, reject, none or counter as appropriate. For propose, proposalId and termsHash must be empty strings and revision must be 0. The game assigns proposal identity and hash. The player still reviews the real terms and decides whether to accept. The offer itself executes nothing. "
             + "Counter/propose clauses contain actionId, actorId, recipientId, arguments:[{key,value}], dueDay, durationDays, installments, intervalDays, conditionKind, conditionTargetId. "
             + "Supply ALL terms. Defaults: dueDay=0, durationDays=0, installments=1, intervalDays=0, conditionKind=\"\", conditionTargetId=\"\". "
             + "A counteroffer is a definite offer you are willing to honor if the player accepts its complete typed terms. It must actually change the pending package. Never repeat the unchanged clauses while adding a price or further demands only in speech. "
@@ -165,6 +166,7 @@ namespace ReignBetaServer
             /* The complete protocol lives in StructuredActionFixedPrompt. */
             return receiptAcknowledgment
                 + "ACTION REQUEST AND NATIVE FACTS: " + Json.Serialize(StructuredActionModelFacts(context)) + "\n"
+                + (context.ContainsKey("npcOfferGuide") ? "NPC OFFER GUIDANCE: The npcOfferGuide lists currently feasible examples for this conversation and the action types already awaiting the player's review. Examples do not supply your terms or intent. For asset offers use the eligible appraisals for the actual performer and exact asset or quantity. Other catalog actions still require verified facts.\n" : "")
                 + AgreementPaymentHistoryPrompt(ReadDictionary(context, "fulfilledPaymentHistory"), false)
                 + RequestedPoliticalServiceQuoteCue(context)
                 + RequestedSpouseSeparationCue(context) + CharactersService.TavernVisitActionPrompt();
@@ -223,6 +225,9 @@ namespace ReignBetaServer
             var payments = VerifiedAgreementPaymentHistory(payload);
             if (payments.Count > 0) context["fulfilledPaymentHistory"] = payments;
             else context.Remove("fulfilledPaymentHistory");
+            var offerGuide = ScopedNpcOfferGuide(context);
+            context.Remove("npcOfferGuide");
+            if (offerGuide != null) context["npcOfferGuide"] = offerGuide;
             var appraisals = ReadDictionary(context, "appraisals");
             if (appraisals == null) return context;
             var offerData = ReadDictionary(context, "proposal");
@@ -251,6 +256,38 @@ namespace ReignBetaServer
             appraisals["omittedUnverifiedSettlementRows"] = eligibilityScoped ? 0 : rows.Count(r => ReadString(r, "actionId", "") == "give.settlement");
             context["appraisals"] = appraisals;
             return context;
+        }
+
+        private static Dictionary<string, object> ScopedNpcOfferGuide(Dictionary<string, object> context)
+        {
+            var guide = ReadDictionary(context, "npcOfferGuide");
+            string player = ReadString(context, "playerId", ""), npc = ReadString(context, "npcId", "");
+            if (ReadString(guide, "schema", "") != "reign-npc-offer-guide-v1" || player.Length == 0 || npc.Length == 0
+                || player == npc || !ReadBool(context, "adultParticipant", false)
+                || ReadDictionary(context, "proposal") != null || ReadDictionary(context, "nativeReceipt") != null) return null;
+
+            var opportunities = new List<Dictionary<string, object>>();
+            foreach (var row in ReadDictionaryList(guide, "opportunities").Take(6))
+            {
+                string action = ReadString(row, "actionId", ""), key = ReadString(row, "exampleArgument", ""),
+                    value = ReadString(row, "exampleValue", "");
+                var definition = ReignActionCatalog.Find(action);
+                var parameter = definition?.Parameters.FirstOrDefault(p => p.Key == key && !p.Automatic);
+                if (definition?.ConversationEligible != true || !ReignActionConversationPolicy.Allows(definition, false)
+                    || ReadString(row, "actorId", "") != npc || ReadString(row, "recipientId", "") != player
+                    || parameter == null || value.Length == 0 || value.Length > 24
+                    || (parameter.Choices.Length > 0 ? !parameter.Choices.Contains(value)
+                        : !AgreementRules.IsNumericKind(parameter.Kind) || AgreementRules.ValidateParameterValue(parameter, value) != "")) continue;
+                opportunities.Add(TestDict("actionId", action, "actorId", npc, "recipientId", player,
+                    "exampleArgument", key, "exampleValue", value));
+            }
+
+            var pending = ReadDictionaryList(guide, "pendingActionPackages").Take(4)
+                .Select(row => ReadStringList(row, "actionIds").Take(6)
+                    .Where(id => ReignActionCatalog.Find(id)?.ConversationEligible == true).Distinct().ToArray())
+                .Where(ids => ids.Length > 0).ToArray();
+            return opportunities.Count == 0 && pending.Length == 0 ? null : TestDict("opportunities", opportunities,
+                "pendingActionPackages", pending);
         }
 
         internal static Dictionary<string, object> VerifiedAgreementPaymentHistory(Dictionary<string, object> payload,
@@ -501,7 +538,9 @@ namespace ReignBetaServer
             {
                 var original = offered.Clauses[i]; var echo = echoed.Clauses[i];
                 if (original.ActionId != echo.ActionId || original.ActorId != echo.ActorId || original.RecipientId != echo.RecipientId
-                    || original.Timing != echo.Timing || original.DueDay != echo.DueDay || original.DurationDays != echo.DurationDays
+                    || original.Timing != echo.Timing || original.DueDay != echo.DueDay
+                    || (original.DurationDays != echo.DurationDays
+                        && (decision.Kind != "accept" || !SameFixedGuestDuration(original, echo)))
                     || original.Installments != echo.Installments || original.IntervalDays != echo.IntervalDays
                     || original.ConditionKind != echo.ConditionKind || original.ConditionTargetId != echo.ConditionTargetId
                     || !original.Arguments.OrderBy(a => a.Key, StringComparer.Ordinal)
@@ -512,6 +551,15 @@ namespace ReignBetaServer
             decision.Clauses = new List<ActionProposedTerm>();
             return true;
         }
+
+        private static bool SameFixedGuestDuration(ActionClause offered, ActionClause echo) =>
+            (offered.ActionId == "accept_temporary_party_guest" || offered.ActionId == "renew_temporary_party_guest")
+            && offered.DurationDays == 0 && echo.DurationDays > 0
+            && offered.Arguments.TryGetValue("terms.termKind", out string kind) && kind == "fixed"
+            && offered.Arguments.TryGetValue("terms.durationDays", out string days)
+            && double.TryParse(days, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double duration)
+            && echo.DurationDays == duration;
 
         internal static void CaptureStructuredActionDecision(Dictionary<string, object> payload, Dictionary<string, object> parsed,
             IReadOnlyList<Dictionary<string, object>> giftShareHistory = null, string giftReply = "")

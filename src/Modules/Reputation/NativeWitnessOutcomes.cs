@@ -54,6 +54,52 @@ namespace ReignBetaServer
             id.StartsWith(prefix,StringComparison.Ordinal) && Guid.TryParseExact(id.Substring(prefix.Length),"N",out var guid)
             && guid != Guid.Empty && id == prefix + guid.ToString("N");
 
+        private static WitnessNewsOrigin NativeNews(Dictionary<string, object> packet, string archetype, string source,
+            string subject, string conduct, ref int delta)
+        {
+            if (packet == null || ReadString(packet, "schema", "") != ReignWitnessOutcomeRules.NativeNewsSchema) return null;
+            string kind = ReadString(packet, "kind", ""), eventKey = ReadString(packet, "event", "");
+            string settlement = ReadString(packet, "settlement", ""), realm = ReadString(packet, "realm", ""),
+                clan = ReadString(packet, "clan", "");
+            if (new[] { settlement, realm, clan }.Any(id => id.Length != 0 && !NativeWitnessId(id))) return null;
+            switch (kind)
+            {
+                case "field_battle" when source.StartsWith("combat_v2_", StringComparison.Ordinal)
+                    && (conduct == "field_victory" || conduct == "command_defeat")
+                    && source.Split('|')[0] == eventKey:
+                    long ownCount = ReadLong(packet, "own", -1), opposingCount = ReadLong(packet, "opposition", -1);
+                    bool won = conduct == "field_victory";
+                    if (ownCount is < 0 or > int.MaxValue || opposingCount is < 0 or > int.MaxValue
+                        || !packet.ContainsKey("won") || ReadBool(packet, "won", !won) != won) return null;
+                    int own = (int)ownCount, opposition = (int)opposingCount;
+                    var realms = ReadStringList(packet, "realms");
+                    if (realms.Count > 8 || realms.Any(id => !NativeWitnessId(id))) return null;
+                    double x = ReadDouble(packet, "x", double.NaN), y = ReadDouble(packet, "y", double.NaN);
+                    delta = ReignWitnessOutcomeRules.FieldBattleDelta(own, opposition, won);
+                    bool seed = delta != 0 && (long)own + opposition >= ReignWitnessOutcomeRules.MinimumSoldierNewsFighters
+                        && ReadBool(packet, "survivors", false);
+                    return new(kind, eventKey, settlement, realm, clan, realms.Distinct(StringComparer.Ordinal).ToArray(),
+                        double.IsFinite(x) ? x : null, double.IsFinite(y) ? y : null, own, opposition,
+                        ReignWitnessOutcomeRules.BattleOddsBand(own, opposition), seed);
+                case "tournament" when archetype == "champion_of_the_pit" && settlement.Length != 0
+                    && eventKey.StartsWith("tournament_" + settlement + "_", StringComparison.Ordinal)
+                    && source == eventKey + "|" + subject:
+                    return new(kind, eventKey, settlement, realm, clan, Array.Empty<string>(),
+                        SharedSummary: DialogueService.LimitText(ReadString(packet, "summary", ""), 420));
+                case "workshop" when archetype == ReignWitnessOutcomeRules.WorkshopPurchase && eventKey == source
+                    && settlement.Length != 0 && NativeWitnessId(ReadString(packet, "seller", ""))
+                    && ReadString(packet, "seller", "") != subject && ReadString(packet, "workshop", "").Length is > 0 and <= 192:
+                    var parts = source.Split('|');
+                    if (parts.Length != 3 || parts[2] != subject || !Guid.TryParseExact(parts[1], "N", out var id) || id == Guid.Empty)
+                        return null;
+                    double townX = ReadDouble(packet, "x", double.NaN), townY = ReadDouble(packet, "y", double.NaN);
+                    return new(kind, eventKey, settlement, realm, clan, Array.Empty<string>(),
+                        double.IsFinite(townX) ? townX : null, double.IsFinite(townY) ? townY : null);
+                default:
+                    return null;
+            }
+        }
+
         internal static long AcceptNativeWitnessOutcome(ReignDbConnection c, string campaign, string timeline,
             Dictionary<string, object> payload, string eventId, double day, RelationshipsService.RelationshipFileSnapshot files)
         {
@@ -114,6 +160,9 @@ namespace ReignBetaServer
                     source = "legacy_field_battle|" + source + "|" + subject + "|" + conduct;
                 }
             }
+            var groupPacket = ReadDictionary(payload, "nativeWitnessNews");
+            var news = NativeNews(groupPacket, archetype, source, subject, conduct, ref delta);
+            if ((groupPacket != null || archetype == ReignWitnessOutcomeRules.WorkshopPurchase) && news == null) return 0;
             var present = listeners.Append(subject).ToHashSet(StringComparer.Ordinal);
             var onward = edges.ToLookup(edge => ReadString(edge, "from", ""), StringComparer.Ordinal);
             var ids = present.Where(id => id != subject).Select(id => RelationshipsService.AmbientPairKey(id, subject)).ToList();
@@ -150,6 +199,7 @@ namespace ReignBetaServer
                     WitnessInclination(traits), stakes, contacts));
             }
             string summary = DialogueService.LimitText(ReadString(payload, "provenanceSummary", ""), 420);
+            if (news?.SharedSummary.Length > 0) summary = news.SharedSummary;
             if (summary.Length == 0) return 0;
             string kind = access == "official_result" ? "public_court_record" : "native_outcome";
             string proof = conduct == "public_accusation" ? "allegation" : access == "firsthand" ? "firsthand"
@@ -157,8 +207,8 @@ namespace ReignBetaServer
             var fact = new WitnessedFact(campaign, timeline, day, kind, source,
                 eventId, DialogueService.PromptHash(string.Join("|", source, subject, conduct, summary)), conduct,
                 subject, "", archetype is "witness_court_accusation" or ReignWitnessOutcomeRules.SignedChargeOutcome ? "" : subject, summary, delta,
-                conduct == "public_accusation" ? .65 : Math.Abs(delta) / 60d, proof,
-                ReadString(subjectRow, "kingdomId", ""), ReadString(subjectRow, "clanId", ""));
+                conduct == "public_accusation" ? .65 : Math.Min(1, Math.Abs(delta) / 60d), proof,
+                ReadString(subjectRow, "kingdomId", ""), ReadString(subjectRow, "clanId", ""), News: news);
             return conduct == "court_correction" ? CorrectCourtFinding(c,fact,"noble_judgment|" + matter + "|" + subject,exposure)
                 : RecordWitnessedFact(c, fact, exposure);
         }

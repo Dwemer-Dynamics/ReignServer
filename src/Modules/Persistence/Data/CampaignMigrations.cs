@@ -33,6 +33,7 @@ namespace ReignBetaServer
         private const int NativePlayerRelationMigrationVersion = 20;
         private const int WitnessConfirmationMigrationVersion = 21;
         private const int WitnessInquiryIndexMigrationVersion = 22;
+        private const int OrdinaryWitnessNewsMigrationVersion = 23;
 
         private sealed class CampaignSchemaMigration
         {
@@ -98,6 +99,8 @@ namespace ReignBetaServer
                 "independent_witness_confirmation", ReputationStore.ApplyWitnessConfirmationSchema),
             new CampaignSchemaMigration(WitnessInquiryIndexMigrationVersion,
                 "witness_inquiry_name_lookup", ReputationStore.ApplyWitnessInquiryIndex),
+            new CampaignSchemaMigration(OrdinaryWitnessNewsMigrationVersion,
+                "ordinary_witness_news", ReputationStore.ApplyOrdinaryWitnessNewsSchema),
         };
 
         internal static int LatestCampaignMigrationVersion =>

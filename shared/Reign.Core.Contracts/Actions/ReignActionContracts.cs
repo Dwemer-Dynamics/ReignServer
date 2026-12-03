@@ -261,6 +261,17 @@ namespace Reign.Core.Contracts.Actions
                     && (!double.TryParse(durationValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double duration)
                         || Math.Abs(duration - c.DurationDays * (definition.DurationParameter.EndsWith("Hours", StringComparison.Ordinal) ? 24 : 1)) > 0.000001))
                     errors.Add("The duration fields disagree.");
+                if (c.ActionId == "accept_temporary_party_guest" || c.ActionId == "renew_temporary_party_guest")
+                {
+                    c.Arguments.TryGetValue("terms.termKind", out string? termKind);
+                    double days = c.Arguments.TryGetValue("terms.durationDays", out var termDays)
+                        && double.TryParse(termDays, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDays)
+                        ? parsedDays : c.DurationDays;
+                    if (termKind == "open_ended" && (days > 0 || c.DurationDays > 0))
+                        errors.Add("An open-ended guest invitation cannot also specify a number of days. Choose Fixed for a set duration, or Open-ended without a duration.");
+                    if (termKind == "fixed" && (double.IsNaN(days) || double.IsInfinity(days) || days < 1 || days > 126))
+                        errors.Add("A fixed guest invitation requires a duration from 1 to 126 days.");
+                }
                 if (c.Installments > 1 && !new[] { "give.gold", "give.item", "give.troop", "give.prisoner" }.Contains(c.ActionId)) errors.Add("Only divisible resources support installments.");
                 if (c.Installments < 1 || c.Installments > 365 || (c.Installments > 1 && c.IntervalDays <= 0)) errors.Add("Invalid installment schedule.");
                 if (new[] { c.DueDay, c.DurationDays, c.IntervalDays }.Any(x => x < 0 || double.IsNaN(x) || double.IsInfinity(x))) errors.Add("Invalid term timing.");
