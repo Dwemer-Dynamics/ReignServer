@@ -1011,6 +1011,8 @@ namespace ReignBetaServer
             bool castleOpening = ReadBool(payload, "castleOpening", false);
             bool npcOpening = castleOpening || ReadBool(payload, "approachOpening", false)
                 || string.Equals(ReadString(payload, "turnType", ""), "npc_approach_opening", StringComparison.OrdinalIgnoreCase);
+            string castlePrompt = ReadString(payload, "castleDialoguePrompt", "");
+            bool partyPlayerExchange = !npcOpening && string.IsNullOrWhiteSpace(castlePrompt);
             string sceneContext = ReadString(payload, "sceneContext", "");
             if (string.IsNullOrWhiteSpace(sceneContext))
             {
@@ -1021,15 +1023,16 @@ namespace ReignBetaServer
                 + "\nServer mode: party_chat. The speaker must only speak as themselves, while staying aware this is a group conversation."
                 + (npcOpening
                     ? "\nCURRENT-BEAT PRIORITY: The player has entered but has not spoken. Initiate naturally; do not answer, acknowledge, quote, or infer a player message. Every prior labeled line belongs to that NPC, never to the player."
-                    : "\nCURRENT-BEAT PRIORITY: Consider the latest player contribution and current scene before extending an earlier topic. If it asks you a question, answer naturally when warranted; an observable action may instead invite your initiative. Prior NPC lines are context to engage, not a replacement question. When the player asks for current or canonical facts, use only the selected live bundles; if a requested list or fact is absent, say it is unavailable instead of improvising local lore.")
+                    : partyPlayerExchange
+                        ? "\nUse selected live bundles for current facts. Say when a requested fact is unavailable."
+                        : "\nCURRENT-BEAT PRIORITY: Consider the latest player contribution and current scene before extending an earlier topic. If it asks you a question, answer naturally when warranted; an observable action may instead invite your initiative. Prior NPC lines are context to engage, not a replacement question. When the player asks for current or canonical facts, use only the selected live bundles; if a requested list or fact is absent, say it is unavailable instead of improvising local lore.")
                 + "\nRECALL GROUNDING: A plausible story is not evidence of an already established memory. Never claim a past event was previously discussed, externally verified, or part of supplied recall evidence unless it is present in the attributed transcript, selected memory/history evidence, or character foundation. The NPC may originate a new, low-impact autobiographical detail that is compatible with native facts and their traits; present it as a new disclosure and emit the required dynamicCharacteristicWrites entry with an exact source quote so the disclosure can be remembered as attributed speech. Never invent named relatives, major offices, ownership, wars, crimes, deaths, campaign outcomes, or facts about another person. Preserve evidence granularity and clearly label hypothetical examples as hypothetical."
-                + (ReadInt(payload, "partySpeakerIndex", 0) > 0
+                + (partyPlayerExchange ? "" : ReadInt(payload, "partySpeakerIndex", 0) > 0
                     ? " Earlier response opportunities may have been quiet. Only actual attributed contributions establish prior speech. Engage a specific prior contribution when relevant and set reactionTargetHeroStringId to that NPC's supplied id; otherwise make your own warranted contribution or remain quiet."
                     : npcOpening
                         ? " This is an opportunity to initiate the room encounter naturally if warranted, without implying that the player spoke. Quiet is also valid."
                         : " You have the first speaking opportunity this group beat. Answer naturally if appropriate; a brief response or quiet participation is valid.");
 
-            string castlePrompt = ReadString(payload, "castleDialoguePrompt", "");
             Dictionary<string, object> partyVisitorContext = ReadDictionary(payload, "nobleVisitorContext");
             if (partyVisitorContext != null)
                 payload["sceneContext"] = ReadString(payload, "sceneContext", "") + "\n" + CourtService.BuildNobleVisitorPrompt(

@@ -1271,6 +1271,7 @@ namespace ReignBetaServer
             }).ToList();
             rows.AddRange(RunPoliticalDangerPostureSelfTests());
             rows.AddRange(RunConversationIntoxicationSelfTests());
+            rows.AddRange(RunConversationMessageStructureSelfTests());
             rows.AddRange(RunDialogueIntegrityAssertions().Select(row => new Dictionary<string, object>
             {
                 ["ok"] = true,

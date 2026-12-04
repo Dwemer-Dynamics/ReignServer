@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath $Workspace).Path
 $sourceModule = Join-Path $workspaceRoot 'ReignBeta'
-$shipped = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache','TavernHousePortraits')
+$shipped = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache')
 $authoring = @('artwork','Core','docs','src','Testing','tools')
 $known = @($shipped) + @($authoring)
 $unknown = @(Get-ChildItem -LiteralPath $sourceModule -Directory | Where-Object { $_.Name -notin $known -and $_.Name -notin @('bin','obj','staging','server') })
@@ -21,19 +21,23 @@ foreach ($directory in $shipped) {
 $cast = Get-Content -LiteralPath (Join-Path $sourceModule 'ModuleData/reign_tavern_cast.json') -Raw | ConvertFrom-Json
 $castIds = @($cast.Towns | ForEach-Object { $_.People } | ForEach-Object { $_.Id })
 if ($castIds.Count -ne 284 -or @($castIds | Sort-Object -Unique).Count -ne 284) { throw 'Authored tavern cast is incomplete.' }
-$inventory = Get-Content -LiteralPath (Join-Path $sourceModule 'TavernHousePortraits/portrait-inventory.json') -Raw | ConvertFrom-Json
-if ($inventory.schema -ne 'reign-tavern-portrait-inventory-v1' -or $inventory.root -ne 'TavernHousePortraits' -or
-    $inventory.castCount -ne 284 -or @($inventory.files).Count -ne 1704) { throw 'Tavern portrait inventory is incomplete.' }
+$inventory = Get-Content -LiteralPath (Join-Path $sourceModule 'PortraitCache/shared-portrait-inventory.json') -Raw | ConvertFrom-Json
+if ($inventory.schema -cne 'reign-shared-content-inventory-v1' -or $inventory.root -cne '_shared') {
+    throw 'Shared portrait inventory is invalid.'
+}
+$tavernEntries = @($inventory.files | Where-Object { $_.path -cmatch '^reign_tavern_' })
 $names = @('.portrait_derivatives.json','portrait.png','portrait_chest.png','thumbnail.png','thumbnail_wide.png','zoom.png')
 $expected = @($castIds | ForEach-Object { $id=$_; $names | ForEach-Object { "$id/$_" } } | Sort-Object)
-$listed = @($inventory.files | ForEach-Object { $_.path } | Sort-Object)
+$listed = @($tavernEntries | ForEach-Object { $_.path } | Sort-Object)
 if (@(Compare-Object $expected $listed).Count) { throw 'Tavern portrait inventory does not match the authored cast.' }
-$pack = Join-Path $sourceModule 'TavernHousePortraits'
-$actual = @(Get-ChildItem -LiteralPath $pack -File -Recurse | ForEach-Object {
-    [IO.Path]::GetRelativePath($pack, $_.FullName).Replace('\','/')
-} | Where-Object { $_ -ne 'portrait-inventory.json' } | Sort-Object)
-if (@(Compare-Object $expected $actual).Count) { throw 'Tavern portrait pack has missing or extra files.' }
-foreach ($entry in $inventory.files) {
+$pack = Join-Path $sourceModule 'PortraitCache/_shared'
+$actual = @(Get-ChildItem -LiteralPath $pack -Directory -Filter 'reign_tavern_*' | ForEach-Object {
+    Get-ChildItem -LiteralPath $_.FullName -File -Recurse | ForEach-Object {
+        [IO.Path]::GetRelativePath($pack, $_.FullName).Replace('\','/')
+    }
+} | Sort-Object)
+if (@(Compare-Object $expected $actual).Count) { throw 'Shared tavern portraits have missing or extra files.' }
+foreach ($entry in $tavernEntries) {
     $file = Join-Path $pack ($entry.path.Replace('/','\'))
     if ((Get-Item -LiteralPath $file).Length -ne $entry.bytes -or
         (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry.sha256) {
@@ -41,7 +45,7 @@ foreach ($entry in $inventory.files) {
     }
 }
 
-$tracked = @(& git -C $workspaceRoot ls-files -- 'ReignBeta/GUI' 'ReignBeta/ModuleData' 'ReignBeta/EventArt' 'ReignBeta/TavernArt' 'ReignBeta/Videos' 'ReignBeta/PortraitCache' 'ReignBeta/TavernHousePortraits')
+$tracked = @(& git -C $workspaceRoot ls-files -- 'ReignBeta/GUI' 'ReignBeta/ModuleData' 'ReignBeta/EventArt' 'ReignBeta/TavernArt' 'ReignBeta/Videos' 'ReignBeta/PortraitCache')
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect tracked shipped client content.' }
 $trackedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($path in $tracked) { [void]$trackedSet.Add($path.Replace('\','/')) }

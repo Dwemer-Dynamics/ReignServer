@@ -673,6 +673,18 @@ namespace ReignBetaServer
                     }
 
                     if (Read() != null) return false;
+                    const string legacyWorker = "legacy_tavern_worker";
+                    string legacyParts = Path.Combine(OutfitCharacterRoot(root, op.Campaign, legacyWorker), "portraits");
+                    Directory.CreateDirectory(legacyParts);
+                    WriteSharedPortraitAtomic(Path.Combine(legacyParts, "portrait.png"), op.After);
+                    WriteSharedPortraitAtomic(Path.Combine(legacyParts, "portrait.json"), Encoding.UTF8.GetBytes(
+                        Json.Serialize(TestDict("source", "shipped_tavern", "campaignId", op.Campaign, "heroStringId", legacyWorker))));
+                    var legacyDefault = ReadCampaignPortraitSnapshot(root, op.Campaign, legacyWorker);
+                    if (legacyDefault?.SharedTavernDefault != true || legacyDefault.Custom) return false;
+                    WriteSharedPortraitAtomic(Path.Combine(legacyParts, "custom.png"), new byte[] { 21, 22, 23 });
+                    var legacyOverride = ReadCampaignPortraitSnapshot(root, op.Campaign, legacyWorker);
+                    if (legacyOverride?.Custom != true || legacyOverride.SharedTavernDefault) return false;
+
                     CommitOutfitInDirectory(op, characterRoot);
                     WriteSharedPortraitAtomic(Path.Combine(characterRoot, "profile.json"), Encoding.UTF8.GetBytes("{}"));
                     var restored = Read();
