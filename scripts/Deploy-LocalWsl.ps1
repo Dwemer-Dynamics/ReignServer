@@ -468,7 +468,7 @@ try {
         # Keep staging and recoverable backups outside that search root, on the same volume.
         $deploymentRoot = Join-Path $game '.reign-deployment'
         if ((Test-Path -LiteralPath $deploymentRoot) -and ((Get-Item -LiteralPath $deploymentRoot).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected deployment storage is not supported.' }
-        $stageSources = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache','TavernHousePortraits') | ForEach-Object { Join-Path $workspaceRoot "ReignBeta\$_" }
+        $stageSources = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache') | ForEach-Object { Join-Path $workspaceRoot "ReignBeta\$_" }
         $stageSources += @((Join-Path $workspaceRoot 'ReignBeta\SubModule.xml'), $client)
         Assert-ReignDeploymentHeadroom -GameRoot $game -StageSources $stageSources | Out-Null
         $helper = Join-Path $env:USERPROFILE "Reign\Tools\$deploymentId\native-portrait-generator"
@@ -505,7 +505,7 @@ try {
         if (Test-Path -LiteralPath $stage) { throw 'The deployment staging path already exists.' }
         New-Item -ItemType Directory -Path $stage | Out-Null
         Write-ReignStorageMarker -Root $deploymentRoot -Kind stage -DeploymentId $deploymentId
-        foreach ($directory in @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache','TavernHousePortraits')) {
+        foreach ($directory in @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache')) {
             Copy-Item -LiteralPath (Join-Path $workspaceRoot "ReignBeta\$directory") -Destination (Join-Path $stage $directory) -Recurse
         }
         Copy-Item -LiteralPath (Join-Path $workspaceRoot 'ReignBeta\SubModule.xml') -Destination $stage

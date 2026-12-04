@@ -65,7 +65,9 @@ namespace ReignBetaServer
             text.AppendLine("Player dialogue and narration are complete story input. Respond naturally to the whole contribution; no per-gesture actionResponses or reaction quotes are required. Narration is not a native execution receipt, consent, or a formal agreement. Historical, hypothetical and negated wording keeps its meaning; do not turn it into a new completed event. Do not infer hidden thoughts and discard the surrounding story.");
             text.AppendLine("Preserve who said and did each thing: the player owns player contributions, and each NPC owns their own replies. Before saying 'you asked', 'you said' or 'you did', check the original speaker/actor; your own earlier question remains yours. A memory paraphrase is not independent proof of ownership.");
             if (separateLatestPlayerMessage)
-                text.AppendLine("COMPLETE CURRENT PLAYER CONTRIBUTION: see the final LATEST PLAYER TURN message, including all narration. That message supplies the original, not a summary.");
+                text.AppendLine(IsPartyChatPlayerExchange(payload)
+                    ? "COMPLETE CURRENT PLAYER CONTRIBUTION: see LATEST PLAYER TURN for the original, including all narration."
+                    : "COMPLETE CURRENT PLAYER CONTRIBUTION: see the final LATEST PLAYER TURN message, including all narration. That message supplies the original, not a summary.");
             else
                 text.Append("COMPLETE CURRENT PLAYER CONTRIBUTION: ").AppendLine(ProjectCurrentPlayerPromptText(ReadString(payload, "playerText", ""), observer, payload));
             var party = CurrentConversationPartyContext(payload);

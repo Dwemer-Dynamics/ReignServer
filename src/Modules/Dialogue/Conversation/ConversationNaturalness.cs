@@ -83,7 +83,8 @@ namespace ReignBetaServer
             if (clarification) hints.Add("The latest player message asks for clarification. Explain your actual meaning and any outstanding request concretely before moving on. Confusion alone is not refusal or evasion.");
             if (correction) hints.Add("The latest player message corrects an interpretation. Reconcile it with both sides of the transcript and any earlier acknowledgement; do not promote your older suspicion into an established fact.");
             if (apology) hints.Add("The latest player message includes an apology. Decide whether to accept it in character; avoid adding a new tally, debt or repeated demand merely to continue the exchange.");
-            if (group) hints.Add("This is a shared conversation. Treat earlier speakers' opinions as their own; give this NPC a distinct response to the current player message and relevant contributions.");
+            if (group && !IsPartyChatPlayerExchange(payload))
+                hints.Add("This is a shared conversation. Treat earlier speakers' opinions as their own; give this NPC a distinct response to the current player message and relevant contributions.");
             if (correction) hints.Add(ConversationCorrectionContract);
             if (IsExpressionCorrection(playerText)) hints.Add("The player is calling attention to repeated expression. Change the recurring theme or phrasing while preserving your facts, feelings and boundaries; do not rationalize repeating it.");
             var expressionHistory = ConversationExpressionHistory(history, heroId, heroName, payload);

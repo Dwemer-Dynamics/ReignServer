@@ -25,7 +25,7 @@ namespace ReignBetaServer
             var identity = TestDict("usableName", "Player", "canonicalNameAllowed", true);
             var eventPayload = TestDict("playerHeroStringId", "player");
             PromptEnvelope Build(List<Dictionary<string, object>> rows, bool eventMode, string current = latest, string sourceTemplate = template,
-                Func<string, string> projection = null, Dictionary<string, object> stage = null)
+                Func<string, string> projection = null, Dictionary<string, object> stage = null, Dictionary<string, object> partyExchange = null)
             {
                 Func<List<Dictionary<string, object>>, string> render = eventMode
                     ? group => CharactersService.FormatEventLinesForObserver(group, eventPayload, "npc", identity) : DialogueService.FormatDialogueForPrompt;
@@ -40,7 +40,7 @@ namespace ReignBetaServer
                 slots.MarkedLiveTurn = marked;
                 var envelope = CreatePromptEnvelope(eventMode ? "social_event" : "dialogue", "fixture", "ALL_STANDING_RULES_SENTINEL", "ALL_CHARACTER_DATA_SENTINEL", slots.WithoutMarkers(marked));
                 AttachDrinkPacket(envelope, BuildConversationDrinkPacket("DRINK_STATE_SENTINEL", new(), "npc", "player"));
-                StructureConversationMessages(envelope, slots, transcript, rows, render, "npc", "Player", current, eventMode, projection, stage);
+                StructureConversationMessages(envelope, slots, transcript, rows, render, "npc", "Player", current, eventMode, projection, stage, partyExchange);
                 Check("template_exact_content_" + checks.Count, slots.WithoutMarkers(RenderConversationTemplate(slots.Template, values)) == original);
                 return envelope;
             }
@@ -148,6 +148,72 @@ namespace ReignBetaServer
                 Check("serialized_provider_roles_and_content_" + route, ConversationStructureMatches(envelope.Diagnostics, roundtrip));
                 Check("codex_adapter_keeps_explicit_roles_" + route, LlmProviderService.BuildCodexPrompt(envelope.Messages).Replace("\r\n", "\n").Contains("--- ASSISTANT ---\nHISTORICAL RESPONDING NPC TURN"));
             }
+            const string stockBeatInstruction = "Answer the latest player message directly. Earlier lines provide continuity but are not the current question.";
+            var partyExchange = TestDict("mode", "party_chat", "conversationSessionId", "session", "sceneTurnId", "current");
+            var partyReplies = new[] {
+                Line("peer1", "npc", "other_a", "Ulagara", "Ready at dawn. Keep an eye on the bridge.", "current"),
+                Line("peer2", "npc", "other_b", "Ulpara", "I can get a scout there before the rest of us.", "current"),
+                Line("peer3", "npc", "other_c", "Diasca", "The bridge toll comes out of my share.", "current")
+            };
+            const string partyInput = "*I unfold the map.* Zotyra, what do you think we should pay the scout?";
+            string partySourceTemplate = template + "\n" + stockBeatInstruction;
+            string revisedPartyTemplate = RefinePartyChatBeatInstruction(partySourceTemplate);
+            var currentPlayer = Line("", "player", "player", "Player", partyInput, "current");
+            foreach (int previousSpeakers in new[] { 0, 1, 2, 3 })
+            {
+                var nativeRows = lines.Append(currentPlayer).Concat(partyReplies.Take(previousSpeakers)).ToList();
+                var nativeRequest = new Dictionary<string, object>(partyExchange) { ["groupTranscript"] = nativeRows };
+                var rows = BuildPartyChatPromptTranscript(nativeRequest, partyInput);
+                var before = Build(nativeRows, true, partyInput, partySourceTemplate, partyExchange: partyExchange);
+                var after = Build(rows, true, partyInput, revisedPartyTemplate, partyExchange: partyExchange);
+                string Wire(PromptEnvelope envelope) => Json.Serialize(LlmProviderService.BuildChatRequestBody(new(),
+                    TestDict("promptEnvelope", envelope.Diagnostics), envelope.Messages, "fixture-model"));
+                string beforeWire = Wire(before), afterWire = Wire(after);
+                var serializedMessages = ReadDictionaryList(TryParseJsonObject(afterWire), "messages");
+                var ending = serializedMessages.TakeLast(previousSpeakers + 1).Select(m => ReadString(m, "content", "")).ToList();
+                Check("party_order_and_single_player_input_" + previousSpeakers,
+                    ending[0].StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
+                    && ending[0].EndsWith("\n" + partyInput, StringComparison.Ordinal)
+                    && ending.Skip(1).Select((body, i) => body.StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal)
+                        && body.Contains(ReadString(partyReplies[i], "text", ""), StringComparison.Ordinal)).All(result => result)
+                    && serializedMessages.Count(m => ReadString(m, "content", "").Contains(partyInput, StringComparison.Ordinal)) == 1);
+                Check("party_full_request_does_not_grow_" + previousSpeakers,
+                    after.TotalChars <= before.TotalChars && afterWire.Length <= beforeWire.Length
+                    && EstimateContinuityTokens(afterWire) <= EstimateContinuityTokens(beforeWire)
+                    && !Content(after).Contains(stockBeatInstruction, StringComparison.Ordinal)
+                    && ConversationStructureMatches(after.Diagnostics, serializedMessages), TestDict(
+                        "beforeContentChars", before.TotalChars, "afterContentChars", after.TotalChars,
+                        "beforeRequestChars", beforeWire.Length, "afterRequestChars", afterWire.Length,
+                        "beforeEstimatedTokens", EstimateContinuityTokens(beforeWire), "afterEstimatedTokens", EstimateContinuityTokens(afterWire)));
+                var repair = RecallRepairAuthoredWindow(TestDict("promptEnvelope", after.Diagnostics, "messages", after.Messages), out var carriedExchanges);
+                Check("party_repair_keeps_the_current_exchange_" + previousSpeakers,
+                    repair != null && carriedExchanges.Count == GroupContinuityTranscriptLines(rows).Count
+                    && repair.TakeLast(previousSpeakers + 1).Select(m => ReadString(m, "content", "")).SequenceEqual(ending));
+            }
+            var verbatimEarlier = Line("previous_question", "player", "player", "Player", partyInput, "previous");
+            var repeatedRequest = new Dictionary<string, object>(partyExchange)
+            {
+                ["groupTranscript"] = new[] { verbatimEarlier, currentPlayer },
+                ["transcript"] = new[] { "Player: " + partyInput }
+            };
+            var repeatedHistory = BuildPartyChatPromptTranscript(repeatedRequest, partyInput);
+            Check("party_echo_removal_preserves_earlier_identical_player_line", repeatedHistory.Count == 1
+                && ReadString(repeatedHistory[0], "id", "") == "previous_question");
+            repeatedRequest["groupTranscript"] = new[] { currentPlayer };
+            Check("party_single_player_row_does_not_fall_back_to_duplicate_legacy_history",
+                BuildPartyChatPromptTranscript(repeatedRequest, partyInput).Count == 0);
+            Check("party_submits_only_the_audience_projected_current_input",
+                BuildPartyChatPromptTranscript(repeatedRequest, "*I unfold the map.*").Count == 0);
+            repeatedRequest["sceneTurnId"] = "";
+            Check("party_no_exchange_id_preserves_legacy_history", BuildPartyChatPromptTranscript(repeatedRequest, partyInput).Count == 1);
+            repeatedRequest["sceneTurnId"] = "current";
+            repeatedRequest.Remove("conversationSessionId");
+            repeatedRequest["eventId"] = "session";
+            Check("party_event_id_alone_cannot_remove_player_history", BuildPartyChatPromptTranscript(repeatedRequest, partyInput).Count == 1);
+            var unmatched = Build(lines.Concat(partyReplies).ToList(), true, partyInput, revisedPartyTemplate,
+                partyExchange: TestDict("conversationSessionId", "other_session", "sceneTurnId", "current"));
+            Check("party_foreign_session_stays_historical", ReadString(unmatched.Messages.Last(), "content", "").StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
+                && unmatched.Messages.All(m => !ReadString(m, "content", "").StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal)));
             var others = lines.Concat(new[] { Line("other", "npc", "town_npc", "Ingeiyna", "OTHER_NPC_SENTINEL", "four"),
                 Line("unknown", "npc", "", "Ingeiyna", "UNKNOWN_ID_SENTINEL", "five") }).ToList();
             var groupEnvelope = Build(others, true);
