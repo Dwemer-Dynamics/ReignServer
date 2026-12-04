@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AIPortraits;
+using ReignBeta.Shared.Characters;
 
 namespace ReignBetaServer
 {
@@ -22,6 +23,72 @@ namespace ReignBetaServer
                 ["heroStringId"] = id, ["name"] = name, ["age"] = age, ["isAvailable"] = true };
             var roster = new List<Dictionary<string, object>> { Hero("madam", "Aelia Varro", 29), Hero("worker-a", "Mira Cassia"), Hero("worker-b", "Tavian Corvus") };
             Dictionary<string, object> Charge(string id, object gold, string evidence) => new Dictionary<string, object> { ["heroId"] = id, ["gold"] = gold, ["evidence"] = evidence };
+            Check("current_house_role_in_character_prompt_and_legacy_biography", () =>
+            {
+                var hero = Hero("worker-a", "Mira Cassia");
+                const string oldBio = "Mira Cassia kept a wine seller's stock before choosing to work at the town's tavern house.";
+                const string extra = "A Danustica tavern woman, formerly a tavern keeper in Poros.";
+                var house = TestDict("identityId", "identity-worker-a", "heroStringId", "worker-a", "townId", "town_ES1",
+                    "active", true, "madam", false, "biography", oldBio);
+                hero["tavernHouse"] = house;
+                hero["occupation"] = "Special";
+                hero["nativeEncyclopediaText"] = oldBio;
+                var background = TestDict("version", 5, "nativeEncyclopediaText", oldBio,
+                    "encyclopediaText", oldBio + "\n\n" + extra);
+                EnsureEncyclopediaText(background, hero);
+                string corrected = ReadPublicEncyclopediaText(background);
+                Require(corrected.StartsWith("Mira Cassia is a brothel worker.") && !corrected.Contains("tavern woman")
+                    && corrected.Contains("formerly a tavern keeper in Poros") && corrected.Contains("wine seller's stock"),
+                    "The current job changes in both paragraphs while past work remains.");
+                EnsureEncyclopediaText(background, hero);
+                Require(ReadPublicEncyclopediaText(background) == corrected, "A second refresh changed or duplicated the biography.");
+                string currentBio = CurrentTavernHouseBiography(hero);
+                string projected = TavernHouseDescriptions.JoinPublicBiography(currentBio, oldBio, oldBio + "\n\n" + extra, TavernHouseDescriptions.Worker);
+                Require(projected == corrected, "A late client encyclopedia response must keep the same corrected prefix and suffix.");
+
+                var voice = TestDict("speechStyle", "plainspoken", "socialMask", "a tavern keeper", "tells", "folds her hands");
+                string foundation = DialogueService.BuildStableCharacterPrompt("worker-a", "Mira Cassia", hero, TestDict("voice", voice));
+                Require(foundation.Contains("Role: brothel worker") && foundation.Contains("plainspoken")
+                    && !foundation.Contains("a tavern keeper") && ReadString(voice, "socialMask", "") == "a tavern keeper"
+                    && ReadString(hero, "occupation", "") == "Special",
+                    "Speaker canon must win without changing native occupation or the saved voice.");
+                Require(ReadString(NarrativeReadableFacts(hero), "occupation", "") == "brothel worker", "Character construction uses the same role.");
+                house["madam"] = true;
+                Require(PromptOccupation(hero) == "madam", "Promotion must be reflected immediately.");
+                house["active"] = false;
+                Require(PromptOccupation(hero) == "former brothel worker", "A departed worker must retain the past role, not an active one.");
+                house["heroStringId"] = "someone-else";
+                hero["occupation"] = "Innkeeper";
+                Require(PromptOccupation(hero) == "Innkeeper", "A different identity must retain its genuine occupation.");
+            });
+            Check("invitation_native_roster_and_renown_boundaries", () =>
+            {
+                var hero = Hero("worker-a", "Mira Cassia");
+                var house = TestDict("identityId", "identity-worker-a", "heroStringId", "worker-a", "townId", "town_ES1",
+                    "active", true, "madam", false);
+                hero["tavernHouse"] = house;
+                Require(CanUseTavernHouseInvitation(hero, "worker-a", "town_ES1")
+                    && !CanUseTavernHouseInvitation(hero, "worker-b", "town_ES1")
+                    && !CanUseTavernHouseInvitation(hero, "worker-a", "town_ES2"),
+                    "Only a matching adult worker at their own venue may receive the cue.");
+                hero["age"] = 17;
+                Require(!CanUseTavernHouseInvitation(hero, "worker-a", "town_ES1"), "A minor cannot receive the cue.");
+                hero["age"] = 28;
+                house["madam"] = true;
+                Require(!CanUseTavernHouseInvitation(hero, "worker-a", "town_ES1"), "The madam cannot receive the worker cue.");
+                house["madam"] = false;
+                house["active"] = false;
+                Require(!CanUseTavernHouseInvitation(hero, "worker-a", "town_ES1"), "Former staff cannot receive the cue.");
+                Require(new[] { -1d, 49d, 50d, 500d, 1000d, 1500d, 9000d }.Select(TavernHouseRules.SocialInvitationChance)
+                    .SequenceEqual(new[] { 60, 60, 61, 70, 80, 90, 90 }), "The renown formula or cap drifted.");
+                Require(TavernHouseRules.CanRollSocialInvitation(true, false, false, false, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(true, true, false, false, 1)
+                    && TavernHouseRules.CanRollSocialInvitation(false, true, false, false, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(false, true, true, false, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(false, true, false, true, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(false, false, false, false, 0),
+                    "A repeated arrival, completed break, held invitation, or full conversation must block the roll.");
+            });
             Check("structured_turn_never_extracts_recruitment_from_speech", () => {
                 var state = new Dictionary<string, object> { ["structuredActionProtocolVersion"] = Reign.Core.Contracts.Actions.ActionNegotiation.ProtocolVersion };
                 var response = new Dictionary<string, object> { ["reply"] = "I will join your clan permanently for 100 denars." };
@@ -280,7 +347,7 @@ namespace ReignBetaServer
                 snapshot["campaignId"] = "campaign"; payload["promptPurpose"] = "tavern_house_scene";
                 Require(!PortraitsService.PreserveResidentClothing(payload), "A scene request inherited single-character portrait framing.");
             });
-            Check("tavern_clothing_prompt_routes_all_adult_staff_to_adult_portraits", () => {
+            Check("tavern_portrait_uses_only_the_editable_wardrobe_prompt", () => {
                 var tavern = new Dictionary<string, object> { ["schema"] = 1, ["heroStringId"] = "worker-a",
                     ["castId"] = "reign_tavern_town_EW2_01", ["madam"] = false };
                 var snapshot = new Dictionary<string, object> { ["schema"] = "reign-native-portrait-snapshot-v1",
@@ -290,18 +357,15 @@ namespace ReignBetaServer
                     ["nativeCharacterSnapshot"] = snapshot, ["promptPurpose"] = "portrait", ["gender"] = "male",
                     ["ageYears"] = 25, ["physicalConfidence"] = new Dictionary<string, object> { ["score"] = 10 } };
                 Require(PortraitsService.IsTavernHousePortrait(payload) && PortraitsService.PreserveResidentClothing(payload)
-                    && PortraitsService.UsesAdultPortraitClothingEdit(payload), "An adult male worker did not enter the Tavern clothing edit.");
-                string workerPrompt = PortraitsService.BuildAdultPortraitClothingPrompt(payload);
-                Require(workerPrompt.Contains("TAVERN HOUSE worker") && workerPrompt.Contains("Change only the clothing")
-                    && !workerPrompt.Contains("[TAVERN ROLE]") && !workerPrompt.Contains("Culturally appropriate"),
-                    "The common clothing prompt was not expanded or replaced by a culture prompt.");
+                    && !PortraitsService.UsesAdultPortraitClothingEdit(payload), "A Tavern worker attempted a separate clothing pass.");
+                string workerPrompt = PortraitsService.BuildPortraitPrompt(payload, "Unrelated wardrobe instruction");
+                Require(workerPrompt.Contains("TAVERN HOUSE worker")
+                    && !workerPrompt.Contains("[TAVERN ROLE]") && !workerPrompt.Contains("Retain exactly the clothes")
+                    && !workerPrompt.Contains("Unrelated wardrobe instruction"),
+                    "The Tavern wardrobe prompt was missing or combined with another clothing instruction.");
                 tavern["madam"] = true;
-                Require(PortraitsService.BuildAdultPortraitClothingPrompt(payload).Contains("TAVERN HOUSE madam"), "The same prompt did not identify the madam.");
-                var settings = new Dictionary<string, object> { ["adultPortraitProvider"] = "OpenRouter",
-                    ["adultPortraitOpenRouterImageModel"] = "selected-adult-portrait-model", ["portraitProvider"] = "NanoGPT" };
-                var profile = PortraitsService.ResolveImageGenerationProfile(settings, "adultPortrait");
-                Require(profile.Name == "adultPortrait" && profile.Provider == "OpenRouter"
-                    && profile.OpenRouterModel == "selected-adult-portrait-model", "Tavern clothing bypassed the configured adult portrait profile.");
+                Require(PortraitsService.BuildPortraitPrompt(payload, "").Contains("TAVERN HOUSE madam"),
+                    "The same prompt did not identify the madam.");
                 snapshot["age"] = 17;
                 Require(!PortraitsService.UsesAdultPortraitClothingEdit(payload), "A minor entered the Tavern clothing edit.");
                 snapshot["age"] = 25; tavern["heroStringId"] = "other";

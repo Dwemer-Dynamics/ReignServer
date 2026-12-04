@@ -41,6 +41,8 @@ namespace ReignBeta.Shared
         public const float PatrolContactRadius = 1.5f;
         public const double PatrolPursuitDays = 0.25d;
         public const int PatrolCooldownDays = 3;
+        public const string PatrolRoutineCheck = "routine_check";
+        public const string PatrolCourtesy = "courtesy";
         public const int MaximumKeepSpeakers = 4;
         public static bool CanOfferLiberationConversation(bool nativeReleaseContext, bool eligibleHero,
             bool initializationPending, bool serverEnabled, bool rescueEnabled) =>
@@ -85,8 +87,11 @@ namespace ReignBeta.Shared
             : (int)Math.Min(10d, 2d * Math.Floor(Math.Max(0d, clanRenown) / 100d));
         public static int KeepApproachChance(int affinity, double clanRenown) =>
             Clamp((affinity >= 20 ? Clamp(affinity, -100, 100) : 0) + RenownBonus(clanRenown), 0, 100);
-        public static int PatrolApproachChance(int healthyMembers) => healthyMembers < 20 ? 5
-            : healthyMembers < 50 ? 10 : healthyMembers < 100 ? 15 : healthyMembers < 200 ? 20 : 25;
+        public static int PatrolApproachChance(int healthyMembers) => healthyMembers < 100 ? 20 : 25;
+        public static string PatrolReason(bool recordedContact, int relation) =>
+            recordedContact && relation > 0 ? PatrolCourtesy : PatrolRoutineCheck;
+        public static bool PatrolWithinDistance(double distance, double radius) => distance >= 0d && distance <= radius;
+        public static bool PatrolWithinPursuitWindow(double sinceIssue) => sinceIssue >= 0d && sinceIssue <= PatrolPursuitDays;
         public static int PassingPenalty(double pride, double irritability, double patience) =>
             Clamp(Round(1d + 0.03d * Percent(pride) + 0.02d * Percent(irritability) - 0.02d * Percent(patience)), 1, 5);
         public static double AnyApproachProbability(IEnumerable<int> chances)

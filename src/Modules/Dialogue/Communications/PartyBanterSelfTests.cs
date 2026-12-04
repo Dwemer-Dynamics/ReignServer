@@ -100,6 +100,18 @@ namespace ReignBetaServer
                     && BanterPromptExceedsBaseBudget(graceBoundary + "x", politicalCharacters, 8800, true));
                 Check("protected_identity_personality_addresses", prompt.Split(new[] { core }, StringSplitOptions.None).Length == 3
                     && prompt.Contains("queen") && prompt.Contains("commoner") && prompt.Contains("Your Majesty") && prompt.Contains("affinity"));
+                var houseSpeaker = Hero("commoner", false);
+                var houseRole = TestDict("identityId", "house-worker", "heroStringId", "commoner", "townId", "town_ES1",
+                    "active", true, "madam", false);
+                houseSpeaker["tavernHouse"] = houseRole;
+                var housePair = new List<Dictionary<string, object>> { heroes[0], houseSpeaker };
+                string housePrompt = BuildBanterPrompt(c, campaign, housePair, "travel|the wind", options, new(), TestDict(), false);
+                houseRole["active"] = false;
+                string formerPrompt = BuildBanterPrompt(c, campaign, housePair, "travel|the wind", options, new(), TestDict(), false);
+                Check("compact_house_worker_role_preserves_personality", housePrompt.Contains("The confirmed current occupation is brothel worker.")
+                    && !housePrompt.Contains("Wanderer") && formerPrompt.Contains("formerly worked at the brothel")
+                    && !formerPrompt.Contains("The confirmed current occupation is brothel worker.")
+                    && housePrompt.Split(new[] { core }, StringSplitOptions.None).Length == 3);
                 var noblePeers = new List<Dictionary<string, object>> { Hero("noble", true), Hero("commoner", true) };
                 string peerPrompt = BuildBanterPrompt(c, campaign, noblePeers, "ambition|what success would feel like", options, new(), TestDict(), false);
                 var pairCues = peerPrompt.Split('\n').Select(line => TryParseJsonObject(line.Trim())).Where(row => row != null && row.ContainsKey("toward")).ToList();

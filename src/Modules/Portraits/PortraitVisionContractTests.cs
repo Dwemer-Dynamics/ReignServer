@@ -182,7 +182,8 @@ namespace ReignBetaServer
             string wardrobe = ExpandPortraitIdentityTokens(resident, PromptService.LoadPromptTemplate("tavern_house_portrait_clothing.txt").Trim())
                 .Replace("[TAVERN ROLE]", "madam");
             check("local_text_tavern_clothing_in_single_pass", wardrobe.Length > 0 && tavern.Contains(wardrobe)
-                && !tavern.Contains("Retain exactly the clothes"));
+                && !tavern.Contains("Retain exactly the clothes") && !tavern.Contains("outfit:")
+                && !tavern.Contains(LocalTextVisionPlaceholder("outfit")));
 
             using var request = BuildLocalTextPortraitRequest(normal, source, template);
             var body = Json.Deserialize<Dictionary<string, object>>(request.Content.ReadAsStringAsync().GetAwaiter().GetResult());

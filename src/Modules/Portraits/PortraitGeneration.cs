@@ -225,9 +225,7 @@ namespace ReignBetaServer
                     bool sharedRebuild = ReadString(sourceProvenance, "kind", "") == "shared_ai_portrait_reference";
                     if (PreserveResidentClothing(payload))
                     {
-                        // Tavern staff retain their native outfit for the identity pass, then receive
-                        // the editable Tavern clothing edit through the configured adult portrait profile.
-                        if (!IsTavernHousePortrait(payload)) adultClothingEdit = false;
+                        adultClothingEdit = false;
                         // Even custom negative prompts must not silently strip the encountered outfit.
                         imageProfile.AtlasWanNegativePrompt = "text, watermark, captions, border, cartoon, plastic skin, distorted anatomy";
                         sourceProvenance["clothingPolicy"] = ReignBeta.Shared.Characters.EncounteredResidentRules.EquippedOutfitPolicy;
@@ -731,13 +729,13 @@ namespace ReignBetaServer
 		}
 
         internal static string BuildPortraitPrompt(Dictionary<string, object> payload, string clientPrompt,
-            bool includePhysicalConfidence = true, string residentClothingGuidance = null)
+            bool includePhysicalConfidence = true)
         {
             if (PreserveResidentClothing(payload)) return ReadDictionary(payload, "resolvedPortraitVision") == null
-                ? BuildResidentPortraitPrompt(payload, residentClothingGuidance)
-                : PortraitVisionIdentityPrompt(payload, residentClothingGuidance == null) + "\n"
-                    + BuildResidentPortraitPrompt(payload, residentClothingGuidance)
-                    .Replace("supplied native source image", "written identity and outfit description")
+                ? BuildResidentPortraitPrompt(payload)
+                : PortraitVisionIdentityPrompt(payload) + "\n"
+                    + BuildResidentPortraitPrompt(payload)
+                    .Replace("supplied native source image", "written identity description")
                     .Replace("in the source", "in the outfit description");
 			List<string> layers = new List<string>
             {
