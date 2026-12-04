@@ -298,8 +298,72 @@ namespace ReignBetaServer
                     !repairCalled && ReadString(result, "content", "") == before);
             }
             results.AddRange(RunStructuredActionPromptScopeTests());
+            results.AddRange(RunNpcOfferGuideTests());
             results.AddRange(RunStructuredActionExactEchoTests());
             results.AddRange(RunStructuredActionAcceptanceConsistencyTests());
+            return results;
+        }
+
+        private static List<Dictionary<string, object>> RunNpcOfferGuideTests()
+        {
+            var results = new List<Dictionary<string, object>>();
+            void Check(string id, bool pass) => results.Add(TestDict("caseId", "structured_action_npc_offer_" + id,
+                "passed", pass, "summary", id));
+            const string guestAction = "accept_temporary_party_guest";
+            Dictionary<string, object> Example(string actor, string choice) => TestDict("actionId", guestAction,
+                "actorId", actor, "recipientId", "player", "exampleArgument", "terms.termKind", "exampleValue", choice);
+            var context = TestDict("playerId", "player", "npcId", "npc", "conversationId", "conversation",
+                "adultParticipant", true, "npcOfferGuide", TestDict("schema", "reign-npc-offer-guide-v1", "opportunities",
+                new[] { Example("npc", "open_ended"), Example("outsider", "open_ended"), Example("npc", "unregistered") },
+                "pendingActionPackages", new[] { TestDict("actionIds", new[] { guestAction, "unregistered" }) }));
+            var payload = TestDict("structuredActionProtocolVersion", 1, "playerHeroStringId", "player", "speakerHeroStringId", "npc",
+                "structuredActionContext", context);
+            var prompt = StructuredActionTurnPrompt(payload);
+            Check("uses_bounded_native_examples_and_pending_actions",
+                prompt.Contains(guestAction, StringComparison.Ordinal) && prompt.Contains("open_ended", StringComparison.Ordinal)
+                && prompt.Contains("pendingActionPackages", StringComparison.Ordinal)
+                && !prompt.Contains("outsider", StringComparison.Ordinal) && !prompt.Contains("unregistered", StringComparison.Ordinal));
+            context["nativeReceipt"] = TestDict("status", "completed");
+            Check("does_not_prompt_to_repeat_a_receipted_offer",
+                !StructuredActionTurnPrompt(payload).Contains("npcOfferGuide", StringComparison.Ordinal));
+            context.Remove("nativeReceipt");
+
+            var decision = new ActionDecision { Kind = "propose" };
+            decision.Clauses.Add(new ActionProposedTerm { ActionId = guestAction, ActorId = "npc", RecipientId = "player",
+                Arguments = new List<ActionArgument> { new() { Key = "terms.termKind", Value = "open_ended" },
+                    new() { Key = "terms.purpose", Value = "Travel together" } } });
+            CaptureStructuredActionDecision(payload, TestDict("reply", "I'll ride with you if you agree.",
+                "structuredActionDecision", Json.Deserialize<Dictionary<string, object>>(Json.Serialize(decision))));
+            var captured = ReadDictionary(payload, "validatedStructuredActionDecision");
+            Check("explicit_offer_requires_separate_player_confirmation",
+                ReadBool(captured, "valid", false) && captured["proposal"] is ActionAgreement unsigned
+                && unsigned.ProposerId == "npc" && unsigned.PlayerAcceptedHash == "" && !unsigned.HasBothConsents);
+            CaptureStructuredActionDecision(payload, TestDict("reply", "Perhaps I'll ride with you. Tell me where you are going first.",
+                "structuredActionDecision", StructuredActionDecisionExample()));
+            captured = ReadDictionary(payload, "validatedStructuredActionDecision");
+            Check("negotiating_prose_cannot_create_an_offer",
+                ReadBool(captured, "valid", false) && ReadString(captured, "kind", "") == "none" && !captured.ContainsKey("proposal"));
+
+            ActionAgreement NewOffer(double day, AgreementChannel channel = AgreementChannel.InPerson) =>
+                ActionNegotiation.CreateProposal(null, decision, "player", "npc", "conversation", day, channel);
+            var pending = NewOffer(10);
+            pending.ExpiresDay = 14;
+            pending.Clauses[0].DisplayText = "Reviewed wording from the original offer";
+            pending.NpcAcceptedHash = pending.TermsHash();
+            var repeated = NewOffer(11);
+            Check("suppresses_equal_terms_across_new_ids_without_resigning",
+                repeated.TermsHash() != pending.TermsHash() && ActionNegotiation.RepeatsPendingNpcOffer(pending, repeated, 11)
+                && pending.NpcAcceptedHash == pending.TermsHash() && pending.PlayerAcceptedHash == "");
+            Check("scopes_duplicate_guard_to_live_same_channel_offers",
+                !ActionNegotiation.RepeatsPendingNpcOffer(pending, NewOffer(11, AgreementChannel.Correspondence), 11)
+                && !ActionNegotiation.RepeatsPendingNpcOffer(pending, repeated, 15));
+            repeated.Clauses[0].Arguments["terms.termKind"] = "fixed";
+            repeated.Clauses[0].Arguments["terms.durationDays"] = "15";
+            Check("preserves_a_genuinely_different_offer",
+                !ActionNegotiation.RepeatsPendingNpcOffer(pending, repeated, 11));
+            pending.State = AgreementState.Rejected;
+            Check("does_not_treat_declined_offer_as_pending",
+                !ActionNegotiation.RepeatsPendingNpcOffer(pending, NewOffer(11), 11));
             return results;
         }
 
@@ -445,6 +509,35 @@ namespace ReignBetaServer
                 if (invalid == "origin") changed.Origin = ActionOrigin.Console;
                 Check("blocks_offer_" + invalid, !ReadBool(Capture(answer, changed), "valid", true));
             }
+            var guest = new ActionAgreement { Id = "guest_invitation", PlayerId = "player", NpcId = "npc",
+                ConversationId = "conversation", ProposerId = "player", Origin = ActionOrigin.Conversation, State = AgreementState.Offered };
+            guest.Clauses.Add(new ActionClause { Id = "guest", ActionId = "accept_temporary_party_guest", ActorId = "npc",
+                RecipientId = "player", Arguments = new SortedDictionary<string, string>
+                { ["terms.termKind"] = "fixed", ["terms.durationDays"] = "15" } });
+            guest.PlayerAcceptedHash = guest.TermsHash();
+            Dictionary<string, object> GuestAnswer(int echoedDays, string kind) => TestDict("kind", "accept",
+                "proposalId", guest.Id, "revision", guest.Revision, "termsHash", guest.TermsHash(), "reason", "Accepted.",
+                "clauses", new[] { TestDict("actionId", "accept_temporary_party_guest", "actorId", "npc", "recipientId", "player",
+                    "arguments", new[] { TestDict("key", "terms.termKind", "value", kind),
+                        TestDict("key", "terms.durationDays", "value", "15") },
+                    "durationDays", echoedDays, "dueDay", 0, "installments", 1, "intervalDays", 0,
+                    "conditionKind", "", "conditionTargetId", "") });
+            var acceptedGuest = Capture(GuestAnswer(15, "fixed"), guest);
+            Check("first_fixed_guest_offer_accepts_matching_duration_echo", ReadBool(acceptedGuest, "valid", false)
+                && ReadBool(acceptedGuest, "unchangedTermEchoCanonicalized", false));
+            Check("first_fixed_guest_offer_rejects_a_different_echoed_duration",
+                !ReadBool(Capture(GuestAnswer(16, "fixed"), guest), "valid", true));
+            guest.Clauses[0].Arguments["terms.termKind"] = "open_ended";
+            guest.PlayerAcceptedHash = guest.TermsHash();
+            var contradiction = Capture(GuestAnswer(15, "open_ended"), guest);
+            Check("signed_open_ended_guest_offer_with_days_requires_a_new_choice",
+                !ReadBool(contradiction, "valid", true)
+                && ReadString(contradiction, "error", "").Contains("open-ended guest invitation", StringComparison.Ordinal));
+            guest.Clauses[0].Arguments.Remove("terms.durationDays");
+            guest.PlayerAcceptedHash = guest.TermsHash();
+            var openGuest = TestDict("kind", "accept", "proposalId", guest.Id, "revision", guest.Revision,
+                "termsHash", guest.TermsHash(), "reason", "Accepted.", "clauses", Array.Empty<object>());
+            Check("open_ended_guest_offer_can_be_accepted_without_a_day_count", ReadBool(Capture(openGuest, guest), "valid", false));
             return results;
         }
 

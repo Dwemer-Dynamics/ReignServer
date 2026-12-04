@@ -25,12 +25,14 @@ namespace ReignBetaServer
             var second = GossipTestHero("second"); var third = GossipTestHero("third");
             var unrecorded = GossipTestHero("town_only");
             var people = new List<Dictionary<string, object>> { source, player, target, witness, second, third, unrecorded };
-            const string quote = "The next dance is yours, traveler.";
+            const string quote = "You are a disgrace to this court.";
+            player["isRuler"] = true;
             const string privateWords = "The treasury key is under my pillow.";
             Dictionary<string, object> Payload(double day, string session) => GossipFields(
                 "campaignId", campaign, "timelineId", "main", "worldDay", day, "mode", "social_event",
                 "conversationSessionId", session, "playerHeroStringId", "player", "heroStringId", "source",
-                "attendees", people, "opportunitySnapshot", GossipFields("scene", GossipFields("private", false,
+                "attendees", people,
+                "opportunitySnapshot", GossipFields("scene", GossipFields("private", false,
                     "witnessIds", new[] { "witness", "second", "third", "source", "player" })),
                 "gossipPresence", GossipFields("schema", "reign-gossip-presence-v1", "timelineId", "main", "worldDay", day,
                     "rosterComplete", true, "people", people));
@@ -57,9 +59,11 @@ namespace ReignBetaServer
                 }
                 GossipTestPair(c, "witness", "source", 60, 30);
                 var publicPayload = Payload(20.125, "public_scene");
+                publicPayload["sceneParticipants"] = people;
+                publicPayload["groupTurnPlan"] = GossipFields("addressedHeroStringIds", new[] { "source" });
                 var exchange = Store(c, publicPayload, "public_exchange");
                 var heardSignal = Signal(quote);
-                ReadDictionaryList(heardSignal, "publicWitnessSignals").Single()["conduct"] = "public_familiarity";
+                ReadDictionaryList(heardSignal, "publicWitnessSignals").Single()["conduct"] = "sovereign_humiliation";
                 // Real event and party accepted units publish the scene, independently of the
                 // older individual-conversation social-signal flag.
                 var socialUnit = new AcceptedConversationUnit { Campaign = campaign, Hero = "source", Player = "player",
@@ -94,6 +98,17 @@ namespace ReignBetaServer
                 socialUnit.Parsed = unsupported;
                 check("court_invented_source_cannot_create_an_incident", AcceptWitnessedConduct(c, socialUnit, courtSources,
                     PrepareWitnessHearing(socialUnit)).Count == 0, null);
+                const string danceThanks = "That was better than winning a tournament. Thank you.";
+                var danceExchange = Store(c, publicPayload, "dance_thanks_exchange", danceThanks, "I enjoyed our dance.");
+                var danceRows = ReadStringList(danceExchange, "turnIds").SelectMany(id =>
+                    DialogueSelfTestStore.SelectConversationTurns32(c, GossipFields("id", id))).ToList();
+                foreach (string label in new[] { "public_familiarity", "improper_flirtation" })
+                {
+                    socialUnit.Parsed = Signal(danceThanks);
+                    ReadDictionaryList(socialUnit.Parsed, "publicWitnessSignals").Single()["conduct"] = label;
+                    check("dance_thanks_is_not_" + label, AcceptWitnessedConduct(c, socialUnit, danceRows,
+                        PrepareWitnessHearing(socialUnit)).Count == 0, null);
+                }
                 var frozen = GossipFields("timeline", "child", "incident", incident, "observer", "", "result", "", "from", 0d, "to", 21d, "limit", 100, "offset", 0);
                 using (var tx = c.BeginTransaction())
                 {
@@ -191,14 +206,16 @@ namespace ReignBetaServer
                     if (variation == 11) ReadDictionaryList(metadata, "publicWitnessSignals")[0]["existencePrivacy"] = "secret";
                     if (variation == 12) ReadDictionaryList(metadata, "publicWitnessSignals")[0]["promisedSecrecy"] = true;
                     AcceptPersonalGossip(campaign, payload, metadata, excluded, "source", "player", "Would you care to dance?", quote);
+                    check("witness_excludes_invalid_audience_or_source_" + variation, CountJobs() == before, null);
                 }
                 check("witness_requires_actual_public_audience_complete_current_presence_and_salience", CountJobs() == before, null);
                 var quietPayload = Payload(40, "quiet_scene");
                 string input = "*I speak quietly only to Source.* " + privateWords;
                 ProjectPlayerInputForAudience(input, "witness", people, out string publicWords, out _, privateFocusId: "source");
                 var quiet = Store(c, quietPayload, "quiet_exchange", publicWords, "*A private reply was exchanged.*");
+                long beforeQuiet = CountJobs();
                 AcceptPersonalGossip(campaign, quietPayload, Signal(privateWords), quiet, "source", "player", input, privateWords);
-                check("witness_quiet_aside_and_private_npc_reply_cannot_supply_source", CountJobs() == before, null);
+                check("witness_quiet_aside_and_private_npc_reply_cannot_supply_source", CountJobs() == beforeQuiet, null);
 
                 // Retellers and replies receive only the communicated account.
                 var onward = new Dictionary<string, object>(first) { ["hop"] = 2, ["sourceQuote"] = "A guest reportedly accepted a dance." };
@@ -649,13 +666,15 @@ namespace ReignBetaServer
             const string legacy = "combat_91111.2700_0|defender|captain";
             const string victory = "Maireas led a war party to victory.";
             const string defeat = "Nereida led a war party in defeat.";
-            long Battle(string key, string actor, string code, string summary, string transport, string timeline = "main")
+            long Battle(string key, string actor, string code, string summary, string transport, string timeline = "main",
+                Dictionary<string, object> news = null)
             {
                 var evidence = GossipFields("schema", Reign.Core.Contracts.Relationships.ReignWitnessOutcomeRules.Schema,
                     "source", key, "subject", actor, "access", "firsthand", "people", new[] { GossipTestHero(actor) },
                     "listeners", Array.Empty<string>(), "contacts", Array.Empty<Dictionary<string, object>>());
                 var outcome = GossipFields("subjectId", actor, "archetypeId", code, "sourceEventId", key,
                     "provenanceSummary", summary, "witnessOutcome", evidence);
+                if (news != null) outcome["nativeWitnessNews"] = news;
                 return ReputationService.AcceptNativeWitnessOutcome(c, campaign, timeline, outcome, transport, 20, files);
             }
             // Exactly the two genuine native receipts which collided on the pre-upgrade key.
@@ -699,6 +718,30 @@ namespace ReignBetaServer
                 && Battle(firstKey, maireas, "weak_captain", defeat, "contradicted-result") == 0
                 && Battle("combat_v2_0|attacker|" + maireas + "|captain", maireas, "strong_captain", victory, "invalid-receipt") == 0
                 && Battle(firstBattle + "|defender|" + nereida + "|uncaptured", nereida, "coward", defeat, "escape") == 0, null);
+            check("field_odds_use_one_shared_inclusive_65_percent_boundary",
+                ReignWitnessOutcomeRules.BattleOddsBand(100,165) == "comparable"
+                && ReignWitnessOutcomeRules.BattleOddsBand(165,100) == "comparable"
+                && ReignWitnessOutcomeRules.BattleOddsBand(100,166) == "stronger"
+                && ReignWitnessOutcomeRules.BattleOddsBand(166,100) == "weaker"
+                && ReignWitnessOutcomeRules.FieldBattleDelta(0,100,false) == 0, null);
+            check("field_opinion_scales_size_and_upsets_without_rewards_for_looter_cleanup",
+                ReignWitnessOutcomeRules.FieldBattleDelta(100,100,true) == 12
+                && ReignWitnessOutcomeRules.FieldBattleDelta(100,400,true) == 47
+                && ReignWitnessOutcomeRules.FieldBattleDelta(100,20,false) == -25
+                && ReignWitnessOutcomeRules.FieldBattleDelta(100,20,true) == 0
+                && ReignWitnessOutcomeRules.FieldBattleDelta(100,400,false) == 0
+                && ReignWitnessOutcomeRules.FieldBattleDelta(400,400,true) == 24, null);
+            string groupBattle = "combat_v2_" + Guid.NewGuid().ToString("N");
+            var news = GossipFields("kind", "field_battle", "schema", ReignWitnessOutcomeRules.NativeNewsSchema, "event", groupBattle,
+                "own", 100, "opposition", 400, "won", true, "settlement", "local", "realm", "host",
+                "realms", new[] { "origin_a", "origin_b" }, "survivors", true, "x", 10d, "y", 10d);
+            long groupNumber = Battle(groupBattle + "|attacker|" + maireas + "|captain", maireas, "strong_captain", victory,
+                "verified-fighters", news: news);
+            var groupReadback = ReputationStore.DueWitnessGroups(c, GossipFields("timeline", "main", "time", 21d))
+                .SingleOrDefault(row => ReadLong(row, "incident_no", 0) == groupNumber);
+            check("verified_battle_accepts_ordinary_witness_source_without_a_named_listener", groupNumber > 0
+                && ReadInt(groupReadback, "base_delta", 0) == 47
+                && ReadString(groupReadback, "payload_json", "").Contains("origin_b", StringComparison.Ordinal), groupReadback);
             const string gariosSiege = "siege_castle_B5_91117.2100|besieger";
             const string siegeSummary = "Garios failed to take Rhemtoil Castle before the siege ended.";
             long siege = Battle(gariosSiege, "lord_1_7", "inept_besieger", siegeSummary, "siege-record");

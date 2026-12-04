@@ -6,6 +6,70 @@ namespace ReignBetaServer
 {
     internal static partial class ReputationStore
     {
+        internal static void ApplyOrdinaryWitnessNewsSchema(ReignDbConnection c) =>
+            ReignDatabase.ExecuteSql(c, @"ALTER TABLE witness_incidents ADD COLUMN IF NOT EXISTS addressee_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE witness_delivery_intents ADD COLUMN IF NOT EXISTS group_scope TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS witness_group_origins(
+ incident_no BIGINT PRIMARY KEY REFERENCES witness_incidents(incident_no),
+ timeline_id TEXT NOT NULL, seq BIGINT NOT NULL, world_time DOUBLE PRECISION NOT NULL,
+ kind TEXT NOT NULL, event_key TEXT NOT NULL, payload_json TEXT NOT NULL, seed BOOLEAN NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_witness_group_ready ON witness_group_origins(world_time,incident_no) WHERE seed;
+CREATE TABLE IF NOT EXISTS witness_group_dispatches(
+ timeline_id TEXT NOT NULL, seq BIGINT NOT NULL, incident_no BIGINT NOT NULL REFERENCES witness_group_origins(incident_no),
+ world_time DOUBLE PRECISION NOT NULL, routes_json TEXT NOT NULL, PRIMARY KEY(timeline_id,incident_no));
+CREATE INDEX IF NOT EXISTS ix_witness_group_dispatch_incident ON witness_group_dispatches(incident_no);");
+
+        internal static void StoreWitnessOrigin(ReignDbConnection c, Dictionary<string, object> p,
+            ReputationService.WitnessNewsOrigin origin, string addressee)
+        {
+            p["addressee"] = addressee;
+            if (addressee.Length > 0)
+                ReignDatabase.ExecuteSql(c, "UPDATE witness_incidents SET addressee_id=$addressee WHERE incident_no=$incident;", p);
+            if (origin == null) return;
+            p["groupKind"] = origin.Kind; p["groupEvent"] = origin.Event;
+            p["groupPayload"] = Json.Serialize(new
+            {
+                kind = origin.Kind, eventKey = origin.Event, settlement = origin.Settlement, realm = origin.Realm,
+                clan = origin.Clan, realms = origin.Realms, x = origin.X, y = origin.Y, own = origin.Own,
+                opposition = origin.Opposition, odds = origin.Odds, seed = origin.Seed
+            });
+            p["groupSeed"] = origin.Seed;
+            ReignDatabase.ExecuteSql(c, @"INSERT INTO witness_group_origins(incident_no,timeline_id,seq,world_time,kind,event_key,payload_json,seed)
+VALUES($incident,$timeline,$seq,$time,$groupKind,$groupEvent,$groupPayload,$groupSeed);", p);
+        }
+
+        private const string PendingWitnessGroups = @", pending_group AS (
+ SELECT o.* FROM witness_group_origins o JOIN visible v ON v.owner=o.timeline_id AND v.through_seq>=o.seq
+ WHERE o.seed AND o.world_time>=$time-30 AND NOT EXISTS(
+ SELECT 1 FROM witness_group_dispatches d JOIN visible dv ON dv.owner=d.timeline_id AND dv.through_seq>=d.seq
+ WHERE d.incident_no=o.incident_no)) ";
+
+        internal static List<Dictionary<string, object>> DueWitnessGroups(ReignDbConnection c, Dictionary<string, object> p) =>
+            ReignDatabase.QuerySql(c, WitnessScope + PendingWitnessGroups + @"SELECT o.*,i.subject_id,i.second_subject,
+i.policy_version,i.origin_realm,i.origin_clan,i.addressee_id,i.base_delta,i.seriousness
+FROM pending_group o JOIN witness_incidents i USING(incident_no)
+WHERE o.world_time+1.0/24<=$time ORDER BY o.world_time,o.event_key,o.incident_no LIMIT 8;", p);
+
+        internal static void CompleteWitnessGroup(ReignDbConnection c, Dictionary<string, object> p, object routes)
+        {
+            p["groupRoutes"] = Json.Serialize(routes);
+            ReignDatabase.ExecuteSql(c, @"INSERT INTO witness_group_dispatches(timeline_id,seq,incident_no,world_time,routes_json)
+VALUES($timeline,$seq,$incident,$time,$groupRoutes) ON CONFLICT DO NOTHING;", p);
+        }
+
+        internal static Dictionary<string, object> ReadWitnessGroupFirstRecipient(ReignDbConnection c, Dictionary<string, object> p) =>
+            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT d.recipient_id,d.due_time,d.recipient_realm FROM witness_delivery_intents d
+JOIN witness_group_origins o USING(incident_no) JOIN visible v ON v.owner=d.timeline_id AND v.through_seq>=d.seq
+WHERE o.kind=$groupKind AND o.event_key=$groupEvent AND d.audience=$groupRoute AND d.group_scope=$groupScope
+AND d.sender_id='' ORDER BY d.intent_id LIMIT 1;", p).FirstOrDefault();
+
+        internal static HashSet<string> WitnessGroupKnownPeople(ReignDbConnection c, Dictionary<string, object> p) =>
+            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT k.observer_id AS id FROM witness_knowledge k
+JOIN visible v ON v.owner=k.timeline_id AND v.through_seq>=k.seq WHERE k.incident_no=$incident
+UNION SELECT d.recipient_id AS id FROM witness_delivery_intents d
+JOIN visible v ON v.owner=d.timeline_id AND v.through_seq>=d.seq WHERE d.incident_no=$incident AND d.version=1;", p)
+                .Select(row => (string)row["id"]).ToHashSet(StringComparer.Ordinal);
+
         internal static void ApplyWitnessArrivalSchema(ReignDbConnection c) =>
             ReignDatabase.ExecuteSql(c, @"ALTER TABLE witness_incidents ADD COLUMN IF NOT EXISTS origin_realm TEXT NOT NULL DEFAULT '';
 ALTER TABLE witness_incidents ADD COLUMN IF NOT EXISTS origin_clan TEXT NOT NULL DEFAULT '';
@@ -36,11 +100,13 @@ SELECT $child,intent_id,ready_time,confirming_witness FROM witness_arrival_queue
 second_origin_clan=$secondClan,policy_version=$policy
 WHERE incident_no=$incident AND timeline_id=$timeline AND seq=$seq;",p);
 
-        internal static double? NextWitnessArrival(ReignDbConnection c, string timeline)
+        internal static double? NextWitnessArrival(ReignDbConnection c, string timeline, double day = 0)
         {
-            var row = ReignDatabase.QuerySql(c, "SELECT ready_time FROM witness_arrival_queue WHERE timeline_id=$timeline ORDER BY ready_time,intent_id LIMIT 1;",
-                new() {["timeline"]=timeline}).FirstOrDefault();
-            return row == null ? null : Convert.ToDouble(row["ready_time"]);
+            var row = ReignDatabase.QuerySql(c, WitnessScope + PendingWitnessGroups + @"SELECT LEAST(
+(SELECT ready_time FROM witness_arrival_queue WHERE timeline_id=$timeline ORDER BY ready_time,intent_id LIMIT 1),
+(SELECT MIN(world_time)+1.0/24 FROM pending_group)) AS ready_time;",
+                new() {["timeline"]=timeline, ["time"]=day}).FirstOrDefault();
+            return row == null || row["ready_time"] == null || row["ready_time"] == DBNull.Value ? null : Convert.ToDouble(row["ready_time"]);
         }
 
         internal static List<Dictionary<string,object>> DueWitnessArrivals(ReignDbConnection c, Dictionary<string,object> p)
@@ -48,12 +114,14 @@ WHERE incident_no=$incident AND timeline_id=$timeline AND seq=$seq;",p);
             var rows = ReignDatabase.QuerySql(c,WitnessScope + @"SELECT d.intent_id,d.incident_no,d.version,d.sender_id,
 d.recipient_id,d.audience,q.ready_time,q.confirming_witness,i.subject_id,i.second_subject,i.conduct,i.author_id,i.origin_realm,i.origin_clan,i.policy_version,
 COALESCE(d.operation_day,i.world_time) AS origin_time,d.operation_day,i.seriousness,i.base_delta AS original_base,i.summary AS original_summary,i.evidence AS original_evidence,
-z.base_delta,z.evidence,z.reason,z.summary,i.source_kind,i.source_key,(pledge.observer_id IS NOT NULL) AS personal_visit_obligation
+z.base_delta,z.evidence,z.reason,z.summary,i.source_kind,i.source_key,i.addressee_id,o.payload_json AS group_payload,
+(pledge.observer_id IS NOT NULL) AS personal_visit_obligation
 FROM (SELECT * FROM witness_arrival_queue WHERE timeline_id=$timeline AND ready_time<=$time ORDER BY ready_time,intent_id LIMIT 24) q
 JOIN witness_delivery_intents d USING(intent_id)
 LEFT JOIN witness_visit_obligations pledge ON pledge.incident_no=d.incident_no AND pledge.observer_id=d.recipient_id
 JOIN witness_incidents i ON i.incident_no=d.incident_no JOIN witness_versions z
  ON z.incident_no=d.incident_no AND z.version=d.version JOIN visible v ON v.owner=z.timeline_id AND z.seq<=v.through_seq
+LEFT JOIN witness_group_origins o ON o.incident_no=i.incident_no
 ORDER BY q.ready_time,d.intent_id;",p);
             ReadHistoricalNobleJudgments(c,rows);
             foreach (var row in rows.Where(r => ReadBool(r,"historical_noble_judgment",false)))
@@ -124,8 +192,9 @@ ORDER BY d.intent_id LIMIT 1;",p).FirstOrDefault()?["recipient_realm"] as string
         internal static void EnqueueWitnessContact(ReignDbConnection c, Dictionary<string,object> p)
         {
             p.TryAdd("operationDay",DBNull.Value);
+            p.TryAdd("groupScope","");
             ReignDatabase.ExecuteSql(c,@"WITH added AS (INSERT INTO witness_delivery_intents(timeline_id,seq,incident_no,version,sender_id,recipient_id,
-audience,due_time,scheduled_at,recipient_realm,operation_day) VALUES($timeline,$seq,$incident,$version,$sender,$recipient,$audience,$due,$time,$recipientRealm,$operationDay)
+audience,due_time,scheduled_at,recipient_realm,operation_day,group_scope) VALUES($timeline,$seq,$incident,$version,$sender,$recipient,$audience,$due,$time,$recipientRealm,$operationDay,$groupScope)
 ON CONFLICT DO NOTHING RETURNING intent_id) INSERT INTO witness_arrival_queue(timeline_id,intent_id,ready_time)
 SELECT $timeline,intent_id,$due FROM added;",p);
         }

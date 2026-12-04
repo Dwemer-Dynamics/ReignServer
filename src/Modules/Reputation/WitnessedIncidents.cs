@@ -9,9 +9,12 @@ namespace ReignBetaServer
         internal sealed record WitnessedFact(string Campaign, string Timeline, double Day, string Kind, string Key,
             string Receipt, string Hash, string Conduct, string Subject, string SecondSubject, string Author,
             string Summary, int Base, double Seriousness, string Evidence = "firsthand", string Realm = "", string Clan = "",
-            string SecondClan = "");
+            string SecondClan = "", string Addressee = "", WitnessNewsOrigin News = null);
+        internal sealed record WitnessNewsOrigin(string Kind, string Event, string Settlement, string Realm, string Clan,
+            string[] Realms, double? X = null, double? Y = null, int? Own = null, int? Opposition = null,
+            string Odds = "", bool Seed = true, string SharedSummary = "");
         internal sealed record WitnessContact(string Hero, string Audience, bool Local, double TravelDays, string Realm = "");
-        internal sealed record WitnessStake(string Subject, double Weight, double Temperament);
+        internal sealed record WitnessStake(string Subject, double Weight, double Temperament, int? Basis = null, int Personal = 0);
         internal sealed record WitnessExposure(string Hero, string Route, double Bond, double Loyalty, double Temperament,
             IReadOnlyList<WitnessStake> Stakes, IReadOnlyList<WitnessContact> Contacts);
 
@@ -62,6 +65,7 @@ namespace ReignBetaServer
             p["policy"] = RelationshipsService.WitnessOpinionsActive(c,fact.Campaign,fact.Timeline) ? 1 : 0;
             ReputationStore.StampWitnessLocation(c,p);
             ReputationStore.InsertWitnessVersion(c, p);
+            if (fact.News != null || fact.Addressee.Length != 0) ReputationStore.StoreWitnessOrigin(c, p, fact.News, fact.Addressee);
             var visitTerms=fact.Conduct=="repeated_house_visit" && fact.Kind=="native_outcome" && fact.Evidence=="firsthand"
                 ? DialogueService.PrivateVisitVowHolders(c,fact.Timeline,fact.Subject,fact.Day) : null;
             if (visitTerms?.Count>0) ReputationStore.RecordVisitObligations(c,incident,visitTerms);
@@ -118,8 +122,9 @@ namespace ReignBetaServer
                 bool silent = roll < chance;
                 double protective = harmful ? Math.Clamp(person.Bond / 100d, 0, 1) * person.Loyalty : 0;
                 double inclination = Math.Clamp(person.Temperament - .20 * protective, 0, 1);
-                knowledge.Add(new() { ["observer"] = person.Hero, ["sender"] = fact.Author, ["route"] = person.Route,
-                    ["silent"] = silent ? 1 : 0, ["chance"] = chance, ["roll"] = roll, ["inclination"] = inclination });
+                if (fact.Kind != "accepted_personal_reaction")
+                    knowledge.Add(new() { ["observer"] = person.Hero, ["sender"] = fact.Author, ["route"] = person.Route,
+                        ["silent"] = silent ? 1 : 0, ["chance"] = chance, ["roll"] = roll, ["inclination"] = inclination });
                 if (bystander && !silent && person.Contacts.Count > 0) candidates.Add((person, inclination));
                 foreach (var stake in person.Stakes)
                 {
@@ -128,8 +133,9 @@ namespace ReignBetaServer
                     {
                         "authoritative" or "firsthand" => 1, "corroborated" => .75, "credible_report" => .40, _ => 0
                     };
-                    int basis = visitTerms?.ContainsKey(person.Hero)==true && stake.Subject==fact.Subject ? -18 : fact.Base;
+                    int basis = visitTerms?.ContainsKey(person.Hero)==true && stake.Subject==fact.Subject ? -18 : stake.Basis ?? fact.Base;
                     int desired = WitnessedChange(basis, evidence, stake.Weight, stake.Temperament);
+                    if (stake.Personal < 0 && stake.Personal < desired) desired = stake.Personal;
                     if (original != null)
                     {
                         original.TryGetValue((person.Hero,stake.Subject),out var first);
@@ -142,7 +148,7 @@ namespace ReignBetaServer
                 }
             }
             p["knowledge"] = Json.Serialize(knowledge);
-            ReputationStore.InsertWitnessKnowledge(c, p);
+            if (knowledge.Count != 0) ReputationStore.InsertWitnessKnowledge(c, p);
             ApplyWitnessReactions(c, fact.Campaign, fact.Timeline, p, reactions);
             int rank = 0;
             bool seeded = false;

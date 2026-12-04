@@ -225,16 +225,14 @@ namespace ReignBetaServer
                 Publish(Guild("nonroyal_unclassified"));
                 bool discretion=Incidents().Count==beforeControl;
                 Publish(Guild("nonroyal_classified",GossipFields("publicWitnessSignals",new[]{classified})));
-                bool qualified=Incidents().Count==beforeControl+1 && Incidents().Any(r=>
-                    ReadString(r,"author_id","")==amenon && ReadString(r,"conduct","")=="public_familiarity"
-                    && ReadString(r,"summary","").EndsWith("“"+oath+"”",StringComparison.Ordinal));
+                bool qualified=Incidents().Count==beforeControl;
                 people[amenon]["motherId"]=player;
                 Publish(Guild("nonroyal_related",GossipFields("publicWitnessSignals",new[]{classified})));
                 people[amenon]["motherId"]="";
                 var secrecy=new Dictionary<string,object>(classified) {["existencePrivacy"]="private"};
                 Publish(Guild("nonroyal_private",GossipFields("publicWitnessSignals",new[]{classified},"gossipSignals",new[]{secrecy})));
                 check("public_etiq_nonroyal_model_classification_respects_kinship_secrecy_and_ordinary_uncharged_turns",
-                    discretion && qualified && Incidents().Count==beforeControl+1,null);
+                    discretion && qualified && Incidents().Count==beforeControl,null);
 
                 const string praisedClause="Rhagaea returned the relief to the town.";
                 var approval=new Dictionary<string,object>(allegation) {["conduct"]="public_commendation",["evidenceQuote"]=praisedClause};
