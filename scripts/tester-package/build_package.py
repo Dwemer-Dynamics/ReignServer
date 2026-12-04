@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 
 SCHEMA = 'reign-tester-package-v1'
 CONTENT = ('GUI/', 'ModuleData/', 'EventArt/', 'TavernArt/', 'Videos/',
-           'PortraitCache/_shared/', 'TavernHousePortraits/')
+           'PortraitCache/_shared/')
 SUPPORT = ('reignctl', 'reign_versions.py', 'reignserver.service', 'install-reign-control.sh',
            'prepare-systemd-sessions.sh', 'reign-control.py', 'reign-recover.py',
            'Start-ReignServer-Wsl.ps1', 'Prepare-LinuxRuntime.py', 'Prepare-MemorySelection.py')

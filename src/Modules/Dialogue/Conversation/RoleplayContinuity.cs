@@ -30,21 +30,24 @@ namespace ReignBetaServer
                 || !ConversationStructureMatches(envelope, ReadDictionaryList(request, "messages"))
                 || receipt.Messages.Any(message => ReadString(message, "content", "").StartsWith("HISTORICAL REFERENCE ", StringComparison.Ordinal)))
                 return null;
-            if (!ReadString(receipt.Messages.LastOrDefault(), "content", "").StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal))
+            int playerMessageIndex = LatestPlayerMessageIndex(receipt.Messages);
+            if (playerMessageIndex < 0)
                 return null;
 
             // The current contribution is part of the window. Keep the role
             // and exact observer-projected body that the initial writer received.
-            var window = receipt.Messages.Select((message, index) => (Message: message, Index: index)).Where(entry => {
+            var authored = receipt.Messages.Select((message, index) => (Message: message, Index: index)).Where(entry => {
                 string content = ReadString(entry.Message, "content", "");
-                return content.StartsWith("HISTORICAL ", StringComparison.Ordinal)
-                    || content.StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal);
-            }).TakeLast(30).ToList();
-            var historicalIndices = window.Take(window.Count - 1).Select(entry => entry.Index).ToHashSet();
+                return entry.Index == playerMessageIndex || content.StartsWith("HISTORICAL ", StringComparison.Ordinal)
+                    || content.StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal);
+            }).ToList();
+            int start = Math.Min(Math.Max(0, authored.Count - 30), authored.FindIndex(entry => entry.Index == playerMessageIndex));
+            var window = authored.Skip(start).ToList();
+            var transcriptIndices = window.Where(entry => entry.Index != playerMessageIndex).Select(entry => entry.Index).ToHashSet();
             // The original builder bound these ranges to source-tagged bytes. A
             // partial exchange at the window boundary needs its separate original.
             foreach (var exchange in receipt.Exchanges ?? new())
-                if (Enumerable.Range(exchange.FirstMessageIndex, exchange.MessageCount).All(historicalIndices.Contains))
+                if (Enumerable.Range(exchange.FirstMessageIndex, exchange.MessageCount).All(transcriptIndices.Contains))
                     completeExchanges.Add((exchange.SourceId, exchange.Text));
             return window.Select(entry => CloneDictionary(entry.Message)).ToList();
         }
@@ -222,7 +225,7 @@ namespace ReignBetaServer
                             + ". Sex does not establish identity, rank, or title. Correct any opposite-sex direct address."
                             + (authoredWindow == null
                                 ? "\nLATEST PLAYER MESSAGE: " + latestPlayerText
-                                : "\nThe exact recent authored turns follow. Use them as evidence and answer the latest player turn.")
+                                : "\nThe exact recent authored turns follow. Use them as evidence and respond to the current exchange.")
                             + "\n" + ReadString(payload, "protectedContinuityPrompt", "")
                             + "\n" + BuildTemporaryGuestDialoguePromptBlock(payload, heroId)
                             + "\nDETECTED VIOLATIONS: " + Json.Serialize(presentedViolations)
