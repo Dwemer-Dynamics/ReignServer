@@ -91,7 +91,7 @@ namespace ReignBetaServer
             using (var c = ReignDatabase.OpenCampaignConnection(campaign))
             {
                 double day=ReadDouble(payload,"worldDay",-1);
-                double? next=ReputationStore.NextWitnessArrival(c,GossipTimeline(payload));
+                double? next=ReputationStore.NextWitnessArrival(c,GossipTimeline(payload),day);
                 witnessed=next.HasValue && day>=next.Value && ReadString(payload,"gossipClockEpoch","")==GossipClockEpoch(c);
                 if (!prose && !witnessed) return GossipFields("ok", true, "enabled", false);
                 EnsurePersonalGossipSchema(c);
