@@ -29,16 +29,11 @@ namespace ReignBetaServer
             foreach (string field in PortraitVisionFields) descriptions.Add(field, LocalTextVisionPlaceholder(field));
             var templatePayload = new Dictionary<string, object>(payload);
             templatePayload["resolvedPortraitVision"] = TestDict("description", descriptions);
-            string tavernClothing = IsTavernHousePortrait(templatePayload)
-                ? ExpandPortraitIdentityTokens(templatePayload, PromptService.LoadPromptTemplate("tavern_house_portrait_clothing.txt").Trim())
-                    .Replace("[TAVERN ROLE]", TavernHousePortraitRole(templatePayload))
-                : null;
-            string template = ApplyPortraitProductPromptContract(BuildPortraitPrompt(
-                templatePayload, clientPrompt, residentClothingGuidance: tavernClothing));
+            string template = ApplyPortraitProductPromptContract(BuildPortraitPrompt(templatePayload, clientPrompt));
             string remaining = template;
             foreach (string field in PortraitVisionFields)
             {
-                if (field == "outfit" && !PreserveResidentClothing(payload)) continue;
+                if (field == "outfit" && (!PreserveResidentClothing(payload) || IsTavernHousePortrait(payload))) continue;
                 string placeholder = LocalTextVisionPlaceholder(field);
                 int index = remaining.IndexOf(placeholder, StringComparison.Ordinal);
                 if (index < 0) throw new InvalidDataException("The local portrait prompt omitted an expected vision field.");

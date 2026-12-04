@@ -47,7 +47,10 @@ namespace ReignBetaServer
         {
             // Identity keys remain in the checkpoint and seed. Prose receives only
             // human-readable facts so missing display names cannot become raw IDs.
+            hero = CurrentTavernHousePromptProfile(hero);
             var facts = new Dictionary<string, object>();
+            string occupationRule = TavernHouseRoleInstruction(hero);
+            if (occupationRule.Length > 0) facts["currentOccupationRule"] = occupationRule;
             foreach (string key in new[] { "name", "age", "ageContext", "occupation", "title", "isLord", "isRuler", "isClanLeader", "isNotable", "isWanderer", "isAlive", "isFemale",
                 "clanName", "clanTier", "kingdomName", "houseName", "roleLabel", "homeSettlementName", "fatherName", "motherName", "spouseName", "childrenNames",
                 "nativeEncyclopediaText", "traits", "skills" })

@@ -348,6 +348,14 @@ namespace ReignBetaServer
                         "Use each saved rival's exact individual witnessed day count. Include all saved rival counts; this does not require naming them all in speech.")
                 }, null, false);
             }
+            if (payload.TryGetValue("authoritativeApproachOpening", out object patrolOpening) && ToBool(patrolOpening)
+                && payload.TryGetValue("authoritativeApproachKind", out object patrolKind) && Convert.ToString(patrolKind) == "patrol"
+                && payload.TryGetValue("authoritativeApproachBrief", out object patrolRawBrief) && patrolRawBrief is Dictionary<string, object> patrolBrief)
+            {
+                string reason = patrolBrief.TryGetValue("reason", out object savedReason) ? Convert.ToString(savedReason) : "";
+                if (reason == ReignBeta.Shared.PlayerApproachPolicy.PatrolRoutineCheck || reason == ReignBeta.Shared.PlayerApproachPolicy.PatrolCourtesy)
+                    properties["approachOpeningEvidence"] = Object(new Dictionary<string, object> { ["reason"] = String(new[] { reason }) }, null, false);
+            }
             if (payload.TryGetValue("rescueOpening", out object rescueOpening) && ToBool(rescueOpening))
                 properties["rescueOpeningEvidence"] = Object(new Dictionary<string, object> {
                     ["eventId"] = String(), ["kind"] = String(new[] { "battle_rescue", "prison_rescue", Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind })

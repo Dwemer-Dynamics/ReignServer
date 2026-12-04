@@ -169,17 +169,18 @@ namespace ReignBetaServer
             }
         }
 
-        private static string PortraitVisionIdentityPrompt(Dictionary<string, object> payload, bool keepResidentOutfit = true)
+        private static string PortraitVisionIdentityPrompt(Dictionary<string, object> payload)
         {
             var evidence = ReadDictionary(payload, "resolvedPortraitVision");
             var description = ReadDictionary(evidence, "description");
             if (description == null) throw new InvalidDataException("Text-based portrait generation requires a successful vision description.");
-            string facts = string.Join("\n", PortraitVisionFields.Where(x => x != "outfit" || PreserveResidentClothing(payload))
+            bool tavern = IsTavernHousePortrait(payload);
+            bool keepResidentOutfit = PreserveResidentClothing(payload) && !tavern;
+            string facts = string.Join("\n", PortraitVisionFields.Where(x => x != "outfit" || keepResidentOutfit)
                 .Select(key => key + ": " + ReadString(description, key, "unknown")));
             string introduction = ExpandPortraitIdentityTokens(payload,
                 "Create a photographic full-body portrait of a [AGE]-year-old [GENDER]. "
-                + (PreserveResidentClothing(payload)
-                    ? keepResidentOutfit ? "Retain the described encountered outfit. " : "Use the garment guidance below. "
+                + (tavern ? "" : keepResidentOutfit ? "Retain the described encountered outfit. "
                     : "Clothing follows [CULTURE] [SOCIAL STATION] fashion at clan tier [CLAN TIER]. ")
                 + "Use the authoritative age, sex, native weight and native build in the physique layer. Generate from written traits alone. Never print metadata.\n");
             return introduction + "FACIAL APPEARANCE AND HAIR — SOURCE-GROUNDED OBSERVATIONS\n"
