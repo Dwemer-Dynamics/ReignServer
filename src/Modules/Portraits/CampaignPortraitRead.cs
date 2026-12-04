@@ -12,7 +12,7 @@ namespace ReignBetaServer
         private const int MaxCampaignPortraitBytes = 24 * 1024 * 1024;
         private const int MaxCampaignPortraitMetadataBytes = 512 * 1024;
 
-        private sealed record CampaignPortraitSnapshot(byte[] Image, Dictionary<string, object> Receipt, bool Custom);
+        private sealed record CampaignPortraitSnapshot(byte[] Image, Dictionary<string, object> Receipt, bool Custom, bool SharedTavernDefault = false);
 
         internal static Dictionary<string, object> CampaignPortraitProductApi(Dictionary<string, object> payload)
         {
@@ -49,7 +49,7 @@ namespace ReignBetaServer
             return TestDict("ok", true, "status", "current", "campaignId", campaign, "heroStringId", hero,
                 "timelineId", timeline, "sharedActivityGeneration", generation, "custom", snapshot.Custom,
                 "sha256", Sha256Hex(snapshot.Image), "imageBase64", Convert.ToBase64String(snapshot.Image),
-                "portraitReceipt", snapshot.Receipt);
+                "portraitReceipt", snapshot.Receipt, "sharedTavernDefault", snapshot.SharedTavernDefault);
         }
 
         // Own FileLock through selection, all witness reads and the image copy.
@@ -108,7 +108,11 @@ namespace ReignBetaServer
             var receipt = ReadDictionary(metadata, "productReceipt");
             if (receipt != null && !CampaignPortraitReceiptMatches(receipt, Sha256Hex(master)))
                 throw new InvalidDataException("The campaign portrait bytes do not match the stored receipt.");
-            return new CampaignPortraitSnapshot(master, receipt, false);
+            // Older clients registered a copy of the packaged tavern default. Keep
+            // compatibility with them while letting shared-library clients ignore that copy.
+            bool sharedDefault = receipt == null && ReadString(metadata, "source", "") == "shipped_tavern"
+                && ReadString(metadata, "campaignId", "") == campaign && ReadString(metadata, "heroStringId", "") == hero;
+            return new CampaignPortraitSnapshot(master, receipt, false, sharedDefault);
         }
 
         internal static bool RequireCampaignBackupDirectory(string root, string directory) =>

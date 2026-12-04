@@ -322,7 +322,7 @@ namespace ReignBetaServer
         {
             payload = payload ?? new Dictionary<string, object>();
             string sessionId = ReadFirstString(payload, "conversationSessionId", "sessionId");
-            string exchangeId = ReadFirstString(payload, "sceneTurnId", "turnId", "exchangeId");
+            string exchangeId = ReadFirstString(payload, "sceneTurnId", "exchangeId", "turnId");
             string playerName = ReadString(payload, "playerName", "Player");
             List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
             foreach (Dictionary<string, object> raw in ReadDictionaryList(payload, "groupTranscript"))
@@ -372,6 +372,15 @@ namespace ReignBetaServer
                         ["text"] = text
                     });
                 }
+            }
+
+            // Native chat includes the submitted player row in the transcript sent to
+            // each speaker. The separately projected current input owns this turn.
+            if (IsPartyChatPlayerExchange(payload) && !string.IsNullOrWhiteSpace(sessionId) && !string.IsNullOrWhiteSpace(exchangeId)
+                && !string.IsNullOrWhiteSpace(currentPlayerText))
+            {
+                result.RemoveAll(row => ReadString(row, "role", "") == "player"
+                    && ReadString(row, "sessionId", "") == sessionId && ReadString(row, "exchangeId", "") == exchangeId);
             }
 
             List<Dictionary<string, object>> ordered = result.OrderBy(row => ReadInt(row, "sequence", 0)).ToList();

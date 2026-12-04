@@ -176,7 +176,8 @@ namespace ReignBetaServer
         internal static PromptLiveTurnBudgetResult BuildBudgetedConversationLiveTurn(
             string templateName, string transcriptValueKey, Dictionary<string, string> values,
             string conversationScenePrompt, string roleAttribution, string npcRelationshipBlock,
-            string globalPrefix, string characterPrefix, int targetOverride = 0, Dictionary<string, object> capacity = null)
+            string globalPrefix, string characterPrefix, int targetOverride = 0, Dictionary<string, object> capacity = null,
+            bool partyPlayerExchange = false)
         {
             values = values ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string context = values.TryGetValue("contextPullText", out string c) ? c ?? "" : "";
@@ -191,6 +192,7 @@ namespace ReignBetaServer
             int inputAllowance = ReadInt(capacity, "inputAllowance", ConversationUnverifiedInputLimit);
             int target = Math.Min(targetOverride > 0 ? targetOverride : 32000 * 3, inputAllowance * 3);
             string liveTemplate = PromptService.LoadPromptTemplate(templateName);
+            if (partyPlayerExchange) liveTemplate = RefinePartyChatBeatInstruction(liveTemplate);
             Func<string> assemble = () => AssembleConversationLiveTurn(templateName, values,
                 conversationScenePrompt, roleAttribution, relationship, liveTemplate);
             Func<string, int> total = live => (globalPrefix ?? "").Length + (characterPrefix ?? "").Length + live.Length;
@@ -325,6 +327,10 @@ namespace ReignBetaServer
                 }
             };
         }
+
+        private static string RefinePartyChatBeatInstruction(string template) => template.Replace(
+            "Answer the latest player message directly. Earlier lines provide continuity but are not the current question.",
+            "Carry the exchange forward. Answer questions directed to you.", StringComparison.Ordinal);
         private static Dictionary<string, object> PromptBudgetComponentSizes(
             string context, string transcript, string relationship,
             string scene, string role)
@@ -792,10 +798,11 @@ namespace ReignBetaServer
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, eventPayload, state, contextPullText,
                 eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true);
             var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event");
+            bool partyPlayerExchange = IsPartyChatPlayerExchange(eventPayload);
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "event_live_turn_template.txt", "eventHistoryText", values,
                 conversationScenePrompt, roleAttribution,
-                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity);
+                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity, partyPlayerExchange: partyPlayerExchange);
             promptPhaseTiming["budgetCompactionMs"] = promptPhaseTimer.ElapsedMilliseconds;
             contextPullText = budgeted.ContextPullText;
             canonicalTranscript = budgeted.CanonicalTranscript;
@@ -829,7 +836,8 @@ namespace ReignBetaServer
                 lines => CharactersService.FormatEventLinesForObserver(lines, eventPayload, heroId, identityView), heroId,
                 playerName, playerText, true,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView),
-                BuildConfiguredObservedGroupTurnStage(campaignId, eventPayload, heroId, playerText));
+                BuildConfiguredObservedGroupTurnStage(campaignId, eventPayload, heroId, playerText),
+                partyPlayerExchange ? eventPayload : null);
             FinalizeContinuityPromptBudget(envelope, eventPayload, capacity);
             envelope.Diagnostics["memoryRecallGrounding"] = BindDeliveredMemoryRecallEvidence(eventPayload, heroId, envelope.Messages, heroName, eventLines,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView), envelope.Diagnostics);

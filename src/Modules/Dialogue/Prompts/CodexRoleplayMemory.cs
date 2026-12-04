@@ -33,7 +33,11 @@ namespace ReignBetaServer
             // conversation stay in the thread. Custom unstructured prompts remain fresh.
             var messages = ReadDictionaryList(request, "messages");
             int reference = messages.FindIndex(m => ReadString(m, "content", "").StartsWith("REFERENCE CONTEXT —", StringComparison.Ordinal));
-            if (reference < 1 || !ReadString(messages.LastOrDefault(), "content", "").StartsWith("LATEST PLAYER TURN ", StringComparison.Ordinal)
+            var diagnostics = ReadDictionary(request, "promptEnvelope");
+            int playerMessageIndex = diagnostics != null && ConversationStructureReceipts.TryGetValue(diagnostics, out var receipt)
+                ? LatestPlayerMessageIndex(receipt.Messages) : messages.Count - 1;
+            if (reference < 1 || playerMessageIndex <= reference || playerMessageIndex >= messages.Count
+                || !ReadString(messages[playerMessageIndex], "content", "").StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
                 || string.IsNullOrWhiteSpace(ReadString(metadata, "sessionId", ""))
                 || string.IsNullOrWhiteSpace(ReadString(metadata, "timelineId", ""))) return;
             metadata["persistentRoleplay"] = true;
@@ -47,8 +51,9 @@ namespace ReignBetaServer
                 "stable", stable, "lookupMode", mode)));
             metadata["promptContractHash"] = PromptHash(CanonicalJson(stable) + "|roleplay-v1|" + mode);
             metadata["incrementalContext"] = "CURRENT ENGINE UPDATE — supersedes older reference context, scene state and memory selections. "
-                + "Continue only the accepted conversation. The latest player contribution follows.\n\n"
-                + BuildCodexMessageBlocks(messages.Where((m, i) => i == reference || i == messages.Count - 1));
+                + "Continue only the accepted conversation. The current exchange follows.\n\n"
+                + BuildCodexMessageBlocks(messages.Where((m, i) => i == reference || i == playerMessageIndex
+                    || i > playerMessageIndex && ReadString(m, "content", "").StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal)));
             if (mode != "direct") return;
             var accessSource = CharactersService.DeepCloneProfileDictionary(source ?? TestDict());
             accessSource["identityView"] = CharactersService.DeepCloneProfileDictionary(identity ?? TestDict());
