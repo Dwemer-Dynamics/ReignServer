@@ -30,7 +30,8 @@ namespace ReignBetaServer
             if (epoch.Length==0 || epoch!=GossipClockEpoch(c) || WorldSimulationService.ActiveWorldHistoryTimeline(c)!=timeline) return 0;
             var p=GossipFields("timeline",timeline,"time",day,"campaign",campaign);
             var pending=ReputationStore.DueWitnessArrivals(c,p);
-            if (pending.Count==0) return 0;
+            var dueGroups = ReputationStore.DueWitnessGroups(c, p);
+            if (pending.Count==0 && dueGroups.Count==0) return 0;
             var people=ReadDictionaryList(ReadDictionary(payload,"gossipPresence"),"people")
                 .Where(row=>GossipHeroId(row).Length>0).GroupBy(GossipHeroId,StringComparer.Ordinal)
                 .ToDictionary(g=>g.Key,g=>g.First(),StringComparer.Ordinal);
@@ -48,6 +49,7 @@ namespace ReignBetaServer
             var available=people.Values.Where(GossipCommunicationAvailable).Select(GossipHeroId).ToList();
             p["eligible"]=Json.Serialize(available);
             string player=ReadString(payload,"playerHeroStringId","");
+            if (dueGroups.Count != 0) DispatchWitnessGroups(c, p, people, player, day);
             var due = ReputationStore.DueWitnessArrivals(c,p).Where(r=>captured.Contains(Convert.ToInt64(r["intent_id"]))).ToList();
             var superseded = ReputationStore.SupersededWitnessMessages(c,timeline,day,due);
             var updatedSenders = new Dictionary<(string,long),int>();
@@ -110,6 +112,112 @@ namespace ReignBetaServer
             return count;
         }
 
+        private static void DispatchWitnessGroups(ReignDbConnection c, Dictionary<string, object> tick,
+            Dictionary<string, Dictionary<string, object>> people, string player, double day)
+        {
+            var eligible = people.Values.Where(person => GossipCommunicationAvailable(person)
+                && !GossipSameId(GossipHeroId(person), player) && !ReadBool(person, "isPlayer", false)).ToArray();
+            var bySettlement = eligible.ToLookup(person => ReadString(person, "settlementId", ""), StringComparer.Ordinal);
+            var byRealm = eligible.ToLookup(person => ReadString(person, "kingdomId", ""), StringComparer.Ordinal);
+            var byClan = eligible.ToLookup(person => ReadString(person, "clanId", ""), StringComparer.Ordinal);
+            foreach (var row in ReputationStore.DueWitnessGroups(c, tick))
+            {
+                var p = new Dictionary<string, object>(tick) { ["incident"] = row["incident_no"], ["version"] = 1, ["sender"] = "" };
+                var origin = TryParseJsonObject(ReadString(row, "payload_json", "{}"));
+                string kind = ReadString(origin, "kind", ""), eventKey = ReadString(origin, "eventKey", "");
+                string settlement = ReadString(origin, "settlement", ""), realm = ReadString(origin, "realm", "");
+                string clan = ReadString(origin, "clan", "");
+                double sourceDay = ReadDouble(row, "world_time", day);
+                var known = ReputationStore.WitnessGroupKnownPeople(c, p);
+                known.Add(ReadString(row, "subject_id", ""));
+                known.Add(ReadString(row, "second_subject", ""));
+                known.Add(ReadString(row, "addressee_id", ""));
+                var routes = new List<object>();
+                double x = ReadDouble(origin, "x", double.NaN), y = ReadDouble(origin, "y", double.NaN);
+                if (!double.IsFinite(x) || !double.IsFinite(y))
+                {
+                    var anchor = settlement.Length == 0 ? null
+                        : bySettlement[settlement].Where(person => ReadBool(person, "positionKnown", false))
+                            .OrderBy(GossipHeroId, StringComparer.Ordinal).FirstOrDefault();
+                    x = ReadDouble(anchor, "positionX", double.NaN); y = ReadDouble(anchor, "positionY", double.NaN);
+                }
+                double Distance(Dictionary<string, object> person)
+                {
+                    if (!ReadBool(person, "positionKnown", false) || !double.IsFinite(x) || !double.IsFinite(y)) return double.PositiveInfinity;
+                    double dx = ReadDouble(person, "positionX", double.NaN) - x, dy = ReadDouble(person, "positionY", double.NaN) - y;
+                    double distance = Math.Sqrt(dx * dx + dy * dy);
+                    return double.IsFinite(distance) ? distance : double.PositiveInfinity;
+                }
+                void TryRoute(string name, string scope, IEnumerable<Dictionary<string, object>> contacts, bool local, double chance = 1)
+                {
+                    string prefix = eventKey + "|" + name + "|" + scope;
+                    if (ReputationService.DeterministicSocialRoll(prefix + "|tell") >= chance)
+                    {
+                        routes.Add(new { route = name, scope, status = "stayed_quiet" });
+                        return;
+                    }
+                    p["groupKind"] = kind; p["groupEvent"] = eventKey;
+                    p["groupRoute"] = name; p["groupScope"] = scope;
+                    var previous = ReputationStore.ReadWitnessGroupFirstRecipient(c, p);
+                    if (previous != null)
+                    {
+                        string priorRecipient = ReadString(previous, "recipient_id", "");
+                        if (priorRecipient.Length == 0 || !known.Add(priorRecipient))
+                        {
+                            routes.Add(new { route = name, scope, status = "already_known" });
+                            return;
+                        }
+                        p["due"] = ReadDouble(previous, "due_time", day);
+                        p["recipient"] = priorRecipient; p["audience"] = name;
+                        p["recipientRealm"] = ReadString(previous, "recipient_realm", "");
+                        ReputationStore.EnqueueWitnessContact(c, p);
+                        routes.Add(new { route = name, scope, recipient = priorRecipient, status = "scheduled_shared_report" });
+                        return;
+                    }
+                    var available = contacts.Where(person => !known.Contains(GossipHeroId(person))
+                        && (local || double.IsFinite(Distance(person))));
+                    var choice = available.OrderBy(Distance).ThenBy(person =>
+                            ReputationService.DeterministicSocialRoll(prefix + "|" + GossipHeroId(person))).FirstOrDefault();
+                    if (choice == null)
+                    {
+                        routes.Add(new { route = name, scope, status = "no_eligible_contact" });
+                        return;
+                    }
+                    string id = GossipHeroId(choice);
+                    double draw = ReputationService.DeterministicSocialRoll(prefix + "|delay");
+                    double delay = local ? (1 + 2 * draw) / 24d : Math.Max(3 / 24d, Distance(choice) / 96d * (.45 + .20 * draw));
+                    p["due"] = sourceDay + delay;
+                    p["recipient"] = id; p["audience"] = name; p["recipientRealm"] = ReadString(choice, "kingdomId", "");
+                    ReputationStore.EnqueueWitnessContact(c, p);
+                    known.Add(id);
+                    routes.Add(new { route = name, scope, recipient = id, status = "scheduled" });
+                }
+                if (kind == "field_battle")
+                {
+                    var local = settlement.Length != 0 ? bySettlement[settlement] : eligible.Where(person => Distance(person) <= 24);
+                    TryRoute("soldiers_local", settlement, local, true);
+                    var realms = new[] { realm }.Concat(ReadStringList(origin, "realms"))
+                        .Where(id => id.Length != 0).Distinct(StringComparer.Ordinal).Take(8);
+                    foreach (string routeRealm in realms)
+                        TryRoute(routeRealm == realm ? "soldiers_host" : "soldiers_home", routeRealm, byRealm[routeRealm], false);
+                }
+                else if (kind == "tournament" && settlement.Length != 0)
+                    TryRoute("arena_crowd", settlement, bySettlement[settlement], true);
+                else if (kind == "staff" && settlement.Length != 0)
+                {
+                    double chance = ReadDouble(row, "seriousness", 0) >= .45 ? .5 : .25;
+                    TryRoute("household_staff", settlement, bySettlement[settlement], true, chance);
+                }
+                else if (kind == "workshop" && settlement.Length != 0)
+                {
+                    TryRoute("workshop_workers_town", settlement, bySettlement[settlement], true, .65);
+                    if (clan.Length != 0)
+                        TryRoute("workshop_workers_clan", clan, byClan[clan], false, .65);
+                }
+                ReputationStore.CompleteWitnessGroup(c, p, routes);
+            }
+        }
+
         private static List<Dictionary<string,object>> WitnessHearsayStakes(ReignDbConnection c,string timeline,Dictionary<string,object> source,string recipient,
             Dictionary<string,object> person,Dictionary<string,Dictionary<string,object>> people,Dictionary<string,object> traits,out double bond)
         {
@@ -137,6 +245,15 @@ namespace ReignBetaServer
                 double temperament=WitnessTemperament(conduct,traits,family);
                 double evidence=conduct=="public_accusation" ? 0 : .40;
                 int basis=ReadInt(source,"base_delta",0);
+                string addressee = ReadString(source, "addressee_id", "");
+                if (addressee.Length > 0 && FlirtationConduct(conduct))
+                {
+                    bool obligation = GossipSameId(ReadString(person, "spouseId", ""), subject)
+                        || ReadInt(pair, "lover_active", 0) != 0 || ReadInt(pair, "affair_active", 0) != 0
+                        || ReadString(pair, "romance_stage", "") == "serious_attraction";
+                    if (GossipSameId(recipient, addressee) || GossipSameId(recipient, ReadString(source, "author_id", ""))
+                        || !PublicFlirtationStake(conduct, traits, obligation)) basis = 0;
+                }
                 if (conduct=="repeated_house_visit" && ReadBool(source,"personal_visit_obligation",false) && original==null)
                     basis+=-18-ReadInt(source,"original_base",-4);
                 int wanted=ReputationService.WitnessedChange(basis,evidence,stake,temperament);
@@ -229,6 +346,14 @@ namespace ReignBetaServer
             p["allies"]=Json.Serialize(allied);
             var contacts=ReputationStore.WitnessBroadContacts(c,p).Select(r=>people.TryGetValue((string)r["id"],out var person) ?
                     WitnessTravelContact(sender,person,(string)r["reach"]) : null).Where(r=>r!=null).ToList();
+            if (ReadString(source, "conduct", "") == "workshop_purchase")
+            {
+                var origin = TryParseJsonObject(ReadString(source, "group_payload", "{}"));
+                string town = ReadString(origin, "settlement", ""), clan = ReadString(origin, "clan", "");
+                contacts.RemoveAll(contact => !people.TryGetValue(contact.Hero, out var person)
+                    || !((town.Length > 0 && ReadString(person, "settlementId", "") == town)
+                        || (clan.Length > 0 && ReadString(person, "clanId", "") == clan)));
+            }
             bool wider=contacts.Any(r=>r.Audience is "kingdom" or "allies" or "further") && ReputationStore.WitnessWiderReachAvailable(c,p);
             string outer=contacts.Any(r=>r.Audience=="further") ? ReputationStore.WitnessOuterRealm(c,p) : "";
             // The same observer can have a friend and a court contact. Decide once for

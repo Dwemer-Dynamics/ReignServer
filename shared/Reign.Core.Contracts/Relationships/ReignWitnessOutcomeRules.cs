@@ -5,6 +5,25 @@ namespace Reign.Core.Contracts.Relationships
     public static class ReignWitnessOutcomeRules
     {
         public const string Schema = "reign-witness-outcome-v1";
+        public const string NativeNewsSchema = "reign-native-witness-news-v1";
+        public const string WorkshopPurchase = "witness_workshop_purchase";
+        public const int MinimumSoldierNewsFighters = 40;
+
+        public static string BattleOddsBand(int own, int opposition) =>
+            own <= 0 || opposition <= 0 ? "unknown"
+            : 100L * Math.Max(own, opposition) <= 165L * Math.Min(own, opposition) ? "comparable"
+            : own < opposition ? "stronger" : "weaker";
+
+        public static int FieldBattleDelta(int own, int opposition, bool won)
+        {
+            string band = BattleOddsBand(own, opposition);
+            if (band == "unknown" || (won && band == "weaker") || (!won && band == "stronger")) return 0;
+            double odds = won ? (double)opposition / own : (double)own / opposition;
+            double size = Math.Sqrt(((long)own + opposition) / 200d);
+            int magnitude = Math.Max(1, (int)Math.Round(12 * size * (1 + .75 * Math.Log(odds, 2)),
+                MidpointRounding.AwayFromZero));
+            return won ? magnitude : -magnitude;
+        }
 
         public const string FalseChargeTemplate = "grave-false-accusation";
         public const string SignedChargeEvidence = "signed_charge_and_admission";
@@ -47,6 +66,8 @@ namespace Reign.Core.Contracts.Relationships
                 case "witness_court_deception" when source?.StartsWith("noble_judgment|",StringComparison.Ordinal) == true: return ("false_accusation",-36);
                 case "witness_court_reversal" when source?.StartsWith("noble_reversal|",StringComparison.Ordinal) == true: return ("court_correction",0);
                 case "champion_of_the_pit": return ("arena_win", 4);
+                case WorkshopPurchase when source?.StartsWith("workshop_purchase|", StringComparison.Ordinal) == true:
+                    return ("workshop_purchase", 0);
                 case "duelist": return ("duel_win", 4);
                 case "fallen_challenger": return ("duel_loss", -4);
                 case "strong_captain": case "tactician": return ("field_victory", 18);
