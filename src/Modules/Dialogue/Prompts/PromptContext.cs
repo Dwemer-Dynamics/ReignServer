@@ -124,8 +124,12 @@ namespace ReignBetaServer
                         ReadString(attendee, "kingdomId", "");
                     compactAttendee["kingdomName"] =
                         ReadString(attendee, "kingdomName", "");
-                    compactAttendee["occupation"] =
-                        ReadString(attendee, "occupation", "");
+                    string houseRole = CharactersService.TavernHouseOccupation(attendee);
+                    var recognizedRoles = ReadStringList(ReadDictionary(identityView, "authorityView"), "recognizedRoles");
+                    bool knowsHouseRole = self || recognizedRoles.Contains(houseRole, StringComparer.OrdinalIgnoreCase);
+                    compactAttendee["occupation"] = houseRole.Length == 0
+                        ? ReadString(attendee, "occupation", "")
+                        : knowsHouseRole ? houseRole : "";
                     compactAttendee["isFemale"] =
                         ReadBool(attendee, "isFemale", false);
                     compactAttendee["isRuler"] =
@@ -619,7 +623,9 @@ namespace ReignBetaServer
             builder.AppendLine();
             builder.AppendLine("Identity and position:");
             AppendPromptLine(builder, "Name", FirstNonEmpty(ReadString(profile, "name", ""), heroName, ReadString(profile, "heroStringId", "")));
-            AppendPromptLine(builder, "Role", FirstNonEmpty(ReadString(profile, "occupation", ""), CharactersService.CharacterArchetype(profile)));
+            AppendPromptLine(builder, "Role", CharactersService.PromptOccupation(profile));
+            string occupationRule = CharactersService.TavernHouseRoleInstruction(profile);
+            if (!string.IsNullOrWhiteSpace(occupationRule)) builder.AppendLine(occupationRule);
             AppendPromptLine(builder, "Culture", FirstNonEmpty(ReadString(profile, "cultureName", ""), ReadString(profile, "cultureId", "")));
             AppendPromptLine(builder, "Clan", FirstNonEmpty(ReadString(profile, "clanName", ""), ReadString(profile, "clanId", "")));
             AppendPromptLine(builder, "Kingdom", FirstNonEmpty(ReadString(profile, "kingdomName", ""), ReadString(profile, "kingdomId", "")));
@@ -680,7 +686,7 @@ namespace ReignBetaServer
                 builder.AppendLine(inventoryText);
             }
 
-            Dictionary<string, object> voice = ReadDictionary(characteristics, "voice") ?? new Dictionary<string, object>();
+            var voice = CharactersService.TavernHouseVoiceForPrompt(profile, ReadDictionary(characteristics, "voice"));
             string voiceText = FormatNamedObjectForPrompt(voice, new[] { "speechStyle", "socialMask", "tells" });
             if (!string.IsNullOrWhiteSpace(voiceText))
             {

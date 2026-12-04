@@ -895,7 +895,7 @@ namespace ReignBetaServer
             timing["contextBundleCount"] = contextBundles.Count;
             timing["contextBundleChars"] = Json.Serialize(contextBundles).Length;
             timing["selectedContextPullCount"] = selectedContextPulls.Count;
-            string encyclopediaText = CharactersService.BuildEncyclopediaBackstoryText(campaignId, heroId);
+            string encyclopediaText = CharactersService.BuildEncyclopediaBackstoryText(campaignId, heroId, profile);
 
             List<Dictionary<string, object>> lines = new List<Dictionary<string, object>>(priorLines);
             lines.Add(playerLine);

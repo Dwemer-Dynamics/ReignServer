@@ -254,9 +254,12 @@ events|something amusing about the supplied shared encounter";
                 var identity = TestDict("id", id, "name", ReadString(h, "name", ""), "pronouns", ReadBool(h, "isFemale", false) ? "she/her" : "he/him",
                     "rank", ReadBool(h, "isRuler", false) ? (ReadBool(h, "isFemale", false) ? "queen" : "king") : ReadBool(h, "isLord", false) ? "noble" : "commoner",
                     "culture", ReadString(h, "cultureId", ""), "clan", ReadString(h, "clanName", ""), "kingdom", ReadString(h, "kingdomName", ""),
-                    "occupation", ReadString(h, "occupation", ""), "partyRole", ReadString(h, "banterPartyRole", "fellow traveler"));
+                    "occupation", CharactersService.TavernHouseOccupation(h).Length == 0 ? ReadString(h, "occupation", "") : "",
+                    "partyRole", ReadString(h, "banterPartyRole", "fellow traveler"));
                 b.AppendLine(Json.Serialize(identity));
                 b.AppendLine("PRIVATE CONTEXT FOR " + id + " ONLY; other speakers may not use or disclose these facts unless their own context establishes knowledge:");
+                string houseRole = CharactersService.TavernHouseRoleInstruction(h);
+                if (houseRole.Length > 0) b.AppendLine(houseRole);
                 b.AppendLine(RelationshipsService.BuildPregnancyPrompt(h));
                 if (ReadBool(h, "isPregnant", false) || ReadString(h, "pregnancyPrompt", "").Length > 0)
                     b.AppendLine("Put optional pregnancyDisclosures on the same JSONL object as this speaker's text; quote only facts actually disclosed in that spoken line. Drafts are not disclosures.");

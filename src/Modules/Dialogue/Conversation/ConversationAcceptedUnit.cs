@@ -57,7 +57,9 @@ namespace ReignBetaServer
             // successful receipt for a different final response.
             if (!IsSinglePassConversation(unit.Payload) && !groundingFailed && FindCriticalConversationContinuityViolations(finalOpening, unit.Payload, unit.Hero).Count > 0)
                 throw new InvalidOperationException("The final response changed after its grounding check; the original contribution remains saved.");
-            if (!IsSinglePassConversation(unit.Payload) && RelationshipsService.ApproachOpeningViolations(finalOpening, unit.Payload).Count > 0)
+            bool patrolOpening = ReadBool(unit.Payload, "authoritativeApproachOpening", false)
+                && ReadString(unit.Payload, "authoritativeApproachKind", "") == "patrol";
+            if ((patrolOpening || !IsSinglePassConversation(unit.Payload)) && RelationshipsService.ApproachOpeningViolations(finalOpening, unit.Payload).Count > 0)
                 throw new InvalidOperationException("The final spoken approach no longer matches its saved opening evidence.");
             var sendOrigin = unit.PartyAgencySend;
             string acceptedMode = unit.EventType == "dialogue_turn" ? "individual_chat"
