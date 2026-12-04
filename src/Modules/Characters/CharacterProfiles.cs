@@ -49,6 +49,7 @@ namespace ReignBetaServer
                 ["updatedUtc"] = DateTime.UtcNow.ToString("o")
             };
             string preservedNativeDescription = FirstNonEmpty(
+                CurrentTavernHouseBiography(hero),
                 ReadString(existingProfile, "nativeEncyclopediaText", ""),
                 ReadString(hero, "nativeEncyclopediaText", ""),
                 created ? ReadString(hero, "encyclopediaText", "") : "");
@@ -677,7 +678,7 @@ If nativeEncyclopediaText or encyclopediaText clearly describes this established
                     + "Keep implementation details and template identifiers out of all narrative fields.";
             return @"Construct this Bannerlord Reign character for one campaign save.
 
-" + foundationRule + @"
+" + foundationRule + "\n" + TavernHouseRoleInstruction(hero) + @"
 Build on game-provided encyclopedia or canon text. Native descriptions and game facts are authoritative.
 When nativeEncyclopediaText exists, preserve that text verbatim at the beginning of both background.summary and background.encyclopediaText, then build additional compatible material around it.
 Write basePersonalitySummary as a rounded natural-language synthesis of the complete finalized trait set. It must describe the whole person rather than list trait labels or numbers. Use 1,200-1,600 characters and cover temperament, social behavior, attachment, status, decisions, emotional triggers, moral limits, pressure behavior, and contradictions.
@@ -699,7 +700,7 @@ Hero id:
 " + heroId + @"
 
 Game profile:
-" + Json.Serialize(hero ?? new Dictionary<string, object>()) + @"
+" + Json.Serialize(CurrentTavernHousePromptProfile(hero) ?? new Dictionary<string, object>()) + @"
 
 " + noblePromptBlock + @"
 
@@ -887,7 +888,8 @@ Return exactly this JSON shape:
                 return;
             }
 
-            string nativeText = ReadString(hero, "nativeEncyclopediaText", "").Trim();
+            string role = TavernHouseOccupation(hero);
+            string nativeText = FirstNonEmpty(CurrentTavernHouseBiography(hero), ReadString(hero, "nativeEncyclopediaText", "")).Trim();
             if (!string.IsNullOrWhiteSpace(nativeText))
             {
                 string generatedSummary = ReadString(background, "summary", "").Trim();
@@ -897,6 +899,11 @@ Return exactly this JSON shape:
                 generatedPublic = RemoveLeadingNativeBackground(priorNative, generatedPublic);
                 background["nativeEncyclopediaText"] = nativeText;
                 background["nativeTextPreserved"] = true;
+                if (role.Length > 0)
+                {
+                    generatedSummary = ReignBeta.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedSummary, role);
+                    generatedPublic = ReignBeta.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedPublic, role);
+                }
                 background["summary"] = BuildAroundNativeBackground(nativeText, generatedSummary);
                 background["encyclopediaText"] = BuildAroundNativeBackground(nativeText, generatedPublic);
                 return;
@@ -923,9 +930,12 @@ Return exactly this JSON shape:
             return generatedText.Substring(nativeText.Length).TrimStart('\r', '\n', ' ');
         }
 
-        internal static string BuildEncyclopediaBackstoryText(string campaignId, string heroId)
+        internal static string BuildEncyclopediaBackstoryText(string campaignId, string heroId, Dictionary<string, object> profile = null)
         {
             Dictionary<string, object> background = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "background.json"));
+            profile ??= CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "profile.json"));
+            if (TavernHouseOccupation(profile).Length > 0)
+                EnsureEncyclopediaText(background, profile);
             return ReadPublicEncyclopediaText(background);
         }
 
@@ -967,6 +977,13 @@ Return exactly this JSON shape:
             stack["dynamicCharacteristics"] = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "dynamic_characteristics.json"));
             stack["narrative"] = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "narrative.json"));
             CharactersService.ApplyNarrativePromptProjection(stack);
+            if (TavernHouseOccupation(profile).Length > 0)
+            {
+                var background = new Dictionary<string, object>(ReadDictionary(stack, "background") ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
+                EnsureEncyclopediaText(background, profile);
+                stack["background"] = background;
+                stack["voice"] = TavernHouseVoiceForPrompt(profile, ReadDictionary(stack, "voice"));
+            }
             stack["constructed"] = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "constructed.json"));
             return stack;
         }

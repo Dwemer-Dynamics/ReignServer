@@ -435,7 +435,8 @@ namespace ReignBetaServer
             string nativeName = FirstNonEmpty(ReadString(profile, "name", ""), heroName, heroId);
             DialogueService.AppendPromptLine(builder, "Hero id", heroId);
             DialogueService.AppendPromptLine(builder, "Name", nativeName);
-            DialogueService.AppendPromptLine(builder, "Role", FirstNonEmpty(ReadString(profile, "occupation", ""), CharactersService.CharacterArchetype(profile)));
+            DialogueService.AppendPromptLine(builder, "Role", CharactersService.PromptOccupation(profile));
+            AppendPromptSection(builder, "CURRENT WORK AT THE HOUSE", CharactersService.TavernHouseRoleInstruction(profile));
             if (profile.TryGetValue("isFemale", out object nativeGender) && nativeGender != null
                 && bool.TryParse(Convert.ToString(nativeGender, CultureInfo.InvariantCulture), out bool nativeFemale))
                 DialogueService.AppendPromptLine(builder, "Native gender and pronouns", nativeFemale ? "female; she/her" : "male; he/him");
@@ -454,7 +455,7 @@ namespace ReignBetaServer
             Dictionary<string, object> traits = ReadDictionary(characteristics, "traits") ?? new Dictionary<string, object>();
             string personality = CharactersService.PublicPersonalityForConversation(nativeName,traits);
             AppendPromptSection(builder, "BASE PERSONALITY", personality);
-            AppendPromptSection(builder, "VOICE AND SOCIAL MASK", DialogueService.FormatNamedObjectForPrompt(ReadDictionary(characteristics, "voice") ?? new Dictionary<string, object>(), new[] { "speechStyle", "socialMask", "tells" }));
+            AppendPromptSection(builder, "VOICE AND SOCIAL MASK", DialogueService.FormatNamedObjectForPrompt(CharactersService.TavernHouseVoiceForPrompt(profile, ReadDictionary(characteristics, "voice")), new[] { "speechStyle", "socialMask", "tells" }));
             AppendPromptSection(builder, "CORE PRACTICED CAPABILITIES", CharactersService.BuildCoreSkillAwarenessPrompt(profile, characteristics,false));
             AppendPromptSection(builder, "PRIVATE NUMERIC MOTIVE EVIDENCE", BuildStableMotiveVector(characteristics));
             builder.AppendLine(CharactersService.RequiredPoliticalPrompt(heroId, profile, characteristics));

@@ -88,6 +88,15 @@ namespace ReignBeta.Shared.Characters
         public const int RetirementAge = 40;
         public const int ReplacementDelayDays = 7;
         public const int MaximumParticipants = 4;
+        public const int MinimumInvitationAge = 18;
+        public const string SocialInvitationOpening = "tavern_worker_invitation";
+
+        public static int SocialInvitationChance(double renown)
+            => 60 + (int)(Math.Min(1500, Math.Max(0, double.IsNaN(renown) ? 0 : renown)) / 50);
+
+        public static bool CanRollSocialInvitation(bool arrival, bool arrivalRolled, bool breakRolled,
+            bool invitationAdmitted, int remainingSlots)
+            => !invitationAdmitted && remainingSlots > 0 && !breakRolled && (!arrival || !arrivalRolled);
 
         public static bool IsActive(TavernHousePerson? person) => person != null && person.Initialized && !person.Retired && !person.Recruited;
 

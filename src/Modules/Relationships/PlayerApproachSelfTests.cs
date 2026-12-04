@@ -43,8 +43,8 @@ namespace ReignBetaServer
             Check("keep_and_patrol_percentages", PlayerApproachPolicy.KeepApproachChance(19, 0) == 0
                 && PlayerApproachPolicy.KeepApproachChance(19, 250) == 4
                 && PlayerApproachPolicy.KeepApproachChance(95, 9999) == 100
-                && new[] { 19, 20, 50, 100, 200 }.Select(PlayerApproachPolicy.PatrolApproachChance).SequenceEqual(new[] { 5, 10, 15, 20, 25 })
-                && PlayerApproachPolicy.PassingPenalty(100, 100, 0) == 5, "Stranger renown, threshold boundaries, patrol party size and passing penalties use the approved policy.");
+                && new[] { 0, 19, 50, 99, 100, 200 }.Select(PlayerApproachPolicy.PatrolApproachChance).SequenceEqual(new[] { 20, 20, 20, 20, 25, 25 }),
+                "Keep invitations still consider renown. Patrol chance changes only at 100 healthy members.");
             var brief = TestDict("severityLevel", 2, "primaryRival", TestDict("heroId", "rival", "name", "Caladog"),
                 "rivals", new[] { TestDict("heroId", "rival", "name", "Caladog", "days", 4) });
             var opening = TestDict("authoritativeApproachOpening", true, "authoritativeApproachBrief", brief);
@@ -64,6 +64,18 @@ namespace ReignBetaServer
             var politicalOpening = CloneDictionary(opening); politicalOpening["authoritativeApproachKind"] = "keep";
             Check("political_approach_retains_its_reason", ApproachOpeningViolations(TestDict("reply", "Your recent standing has caught my interest. May we discuss supporting my cause?"), politicalOpening).Count == 0,
                 "A keep invitation keeps its political purpose even if that noble has also witnessed neglected attention.");
+            var legacyPatrol = PatrolBrief(TestDict("heroId", "lord", "known", true, "rivals", new[] { brief }, "severity", "huge", "lastContact", brief));
+            var patrolOpening = TestDict("authoritativeApproachOpening", true, "authoritativeApproachKind", "patrol", "authoritativeApproachBrief", legacyPatrol);
+            var routine = TestDict("reply", "Good day, traveler. Where are you bound?", "approachOpeningEvidence", TestDict("reason", "routine_check"));
+            var badPatrolOpening = CloneDictionary(routine); badPatrolOpening["reply"] = "You are bandits, every one of you.";
+            var wrongPatrolOpening = CloneDictionary(routine); wrongPatrolOpening["approachOpeningEvidence"] = TestDict("reason", "courtesy");
+            Check("patrol_opening_evidence_and_legacy_projection", ApproachOpeningViolations(routine, patrolOpening).Count == 0
+                && ApproachOpeningViolations(badPatrolOpening, patrolOpening).Count > 0
+                && ApproachOpeningViolations(wrongPatrolOpening, patrolOpening).Count > 0
+                && ApproachOpeningViolations(TestDict("reply", "Where are you bound?"), patrolOpening).Count > 0
+                && !ReadBool(legacyPatrol, "known", true) && !legacyPatrol.ContainsKey("rivals") && !legacyPatrol.ContainsKey("severity")
+                && !legacyPatrol.ContainsKey("lastContact") && PatrolOpeningInstructions(legacyPatrol).Contains("Party size and renown are not evidence"),
+                "Legacy patrols get a safe routine reason. The opening binds the saved reason and rejects clear party accusations and unrelated jealousy evidence.");
             int repairCalls = 0;
             var repaired = EnforceApproachOpening(TestDict("ok", true, "content", Json.Serialize(TestDict("reply", "Hello."))), TestDict(), opening,
                 _ => { repairCalls++; return TestDict("ok", true, "content", Json.Serialize(valid)); });
@@ -278,6 +290,7 @@ namespace ReignBetaServer
                                 "A click racing a settings change cannot accept a disabled pending invitation.");
                         }
                     }
+                    RunPatrolApproachSelfTests(c, campaign, Check);
                     var keepInput = TestDict("campaignId", campaign, "timelineId", "attention_test", "playerId", "player", "worldDay", 20d,
                         "kind", "keep", "playerRenown", 0d, "candidates", nobles);
                     var keep = PlayerApproachEvaluateApi(keepInput);
@@ -424,6 +437,113 @@ namespace ReignBetaServer
                 PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
             }
             return results;
+        }
+
+        private static void RunPatrolApproachSelfTests(ReignDbConnection c, string campaign, Action<string, bool, string> check)
+        {
+            const string timeline = "patrol_test";
+            var options = new PlayerApproachOptions();
+            Dictionary<string, object> Candidate(string hero, string party, double distance) => TestDict(
+                "heroId", hero, "name", hero, "partyId", party, "distance", distance, "anchorDistance", 15d,
+                "alive", true, "adult", true, "free", true, "coPresent", true, "isLord", true,
+                "hostile", false, "protected", false, "patrolling", true, "nativeRelation", 100, "known", true, "anchor", "Lageta");
+            Dictionary<string, object> Evaluate(double day, int roll, int healthy, double renown, params Dictionary<string, object>[] candidates) =>
+                PlayerApproachEvaluateApi(TestDict("campaignId", campaign, "timelineId", timeline, "playerId", "player",
+                    "kind", "patrol", "worldDay", day, "healthyPartyMembers", healthy, "playerRenown", renown, "candidates", candidates), options, () => roll);
+            Dictionary<string, object> Decision(Dictionary<string, object> request, string choice, double day,
+                Dictionary<string, object> contact = null, string scope = timeline) => PlayerApproachDecisionApi(TestDict(
+                    "campaignId", campaign, "timelineId", scope, "playerId", "player", "requestId", ReadString(request, "requestId", ""),
+                    "choice", choice, "worldDay", day, "patrolContact", contact), options);
+            Dictionary<string, object> Contact(string hero, string party, double day, double distance = 1.5d) =>
+                TestDict("heroId", hero, "partyId", party, "day", day, "distance", distance);
+            bool HasNoCooldown(string hero) => ApproachState(c, timeline, "patrol-last:" + hero).Count == 0;
+            var hostile = Candidate("enemy", "enemy-party", 1d); hostile["hostile"] = true;
+            var protectedGuest = Candidate("guest", "guest-party", 1d); protectedGuest["protected"] = true;
+            var noPatrol = Candidate("traveler", "traveler-party", 1d); noPatrol["patrolling"] = false;
+            var missingFlag = Candidate("unsafe", "unsafe-party", 1d); missingFlag.Remove("hostile");
+            var outOfRange = Candidate("far", "far-party", 15.01d);
+            var badAnchor = Candidate("far-anchor", "far-anchor-party", 1d); badAnchor["anchorDistance"] = 15.01d;
+            var rejected = Evaluate(30d, 1, 100, 0d, hostile, protectedGuest, noPatrol, missingFlag, outOfRange, badAnchor);
+            check("patrol_ineligible_and_ranges_do_not_roll", ReadDictionaryList(rejected, "requests").Count == 0
+                && ReadDictionaryList(rejected, "checks").Count == 6
+                && ReadDictionaryList(rejected, "checks").All(row => !row.ContainsKey("roll"))
+                && RelationshipsSelfTestStore.SelectPlayerApproachState(c, TestDict("timeline", timeline)).Count == 0,
+                "Hostile, protected, inactive and incomplete candidates fail closed. Both exact radii are checked before any roll or write.");
+
+            var near = Candidate("noble_0", "a-party", 4d);
+            var tied = Candidate("noble_1", "b-party", 4d);
+            var far = Candidate("noble_2", "c-party", 15d);
+            var miss = Evaluate(30.01d, 21, 99, 9999d, far);
+            var repeated = Evaluate(30.1d, 1, 100, 0d, far);
+            check("patrol_roll_ignores_renown_and_does_not_repeat", ReadDictionaryList(miss, "requests").Count == 0
+                && ReadInt(ReadDictionaryList(miss, "checks").Single(), "chance", 0) == 20
+                && ReadString(ReadDictionaryList(repeated, "checks").Single(), "status", "") == "already_rolled",
+                "Even high renown cannot increase 20%. The first in-range evaluation spends the noble's daily roll.");
+            var fartherWinner = Candidate("noble_3", "0-party", 15d);
+            var first = ReadDictionaryList(Evaluate(30.2d, 25, 100, 0d, fartherWinner, far, tied, near), "requests").Single();
+            var firstBrief = ReadDictionaryList(first, "heroes").Single();
+            check("patrol_chooses_nearest_with_stable_tie_and_quota", ReadString(firstBrief, "partyId", "") == "a-party"
+                && ReadString(firstBrief, "reason", "") == "routine_check" && !ReadBool(firstBrief, "known", true)
+                && !firstBrief.ContainsKey("rivals") && !firstBrief.ContainsKey("lastContact") && !first.ContainsKey("playerRenown")
+                && ReadString(Evaluate(30.3d, 1, 100, 0d, far), "status", "") == "daily_pursuit_used" && HasNoCooldown("noble_0"),
+                "The 25% passing boundary, nearest-party stable tie, daily quota and routine brief are independent of renown, raw familiarity and pursuit cooldown.");
+            var cancelled = ReadDictionary(Decision(first, "cancel", 30.46d), "request");
+            var late = Decision(first, "contact", 30.47d, Contact("noble_0", "a-party", 30.4d));
+            check("patrol_timeout_spends_day_without_cooldown", ReadString(cancelled, "status", "") == "cancelled"
+                && ReadBool(late, "idempotent", false) && HasNoCooldown("noble_0")
+                && ReadString(Evaluate(30.47d, 1, 100, 0d, far), "status", "") == "daily_pursuit_used",
+                "A timed-out pursuit retains today's quota and a late notification cannot claim a cooldown.");
+
+            PutApproachState(c, timeline, "contact:player:noble_0", TestDict("exchange", "actual_prior_conversation"));
+            var contacted = ReadDictionaryList(Evaluate(31.9d, 1, 100, 0d, near), "requests").Single();
+            var courtesy = ReadDictionaryList(contacted, "heroes").Single();
+            check("patrol_courtesy_uses_recorded_contact", ReadString(courtesy, "reason", "") == "courtesy" && ReadBool(courtesy, "known", false)
+                && ReadString(courtesy, "anchor", "") == "Lageta" && PatrolOpeningInstructions(courtesy).Contains("remember speaking"),
+                "Courtesy requires recorded contact and positive relation, and gives the writer a grounded anchor.");
+            check("patrol_contact_rejects_scope_identity_and_bounds", !ReadBool(Decision(contacted, "contact", 32.05d, Contact("noble_0", "a-party", 32.05d), "wrong_scope"), "ok", true)
+                && !ReadBool(Decision(contacted, "contact", 32.05d, Contact("noble_0", "b-party", 32.05d)), "ok", true)
+                && !ReadBool(Decision(contacted, "contact", 32.05d, Contact("noble_2", "a-party", 32.05d)), "ok", true)
+                && !ReadBool(Decision(contacted, "contact", 32.05d, Contact("noble_0", "a-party", 32.05d, 1.51d)), "ok", true)
+                && !ReadBool(Decision(contacted, "contact", 32.2d, Contact("noble_0", "a-party", 32.2d)), "ok", true) && HasNoCooldown("noble_0"),
+                "A different timeline, party, speaker or out-of-window/range observation creates no cooldown.");
+            var arrival = Decision(contacted, "contact", 32.05d, Contact("noble_0", "a-party", 32.05d));
+            var replay = Decision(contacted, "contact", 32.07d, Contact("noble_0", "a-party", 32.07d));
+            check("patrol_contact_is_immutable_across_midnight", ReadBool(arrival, "ok", false)
+                && ReadString(ReadDictionary(arrival, "request"), "status", "") == "pending"
+                && ReadDouble(ApproachState(c, timeline, "patrol-last:noble_0"), "day", 0d) == 32.05d
+                && ReadDouble(ReadDictionary(ReadDictionary(replay, "request"), "patrolContact"), "day", 0d) == 32.05d,
+                "A real arrival can cross midnight. Replay cannot extend the first recorded contact or its cooldown.");
+            var closed = ReadDictionary(Decision(contacted, "cancel", 32.06d), "request");
+            var cooling = Evaluate(35.04d, 1, 100, 0d, near);
+            var afterCooldown = ReadDictionaryList(Evaluate(35.05d, 1, 100, 0d, near), "requests").Single();
+            check("patrol_cancel_after_contact_retains_exact_three_day_cooldown", ReadString(closed, "status", "") == "cancelled"
+                && ReadString(ReadDictionaryList(cooling, "checks").Single(), "status", "") == "contact_cooldown"
+                && ReadString(ReadDictionaryList(afterCooldown, "heroes").Single(), "reason", "") == "courtesy",
+                "Closing after contact does not remove cooldown. The noble is available at the exact three-day boundary.");
+            var closeContact = Contact("noble_0", "a-party", 35.1d);
+            var declined = ReadDictionary(Decision(afterCooldown, "refuse", 35.1d, closeContact), "request");
+            var repeatDecline = Decision(afterCooldown, "refuse", 35.1d, closeContact);
+            check("patrol_polite_pass_retains_native_and_directional_relation", ReadString(declined, "status", "") == "refused"
+                && ReadDictionaryList(declined, "receipts").Count == 0 && ReadBool(repeatDecline, "idempotent", false)
+                && DirectionalApproachAffinity(c, "noble_0", "player") == 100,
+                "Nod and pass closes an actual patrol contact without recording a native or server relation penalty.");
+
+            var switchedOff = ReadDictionaryList(Evaluate(36d, 1, 100, 0d, tied), "requests").Single();
+            var disabledReport = PlayerApproachDecisionApi(TestDict("campaignId", campaign, "timelineId", timeline, "playerId", "player",
+                "requestId", ReadString(switchedOff, "requestId", ""), "choice", "contact", "worldDay", 36.1d,
+                "patrolContact", Contact("noble_1", "b-party", 36.1d)), new PlayerApproachOptions(key => key != PlayerApproachOptions.PatrolKey));
+            check("patrol_disabled_does_not_record_new_contact", ReadString(ReadDictionary(disabledReport, "request"), "status", "") == "cancelled"
+                && HasNoCooldown("noble_1"), "Disabling patrols before the native arrival report prevents both new contact and cooldown.");
+
+            PutApproachState(c, timeline, "patrol-last:noble_1", TestDict("day", 40d));
+            PutApproachState(c, timeline, "patrol-start:player:40", TestDict("requestId", "old_start"));
+            var legacy = TestDict("requestId", "old_start", "playerId", "player", "kind", "patrol", "status", "cancelled", "heroes", new[] { tied });
+            PutApproachState(c, timeline, "request:old_start", legacy);
+            bool legacyCancelled = !PatrolContactOnCooldown(c, timeline, "player", "noble_1", 41d);
+            legacy["status"] = "accepted";
+            PutApproachState(c, timeline, "request:old_start", legacy);
+            check("patrol_legacy_cooldown_requires_resolved_contact", legacyCancelled && PatrolContactOnCooldown(c, timeline, "player", "noble_1", 41d),
+                "Legacy pursuit-only cooldown entries are preserved as data but apply only when a matching accepted or refused request establishes contact.");
         }
     }
 }

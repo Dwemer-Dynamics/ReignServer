@@ -132,9 +132,19 @@ namespace ReignBetaServer
             bool rescueAllowed = CheckStrictSchema(rescue.Schema, out _)
                 && Json.Serialize(ReadDictionary(rescue.Schema, "properties")).Contains(Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind)
                 && ReadDictionary(rescue.Schema, "properties").ContainsKey("rescueOpeningEvidence");
-            return SelfTest(jealousy && followup && rescueAllowed,
+            bool patrol = new[] { ReignBeta.Shared.PlayerApproachPolicy.PatrolRoutineCheck, ReignBeta.Shared.PlayerApproachPolicy.PatrolCourtesy }.All(reason =>
+            {
+                var selectedPatrol = CodexConversationSchemas.Select(CodexConversationContractKind.Individual, actual, defaults,
+                    TestDict("authoritativeApproachOpening", true, "authoritativeApproachKind", "patrol", "authoritativeApproachBrief", TestDict("reason", reason)));
+                var patrolEvidence = ReadDictionary(ReadDictionary(selectedPatrol.Schema, "properties"), "approachOpeningEvidence");
+                var evidenceFields = ReadDictionary(patrolEvidence, "properties");
+                return CheckStrictSchema(selectedPatrol.Schema, out _) && evidenceFields?.Count == 1
+                    && ReadStringList(ReadDictionary(evidenceFields, "reason"), "enum").SequenceEqual(new[] { reason })
+                    && ReadStringList(selectedPatrol.Schema, "required").Contains("approachOpeningEvidence");
+            });
+            return SelfTest(jealousy && patrol && followup && rescueAllowed,
                 "strict provider schemas allow required opening proof and leave ordinary follow-ups unchanged",
-                TestDict("jealousy", jealousy, "followup", followup, "rescue", rescueAllowed));
+                TestDict("jealousy", jealousy, "patrol", patrol, "followup", followup, "rescue", rescueAllowed));
         }
 
         private static bool CheckStrictSchema(Dictionary<string, object> schema, out string error)

@@ -223,9 +223,26 @@ namespace ReignBetaServer
             string playerText = ReadFirstString(payload, "playerText", "text", "message");
             bool approachOpening = ReadBool(payload, "approachOpening", false)
                 || string.Equals(ReadString(payload, "turnType", ""), "npc_approach_opening", StringComparison.OrdinalIgnoreCase);
+            bool tavernInvitation = string.Equals(ReadString(payload, "socialOpeningKind", ""),
+                ReignBeta.Shared.Characters.TavernHouseRules.SocialInvitationOpening, StringComparison.Ordinal);
+            if (tavernInvitation && (!approachOpening || partyChatRequest
+                || !string.Equals(auditMode, "social_event", StringComparison.OrdinalIgnoreCase)
+                || !ReadStringList(payload, "activeHeroIds").Contains(heroId, StringComparer.OrdinalIgnoreCase)
+                || !CharactersService.CanUseTavernHouseInvitation(speaker, heroId, ReadString(payload, "settlementId", ""))))
+                return TestDict("ok", false, "error", "The worker is unavailable for a social-event invitation.");
             string promptTurnText = approachOpening
                 ? "[EVENT CUE: You have just chosen to approach the player during this social-event phase. Speak first in character. Open naturally from your current motive, relationship, knowledge, and the supplied setting. Do not claim that the player said anything and do not invent a completed action.]"
                 : playerText;
+            if (tavernInvitation)
+            {
+                promptTurnText += "\n[HOUSE INVITATION: Discreetly invite the player to come to your brothel later after this event. "
+                    + "Speak as the person who works there. Make the later visit clear in a short line. "
+                    + "Use words alone unless the supplied conversation clearly shows the player has welcomed a brief hand or forearm touch. "
+                    + "Do not invent the player's response, consent, a booking, a price, a payment, or terms. If there was a refusal, respect it and stay quiet.]";
+                string workerVoice = ReadString(ReadDictionary(speaker, "tavernHouse"), "personality", "");
+                if (!string.IsNullOrWhiteSpace(workerVoice))
+                    promptTurnText += "\nWorker's established demeanor: " + LimitText(workerVoice, 450);
+            }
             if (string.IsNullOrWhiteSpace(eventId))
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "eventId is required." };
@@ -278,9 +295,12 @@ namespace ReignBetaServer
             upsertMs = phaseTimer.ElapsedMilliseconds;
 
             phaseTimer.Restart();
-            construction = CharactersService.EnsureCharacterConstructed(campaignId, heroId, speaker, "social_event");
+            // The invitation has an authored roster identity and needs only its opening
+            // reply. Ordinary conversations retain the normal construction pipeline.
+            construction = tavernInvitation ? TestDict("ok", true, "status", "roster_opening")
+                : CharactersService.EnsureCharacterConstructed(campaignId, heroId, speaker, "social_event");
             constructionMs = phaseTimer.ElapsedMilliseconds;
-            if (!CharactersService.IsCharacterConstructionReady(construction))
+            if (!tavernInvitation && !CharactersService.IsCharacterConstructionReady(construction))
             {
                 totalTimer.Stop();
                 Dictionary<string, object> failedTiming = DialogueTiming(totalTimer.ElapsedMilliseconds, upsertMs, constructionMs, contextLoadMs, promptBuildMs, llmMs, 0, parseMs, storageMs);
@@ -469,7 +489,16 @@ namespace ReignBetaServer
             // leave draft before the final prose guard runs.
             if (ReadString(ReadDictionary(payload, "npcLeaveResponseGuard"), "repair", "") == "bounded_local")
                 participation = WorldSimulationService.NormalizeSocialEventParticipation(parsed);
-            if (!agencyVisibleFailure)
+            if (tavernInvitation)
+            {
+                if (agencyVisibleFailure || IsTechnicalConversationNotice(reply))
+                {
+                    participation = "quiet";
+                    reply = string.Empty;
+                }
+                parsed = TestDict("reply", reply, "participation", participation);
+            }
+            else if (!agencyVisibleFailure)
                 reply = DialogueService.ApplyConversationDrinking(campaignId, heroId, payload, profile, characteristics, parsed, reply, persist: false);
             Dictionary<string, object> conversationSceneResolution = TestDict("status", "pending_acceptance");
 
@@ -485,7 +514,7 @@ namespace ReignBetaServer
             {
                 relationshipAssessments.Clear();
             }
-            else DialogueService.ApplyAgencyRelationshipAssessment(relationshipAssessments, payload, heroId,
+            else if (!tavernInvitation) DialogueService.ApplyAgencyRelationshipAssessment(relationshipAssessments, payload, heroId,
                 ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId"));
             if (!ReadBool(payload, "canInvitePlayerToDance", true) && WorldSimulationService.IsForbiddenDanceInvitation(intent, reply))
             {
@@ -532,7 +561,7 @@ namespace ReignBetaServer
             Dictionary<string, object> pendingAddressConvention =
                 ReadDictionary(politicalRiskPosture,
                     "pendingAddressConvention");
-            if (!delimitedSpeechOnly && pendingAddressConvention != null
+            if (!tavernInvitation && !delimitedSpeechOnly && pendingAddressConvention != null
                 && pendingAddressConvention.Count > 0)
                 stateUpdates["politicalAddressConvention"] =
                     CloneDictionary(pendingAddressConvention);
@@ -560,7 +589,7 @@ namespace ReignBetaServer
                 relationshipSignal = "unchanged"; reactionTargetHeroStringId = "";
                 actionGate = ActionPipelineService.NormalizeActionGate(null, "", "");
             }
-            else DialogueService.CaptureStructuredActionDecision(payload, parsed);
+            else if (!tavernInvitation) DialogueService.CaptureStructuredActionDecision(payload, parsed);
             List<Dictionary<string, object>> identityIntroductionResults = new List<Dictionary<string, object>>();
             OperationsService.WriteAudit(campaignId, correlationId, "server", auditMode, "model.parsed", heroId, "", eventId, parsed == null ? "warning" : "completed", phaseTimer.ElapsedMilliseconds, parsed == null ? "Model response was not valid JSON; visible reply fallback was used." : "Event model JSON parsed.", new Dictionary<string, object>
             {
@@ -661,9 +690,10 @@ namespace ReignBetaServer
                 Beliefs = beliefWrites, Relationships = relationshipUpdates, Obligations = obligationWrites,
                 Comprehensions = comprehensionWrites, Continuity = ReadDictionaryList(parsed, "continuityWrites"),
                 Participants = privatePlayerInputForSpeaker ? new List<string> { heroId, socialPlayerId } : partyChatTurn ? sharedParticipants : null,
-                DelimitedSpeechOnly = delimitedSpeechOnly, RetrievalEligible = !recallOnlyTurn, CommitEffects = !agencyVisibleFailure && participation != "quiet",
-                PublishScene = !agencyVisibleFailure && participation != "quiet",
-                PublishIntroductions = !agencyVisibleFailure && participation != "quiet",
+                DelimitedSpeechOnly = delimitedSpeechOnly, RetrievalEligible = !recallOnlyTurn,
+                CommitEffects = !tavernInvitation && !agencyVisibleFailure && participation != "quiet",
+                PublishScene = !tavernInvitation && !agencyVisibleFailure && participation != "quiet",
+                PublishIntroductions = !tavernInvitation && !agencyVisibleFailure && participation != "quiet",
                 SceneMode = ReadString(payload, "mode", "social_event"),
                 GroupConversation = partyChatTurn, PrivateWhisper = privatePlayerInputForSpeaker,
                 PartyAgencySend = partyChatTurn ? sendOrigin : null,
@@ -731,10 +761,12 @@ namespace ReignBetaServer
                 StringComparer.OrdinalIgnoreCase) { ["playerText"] = sharedPlayerText };
             DialogueService.UpdateSharedGroupConversationState(campaignId, sharedConversationPayload, heroId, heroName, sharedReply,
                 FirstNonEmpty(partySessionId, DialogueService.GroupConversationSessionId(payload), eventId), ts, decisionId,
-                allowSelfIntroduction: !delimitedSpeechOnly);
-            Dictionary<string, object> motiveOutcome = participation == "quiet" || delimitedSpeechOnly
-                ? TestDict("status", delimitedSpeechOnly ? "speech_only_excluded" : "intentional_silence_excluded")
-                : DialogueService.ApplyConversationMotiveOutcome(campaignId, motiveDecision, payload, reply, intent, decisionId, decisionBrief);
+                allowSelfIntroduction: !tavernInvitation && !delimitedSpeechOnly);
+            Dictionary<string, object> motiveOutcome = tavernInvitation
+                ? TestDict("status", "tavern_house_invitation_only")
+                : participation == "quiet" || delimitedSpeechOnly
+                    ? TestDict("status", delimitedSpeechOnly ? "speech_only_excluded" : "intentional_silence_excluded")
+                    : DialogueService.ApplyConversationMotiveOutcome(campaignId, motiveDecision, payload, reply, intent, decisionId, decisionBrief);
             if (stateUpdates.Count > 0)
             {
                 ActionPipelineService.MergeCharacterState(campaignId, heroId, stateUpdates);
@@ -795,7 +827,7 @@ namespace ReignBetaServer
             timing["contextBundleCount"] = contextBundles.Count;
             timing["contextBundleChars"] = Json.Serialize(contextBundles).Length;
             timing["selectedContextPullCount"] = selectedContextPulls.Count;
-            string encyclopediaText = CharactersService.BuildEncyclopediaBackstoryText(campaignId, heroId);
+            string encyclopediaText = CharactersService.BuildEncyclopediaBackstoryText(campaignId, heroId, profile);
 
             Dictionary<string, object> response = new Dictionary<string, object>
             {

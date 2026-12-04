@@ -9,6 +9,7 @@ namespace ReignBetaServer
     internal static partial class RelationshipsService
     {
         private const int MinimumJealousyAffinity = 15;
+        private const int MaximumPatrolDiagnostics = 24;
 
         internal const string JealousyApproachPrompt = @"You requested this meeting because the player has neglected you while giving particular other people attention. You speak FIRST; the player has accepted an invitation, not uttered a greeting or apology. In your first spoken reply, explain that you feel overlooked and NAME the primary rival in the authoritative brief, connecting their repeated attention to your own unmet wish for time. Use the supplied intensity: slight means a gentle request; moderate means clear disappointment; strong means pointed hurt or irritation; huge means deep resentment, still governed by your patience, pride, tact and existing relationship. Use only the individually witnessed days supplied for each rival. Never pool everyone into one rival, invent an affair, romance, promise, private conversation or motive. Do not read numerical scores aloud. Subsequent replies respond to the player without repeating the opening accusation. Return approachOpeningEvidence containing primaryRivalId, severityLevel and rivalDays (a map of any mentioned rival IDs to their exact witnessed day counts).";
 
@@ -93,7 +94,8 @@ namespace ReignBetaServer
             return TestDict("status", "committed", "observers", observed, "sourceId", source, "trackingDisabled", !options.TrackAttention);
         }
 
-        internal static Dictionary<string, object> PlayerApproachEvaluateApi(Dictionary<string, object> p, PlayerApproachOptions options = null)
+        internal static Dictionary<string, object> PlayerApproachEvaluateApi(Dictionary<string, object> p, PlayerApproachOptions options = null,
+            Func<int> patrolRoll = null)
         {
             string campaign = ReadString(p, "campaignId", "default"), timeline = DialogueService.ContinuityTimeline(p), player = ReadString(p, "playerId", "");
             string kind = ReadString(p, "kind", "shared");
@@ -121,12 +123,18 @@ namespace ReignBetaServer
                     foreach (var candidate in candidates)
                     {
                         string hero = ReadString(candidate, "heroId", "");
+                        if (kind == "patrol")
+                        {
+                            var patrol = EvaluatePatrolCandidate(c, timeline, player, worldDay, day, candidate,
+                                PlayerApproachPolicy.PatrolApproachChance(ReadInt(p, "healthyPartyMembers", 0)),
+                                patrolRoll ?? (() => random.Next(1, 101)), diagnostics);
+                            if (patrol != null) winners.Add(patrol);
+                            continue;
+                        }
                         if (hero.Length == 0 || hero == player || !ReadBool(candidate, "alive", false) || !ReadBool(candidate, "adult", false)
                             || !ReadBool(candidate, "free", false) || !ReadBool(candidate, "coPresent", false)) continue;
                         if (kind == "shared" && !ReadBool(candidate, "known", false)) continue;
                         if (kind != "shared" && !ReadBool(candidate, "isLord", false)) continue;
-                        if (kind == "patrol" && (!ReadBool(candidate, "patrolling", false) || ReadBool(candidate, "hostile", true)
-                            || ReadBool(candidate, "protected", true))) continue;
                         string check = "check:" + kind + ":" + player + ":" + hero + ":" + day;
                         if (ApproachState(c, timeline, check).Count > 0) continue;
                         var contact = ApproachState(c, timeline, "contact:" + player + ":" + hero);
@@ -156,10 +164,8 @@ namespace ReignBetaServer
                             PutApproachState(c, timeline, "cadence:" + player + ":" + hero, TestDict("day", day, "sharedDays", due ? 0 : shared));
                             if (!due) continue;
                         }
-                        if (kind == "patrol" && worldDay - ReadDouble(ApproachState(c, timeline, "patrol-last:" + hero), "day", -1000) < PlayerApproachPolicy.PatrolCooldownDays) continue;
                         int chance = kind == "shared" ? PlayerApproachPolicy.NeglectApproachChance(jealousy, patience, boldness, level, affinity)
-                            : kind == "keep" ? PlayerApproachPolicy.KeepApproachChance(affinity, ReadDouble(p, "playerRenown", 0))
-                            : PlayerApproachPolicy.PatrolApproachChance(ReadInt(p, "healthyPartyMembers", 0));
+                            : PlayerApproachPolicy.KeepApproachChance(affinity, ReadDouble(p, "playerRenown", 0));
                         int roll = random.Next(1, 101);
                         var result = TestDict("heroId", hero, "chance", chance, "roll", roll, "day", day);
                         PutApproachState(c, timeline, check, result); diagnostics.Add(result);
@@ -171,9 +177,15 @@ namespace ReignBetaServer
                             "location", ReadString(candidate, "location", ""), "partyId", ReadString(candidate, "partyId", ""),
                             "distance", ReadDouble(candidate, "distance", 0), "known", ReadBool(candidate, "known", false),
                             "penalty", kind == "shared" ? PlayerApproachPolicy.NeglectRefusalPenalty(level, jealousy, patience)
-                                : kind == "keep" ? random.Next(1, 6) : PlayerApproachPolicy.PassingPenalty(pride, irritability, patience)));
+                                : random.Next(1, 6)));
                     }
-                    if (kind == "patrol") winners = winners.OrderBy(w => ReadDouble(w, "distance", 0)).ThenBy(w => ReadString(w, "partyId", ""), StringComparer.Ordinal).Take(1).ToList();
+                    if (kind == "patrol")
+                    {
+                        winners = winners.OrderBy(w => ReadDouble(w, "distance", 0)).ThenBy(w => ReadString(w, "partyId", ""), StringComparer.Ordinal).Take(1).ToList();
+                        string selectedHero = ReadString(winners.FirstOrDefault(), "heroId", "");
+                        foreach (var check in diagnostics.Where(d => ReadString(d, "status", "") == "passed"))
+                            check["status"] = ReadString(check, "heroId", "") == selectedHero ? "selected" : "nearer_patrol_selected";
+                    }
                     if (kind == "keep")
                     {
                         // Uniform selection without replacement, including tied input order.
@@ -190,20 +202,70 @@ namespace ReignBetaServer
                     {
                         string id = Guid.NewGuid().ToString("N");
                         var request = TestDict("requestId", id, "kind", kind, "playerId", player, "worldDay", worldDay, "calendarDay", day,
-                            "heroes", group, "status", "pending", "heard", new List<string>(), "policy", PlayerApproachPolicy.Version,
-                            "playerRenown", ReadDouble(p, "playerRenown", 0));
+                            "heroes", group, "status", "pending", "heard", new List<string>(), "policy", PlayerApproachPolicy.Version);
+                        if (kind == "keep") request["playerRenown"] = ReadDouble(p, "playerRenown", 0);
                         PutApproachState(c, timeline, "request:" + id, request); requests.Add(request);
                         if (kind == "keep") PutApproachState(c, timeline, "keep-group:" + player + ":" + day, TestDict("requestId", id));
-                        if (kind == "patrol")
-                        {
-                            PutApproachState(c, timeline, "patrol-start:" + player + ":" + day, TestDict("requestId", id));
-                            PutApproachState(c, timeline, "patrol-last:" + ReadString(group[0], "heroId", ""), TestDict("day", worldDay));
-                        }
+                        if (kind == "patrol") PutApproachState(c, timeline, "patrol-start:" + player + ":" + day, TestDict("requestId", id));
                     }
                     return FinishApproachEvaluation(c, TestDict("ok", true, "requests", requests, "checks", diagnostics));
                 }
                 catch { RelationshipsStore.Rollback(c); throw; }
             }
+        }
+
+        private static Dictionary<string, object> EvaluatePatrolCandidate(ReignDbConnection c, string timeline, string player,
+            double worldDay, int day, Dictionary<string, object> candidate, int chance, Func<int> rollPatrol,
+            List<Dictionary<string, object>> diagnostics)
+        {
+            string hero = ReadString(candidate, "heroId", ""), party = ReadString(candidate, "partyId", "");
+            double distance = ReadDouble(candidate, "distance", -1), anchorDistance = ReadDouble(candidate, "anchorDistance", -1);
+            void Record(string status, Dictionary<string, object> roll = null)
+            {
+                if (diagnostics.Count >= MaximumPatrolDiagnostics) return;
+                var entry = TestDict("heroId", hero, "partyId", party, "status", status);
+                if (distance >= 0 && !double.IsInfinity(distance)) entry["distance"] = distance;
+                if (anchorDistance >= 0 && !double.IsInfinity(anchorDistance)) entry["anchorDistance"] = anchorDistance;
+                if (roll != null) { entry["roll"] = roll["roll"]; entry["chance"] = roll["chance"]; }
+                diagnostics.Add(entry);
+            }
+            string rejection = hero.Length == 0 || hero == player || party.Length == 0 || !ReadBool(candidate, "alive", false)
+                || !ReadBool(candidate, "adult", false) || !ReadBool(candidate, "free", false)
+                || !ReadBool(candidate, "coPresent", false) || !ReadBool(candidate, "isLord", false) ? "ineligible_party"
+                : ReadBool(candidate, "hostile", true) ? "hostile"
+                : ReadBool(candidate, "protected", true) ? "protected"
+                : !ReadBool(candidate, "patrolling", false) ? "not_patrolling"
+                : !PlayerApproachPolicy.PatrolWithinDistance(distance, PlayerApproachPolicy.PatrolAreaRadius)
+                    || !PlayerApproachPolicy.PatrolWithinDistance(anchorDistance, PlayerApproachPolicy.PatrolAreaRadius) ? "out_of_range" : "";
+            if (rejection.Length > 0) { Record(rejection); return null; }
+            string check = "check:patrol:" + player + ":" + hero + ":" + day;
+            if (ApproachState(c, timeline, check).Count > 0) { Record("already_rolled"); return null; }
+            if (PatrolContactOnCooldown(c, timeline, player, hero, worldDay)) { Record("contact_cooldown"); return null; }
+            int roll = rollPatrol();
+            var result = TestDict("heroId", hero, "chance", chance, "roll", roll, "day", day);
+            PutApproachState(c, timeline, check, result);
+            Record(roll <= chance ? "passed" : "missed", result);
+            if (roll > chance) return null;
+            bool contactKnown = HasRecordedApproachContact(ApproachState(c, timeline, "contact:" + player + ":" + hero));
+            int relation = DirectionalApproachAffinity(c, hero, player) ?? ReadInt(candidate, "nativeRelation", 0);
+            return TestDict("heroId", hero, "name", ReadString(candidate, "name", hero), "partyId", party,
+                "anchor", ReadString(candidate, "anchor", ""), "reason", PlayerApproachPolicy.PatrolReason(contactKnown, relation),
+                "known", contactKnown, "relation", relation, "distance", distance);
+        }
+
+        private static bool PatrolContactOnCooldown(ReignDbConnection c, string timeline, string player, string hero, double worldDay)
+        {
+            var last = ApproachState(c, timeline, "patrol-last:" + hero);
+            double previous = ReadDouble(last, "day", -1000);
+            if (worldDay - previous >= PlayerApproachPolicy.PatrolCooldownDays) return false;
+            if (ReadString(last, "requestId", "").Length > 0) return true;
+            // Legacy rows recorded the pursuit start. Only resolved encounters demonstrate legacy contact.
+            string id = ReadString(ApproachState(c, timeline, "patrol-start:" + player + ":" + (int)Math.Floor(previous)), "requestId", "");
+            if (id.Length == 0) return false;
+            var request = ApproachState(c, timeline, "request:" + id);
+            string status = ReadString(request, "status", "");
+            return (status == "accepted" || status == "refused")
+                && ReadDictionaryList(request, "heroes").Any(h => ReadString(h, "heroId", "") == hero);
         }
 
         private static Dictionary<string, object> FinishApproachEvaluation(ReignDbConnection c, Dictionary<string, object> result)
@@ -213,7 +275,7 @@ namespace ReignBetaServer
         {
             string campaign = ReadString(p, "campaignId", "default"), timeline = DialogueService.ContinuityTimeline(p), id = ReadString(p, "requestId", "");
             string choice = ReadString(p, "choice", "");
-            if (id.Length == 0 || !new[] { "accept", "refuse", "cancel", "acknowledge" }.Contains(choice)) return TestDict("ok", false, "error", "Invalid approach decision.");
+            if (id.Length == 0 || !new[] { "accept", "refuse", "cancel", "acknowledge", "contact" }.Contains(choice)) return TestDict("ok", false, "error", "Invalid approach decision.");
             lock (CampaignRelationshipWriteLock(campaign))
             using (var c = ReignDatabase.OpenCampaignConnection(campaign))
             {
@@ -254,10 +316,17 @@ namespace ReignBetaServer
                     }
                     if (ReadString(request, "status", "") != "pending")
                         return FinishApproachEvaluation(c, TestDict("ok", true, "idempotent", true, "request", request));
-                    // Only unanswered invitations are cancelled. Committed decisions
-                    // and native receipt acknowledgments retain their exact-once route.
+                    // Only unanswered invitations are cancelled. Previously recorded contact,
+                    // decisions and native receipt acknowledgments survive settings changes.
                     options ??= SettingsService.ReadPlayerApproachOptions();
-                    if (!options.Allows(ReadString(request, "kind", ""))) choice = "cancel";
+                    string kind = ReadString(request, "kind", "");
+                    bool enabled = options.Allows(kind);
+                    bool contacted = kind == "patrol" && (ReadDictionary(request, "patrolContact")?.Count > 0
+                        || enabled && RecordPatrolContact(c, timeline, request, p));
+                    if (choice == "contact" && enabled && !contacted)
+                        return FinishApproachEvaluation(c, TestDict("ok", false, "error", "No valid patrol contact matches this request."));
+                    if (!enabled || kind == "patrol" && !contacted) choice = "cancel";
+                    if (choice == "contact") return FinishApproachEvaluation(c, TestDict("ok", true, "request", request));
                     if (ReadString(request, "kind", "") == "shared" && ReadDictionaryList(request, "heroes").Any(h =>
                     {
                         var lastContact = ReadDictionary(h, "lastContact");
@@ -268,7 +337,7 @@ namespace ReignBetaServer
                             || DirectionalApproachAffinity(c, npc, player).GetValueOrDefault() < MinimumJealousyAffinity;
                     })) choice = "cancel";
                     var receipts = new List<Dictionary<string, object>>();
-                    if (choice == "refuse") foreach (var hero in ReadDictionaryList(request, "heroes"))
+                    if (choice == "refuse" && kind != "patrol") foreach (var hero in ReadDictionaryList(request, "heroes"))
                     {
                         string subject = ReadString(hero, "heroId", ""), player = ReadString(request, "playerId", "");
                         int delta = -ReadInt(hero, "penalty", 0);
@@ -283,6 +352,29 @@ namespace ReignBetaServer
                 }
                 catch { RelationshipsStore.Rollback(c); throw; }
             }
+        }
+
+        private static bool RecordPatrolContact(ReignDbConnection c, string timeline, Dictionary<string, object> request,
+            Dictionary<string, object> input)
+        {
+            var heroes = ReadDictionaryList(request, "heroes");
+            if (heroes.Count != 1) return false;
+            var hero = heroes[0];
+            var contact = ReadDictionary(input, "patrolContact");
+            string heroId = ReadString(hero, "heroId", ""), partyId = ReadString(hero, "partyId", "");
+            double day = ReadDouble(contact, "day", -1), distance = ReadDouble(contact, "distance", -1);
+            if (heroId.Length == 0 || partyId.Length == 0 || ReadString(contact, "heroId", "") != heroId
+                || ReadString(contact, "partyId", "") != partyId || !(day <= ReadDouble(input, "worldDay", -1))
+                || !PlayerApproachPolicy.PatrolWithinPursuitWindow(day - ReadDouble(request, "worldDay", double.NaN))
+                || !PlayerApproachPolicy.PatrolWithinDistance(distance, PlayerApproachPolicy.PatrolContactRadius)) return false;
+            string id = ReadString(request, "requestId", "");
+            request["patrolContact"] = TestDict("day", day, "distance", distance, "heroId", heroId, "partyId", partyId);
+            PutApproachState(c, timeline, "request:" + id, request);
+            string cooldown = "patrol-last:" + heroId;
+            var prior = ApproachState(c, timeline, cooldown);
+            if (ReadString(prior, "requestId", "").Length == 0 || ReadDouble(prior, "day", -1) < day)
+                PutApproachState(c, timeline, cooldown, TestDict("day", day, "requestId", id));
+            return true;
         }
 
         private static List<Dictionary<string, object>> PlayerAttentionHistory(string campaign, string hero, Dictionary<string, object> payload)
@@ -326,8 +418,15 @@ namespace ReignBetaServer
             using (var c = ReignDatabase.OpenCampaignConnection(campaign))
             {
                 EnsurePlayerApproachSchema(c);
-                var events = RelationshipsStore.SelectPlayerAttentionEvents4(c, TestDict("timeline", timeline, "hero", hero, "player", player));
-                string context = events.Count == 0 ? "" : "\n\nWITNESSED PLAYER ATTENTION (generic public history only)\n" + Json.Serialize(events);
+                string id = ReadString(payload, "approachRequestId", "");
+                var request = id.Length == 0 ? null : ApproachState(c, timeline, "request:" + id);
+                string kind = ReadString(request, "kind", "");
+                string context = "";
+                if (kind != "patrol")
+                {
+                    var events = RelationshipsStore.SelectPlayerAttentionEvents4(c, TestDict("timeline", timeline, "hero", hero, "player", player));
+                    if (events.Count > 0) context = "\n\nWITNESSED PLAYER ATTENTION (generic public history only)\n" + Json.Serialize(events);
+                }
                 var rescue = ReadDictionary(payload, "rescueContext");
                 if (rescue != null && rescue.Count > 0)
                 {
@@ -345,22 +444,23 @@ namespace ReignBetaServer
                     context += "\n\n" + DialogueService.RenderContinuityRecord("rescue_" + DialogueService.PromptHash(Json.Serialize(rescue)).Substring(0, 24),
                         "native_rescue", hero, DialogueService.GroupConversationSessionId(payload), ReadDouble(payload, "worldDay", 0d), 115, true, rescuePrompt);
                 }
-                string id = ReadString(payload, "approachRequestId", "");
-                if (id.Length == 0) return context;
-                var request = ApproachState(c, timeline, "request:" + id);
+                if (request == null) return context;
                 var brief = ReadDictionaryList(request, "heroes").FirstOrDefault(h => ReadString(h, "heroId", "") == hero);
                 if (brief == null || ReadString(request, "status", "") != "accepted" || ReadString(request, "playerId", "") != player)
                     throw new InvalidOperationException("This accepted approach does not authorize the current speaker.");
                 bool opening = ReadBool(payload, "approachOpening", false) && !ReadStringList(request, "heard").Contains(hero);
+                if (kind == "patrol") brief = PatrolBrief(brief);
                 payload["authoritativeApproachBrief"] = CloneDictionary(brief);
                 payload["authoritativeApproachOpening"] = opening;
-                string kind = ReadString(request, "kind", "");
                 payload["authoritativeApproachKind"] = kind;
                 string approachPrompt = "AUTHORITATIVE SAVED APPROACH BRIEF\n" + Json.Serialize(brief) + "\nOpening required: " + opening;
-                if (!opening) approachPrompt += "\nYour invitation has already been heard. This frozen brief preserves its original reason; answer the player's current contribution and let the grievance evolve or resolve without repeating your opening.";
+                if (!opening) approachPrompt += kind == "patrol"
+                    ? "\nThe player already heard your reason. Respond to what they just said without reopening the stop."
+                    : "\nYour invitation has already been heard. This frozen brief preserves its original reason; answer the player's current contribution and let the grievance evolve or resolve without repeating your opening.";
                 else if (kind == "shared") approachPrompt += "\n" + JealousyOpeningInstructions(brief);
+                else if (kind == "patrol") approachPrompt += "\n" + PatrolOpeningInstructions(brief);
                 else approachPrompt += "\nYou initiated this meeting. Speak first and explain why you wanted their attention, shaped by your actual traits and political interests. "
-                    + (kind == "keep" ? "You noticed the player's public standing (clan renown " + ReadDouble(request, "playerRenown", 0) + "). Flattery or an invitation to support your cause must fit existing facts. Introduce yourself if not known." : "Your friendly patrolling party stopped to speak with the player. Explain your social or political reason. Do not claim an attack or demand combat.");
+                    + "You noticed the player's public standing (clan renown " + ReadDouble(request, "playerRenown", 0) + "). Flattery or an invitation to support your cause must fit existing facts. Introduce yourself if not known.";
                 // These are server event instructions, not captured player speech.
                 // Keep them with the saved authority through whole-record packing;
                 // projecting an empty original player turn must not erase the cue.
@@ -369,6 +469,31 @@ namespace ReignBetaServer
                     "player_approach_brief", hero, DialogueService.GroupConversationSessionId(payload), ReadDouble(payload, "worldDay", 0d), 115, true, approachPrompt);
                 return context;
             }
+        }
+
+        private static Dictionary<string, object> PatrolBrief(Dictionary<string, object> saved)
+        {
+            // Older saves carry shared-approach fields. Project only patrol facts, defaulting to a routine stop.
+            string savedReason = ReadString(saved, "reason", "");
+            bool known = (savedReason == PlayerApproachPolicy.PatrolCourtesy || savedReason == PlayerApproachPolicy.PatrolRoutineCheck)
+                && ReadBool(saved, "known", false);
+            return TestDict("heroId", ReadString(saved, "heroId", ""), "name", ReadString(saved, "name", ""),
+                "partyId", ReadString(saved, "partyId", ""), "anchor", ReadString(saved, "anchor", ""),
+                "reason", known && savedReason == PlayerApproachPolicy.PatrolCourtesy ? PlayerApproachPolicy.PatrolCourtesy : PlayerApproachPolicy.PatrolRoutineCheck,
+                "known", known,
+                "relation", ReadInt(saved, "relation", 0), "distance", ReadDouble(saved, "distance", 0));
+        }
+
+        private static string PatrolOpeningInstructions(Dictionary<string, object> brief)
+        {
+            string reason = ReadString(brief, "reason", PlayerApproachPolicy.PatrolRoutineCheck);
+            string purpose = reason == PlayerApproachPolicy.PatrolCourtesy
+                ? "You remember speaking with this traveler. Greet them as an acquaintance, and only mention road news if supplied by reliable context."
+                : "This is an ordinary road patrol. Ask politely and briefly about their destination or business. Avoid implying personal familiarity unless it is established in the brief.";
+            return "You are the noble leading this patrol. Speak first as the player stops. Refer naturally to the area around the named anchor when it is supplied. "
+                + purpose + " Keep the language appropriate for Calradia. Do not accuse the traveler of banditry, crime or hostility, demand combat, levy a toll, or invent an offense. "
+                + "Party size and renown are not evidence of wrongdoing. Do not read out numerical values or evidence fields."
+                + "\nREQUIRED ADDITIONAL TOP-LEVEL JSON FIELD: " + Json.Serialize(TestDict("approachOpeningEvidence", TestDict("reason", reason)));
         }
 
         private static string JealousyOpeningInstructions(Dictionary<string, object> brief)
@@ -402,9 +527,21 @@ namespace ReignBetaServer
                     : @"(?i)\b(battle|fighting|fight|field|victory|outmatched|reinforc\w*)\b";
                 if (!Regex.IsMatch(spoken, evidenceWords)) errors.Add("Refer to the specific release or rescue in your spoken opening.");
             }
-            if (!ReadBool(payload, "authoritativeApproachOpening", false)
-                || ReadString(payload, "authoritativeApproachKind", "shared") != "shared") return errors;
+            if (!ReadBool(payload, "authoritativeApproachOpening", false)) return errors;
+            string approachKind = ReadString(payload, "authoritativeApproachKind", "shared");
             var brief = ReadDictionary(payload, "authoritativeApproachBrief");
+            if (approachKind == "patrol")
+            {
+                string expected = ReadString(brief, "reason", PlayerApproachPolicy.PatrolRoutineCheck);
+                var proof = ReadDictionary(parsed, "approachOpeningEvidence");
+                if (proof?.Count != 1 || ReadString(proof, "reason", "") != expected)
+                    errors.Add("Use the saved patrol reason as the only opening evidence field.");
+                string spoken = ReadFirstString(parsed, "reply", "response", "text", "content");
+                if (Regex.IsMatch(spoken, @"(?i)\b(?:you(?:['’]re| (?:are|must be|look like|seem to be))|your (?:men|troops|party) (?:are|must be|look like|seem to be)) (?:a |some |nothing but )?(?:bandits?|brigands?|outlaws?|criminals?|raiders?)\b"))
+                    errors.Add("Do not accuse the traveler or their party of wrongdoing during a friendly patrol stop.");
+                return errors;
+            }
+            if (approachKind != "shared") return errors;
             if (ReadInt(brief, "severityLevel", 0) <= 0) return errors;
             var primary = ReadDictionary(brief, "primaryRival");
             string reply = ReadFirstString(parsed, "reply", "response", "text", "content"), name = ReadString(primary, "name", "");
@@ -448,10 +585,12 @@ namespace ReignBetaServer
             if (errors.Count == 0) return llm;
             var repair = CloneDictionary(request);
             var messages = ReadDictionaryList(request, "messages").Select(CloneDictionary).ToList();
+            string kind = ReadString(payload, "authoritativeApproachKind", "shared");
+            var brief = ReadDictionary(payload, "authoritativeApproachBrief");
+            string instructions = !ReadBool(payload, "authoritativeApproachOpening", false) ? ""
+                : kind == "shared" ? JealousyOpeningInstructions(brief) : kind == "patrol" ? PatrolOpeningInstructions(brief) : "";
             messages.Add(TestDict("role", "user", "content", "Repair this opening using the authoritative approach brief. Preserve the complete output schema. "
-                + Json.Serialize(errors) + "\nBRIEF: " + Json.Serialize(ReadDictionary(payload, "authoritativeApproachBrief"))
-                + (ReadBool(payload, "authoritativeApproachOpening", false) && ReadString(payload, "authoritativeApproachKind", "shared") == "shared"
-                    ? "\n" + JealousyOpeningInstructions(ReadDictionary(payload, "authoritativeApproachBrief")) : "")
+                + Json.Serialize(errors) + "\nBRIEF: " + Json.Serialize(brief) + "\n" + instructions
                 + "\n" + IndividualNpcOpeningCue + "\nINVALID RESPONSE: " + ReadString(llm, "content", "")));
             repair["messages"] = messages; repair["temperature"] = 0d;
             var result = (responder ?? LlmProviderService.ChatWithLlm)(repair);
