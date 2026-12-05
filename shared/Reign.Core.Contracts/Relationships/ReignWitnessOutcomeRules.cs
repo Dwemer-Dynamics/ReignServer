@@ -7,6 +7,8 @@ namespace Reign.Core.Contracts.Relationships
         public const string Schema = "reign-witness-outcome-v1";
         public const string NativeNewsSchema = "reign-native-witness-news-v1";
         public const string WorkshopPurchase = "witness_workshop_purchase";
+        public const string CaravanFormation = "witness_caravan_formation";
+        public const string CommercialNewsSchema = "reign-commercial-witness-news-v1";
         public const int MinimumSoldierNewsFighters = 40;
 
         public static string BattleOddsBand(int own, int opposition) =>
@@ -68,6 +70,8 @@ namespace Reign.Core.Contracts.Relationships
                 case "champion_of_the_pit": return ("arena_win", 4);
                 case WorkshopPurchase when source?.StartsWith("workshop_purchase|", StringComparison.Ordinal) == true:
                     return ("workshop_purchase", 0);
+                case CaravanFormation when source?.StartsWith("caravan_formation|", StringComparison.Ordinal) == true:
+                    return ("caravan_formation", 0);
                 case "duelist": return ("duel_win", 4);
                 case "fallen_challenger": return ("duel_loss", -4);
                 case "strong_captain": case "tactician": return ("field_victory", 18);

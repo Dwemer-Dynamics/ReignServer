@@ -12,7 +12,9 @@ namespace ReignBetaServer
             string SecondClan = "", string Addressee = "", WitnessNewsOrigin News = null);
         internal sealed record WitnessNewsOrigin(string Kind, string Event, string Settlement, string Realm, string Clan,
             string[] Realms, double? X = null, double? Y = null, int? Own = null, int? Opposition = null,
-            string Odds = "", bool Seed = true, string SharedSummary = "");
+            string Odds = "", bool Seed = true, string SharedSummary = "", CommercialNewsTerms Commercial = null);
+        internal sealed record CommercialNewsTerms(string Governor, string ClanLeader, string RepeatKey);
+        internal const string CommercialOfficialRoute = "commercial_official";
         internal sealed record WitnessContact(string Hero, string Audience, bool Local, double TravelDays, string Realm = "");
         internal sealed record WitnessStake(string Subject, double Weight, double Temperament, int? Basis = null, int Personal = 0);
         internal sealed record WitnessExposure(string Hero, string Route, double Bond, double Loyalty, double Temperament,
@@ -66,12 +68,32 @@ namespace ReignBetaServer
             ReputationStore.StampWitnessLocation(c,p);
             ReputationStore.InsertWitnessVersion(c, p);
             if (fact.News != null || fact.Addressee.Length != 0) ReputationStore.StoreWitnessOrigin(c, p, fact.News, fact.Addressee);
+            if (fact.News?.Commercial != null) QueueCommercialOfficeReports(c, p, fact);
             var visitTerms=fact.Conduct=="repeated_house_visit" && fact.Kind=="native_outcome" && fact.Evidence=="firsthand"
                 ? DialogueService.PrivateVisitVowHolders(c,fact.Timeline,fact.Subject,fact.Day) : null;
             if (visitTerms?.Count>0) ReputationStore.RecordVisitObligations(c,incident,visitTerms);
             RecordWitnessTelling(c,fact,audience,p,visitTerms);
             return incident;
         }
+
+        private static void QueueCommercialOfficeReports(ReignDbConnection c, Dictionary<string, object> context, WitnessedFact fact)
+        {
+            var terms = fact.News.Commercial;
+            // Office notices use the same saved delivery queue and restore boundary as other witness reports.
+            var mail = new Dictionary<string, object>(context) {
+                ["sender"] = "", ["audience"] = CommercialOfficialRoute, ["recipientRealm"] = fact.News.Realm,
+                ["groupScope"] = fact.News.Clan, ["due"] = CommercialNewsDue(fact.News.Event, fact.Day)
+            };
+            foreach (string official in new[] { terms.Governor, terms.ClanLeader }.Distinct(StringComparer.Ordinal))
+            {
+                if (official.Length == 0 || official == fact.Subject) continue;
+                mail["recipient"] = official;
+                ReputationStore.EnqueueWitnessContact(c, mail);
+            }
+        }
+
+        internal static double CommercialNewsDue(string source, double day) =>
+            day + (1d + 2d * DeterministicSocialRoll(source + "|commercial_notice")) / 24d;
 
         internal static long CorrectCourtFinding(ReignDbConnection c,WitnessedFact correction,string originalKey,IReadOnlyList<WitnessExposure> audience)
         {

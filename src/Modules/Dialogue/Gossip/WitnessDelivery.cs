@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Reign.Relationships;
 
 namespace ReignBetaServer
 {
@@ -62,6 +63,7 @@ namespace ReignBetaServer
                 p["subject"]=row["subject_id"]; p["second"]=row["second_subject"]; p["realm"]=row["origin_realm"];
                 p["policy"]=row["policy_version"];
                 p["operationDay"]=row["operation_day"];
+                bool commercialOfficial = ReadString(row, "audience", "") == ReputationService.CommercialOfficialRoute;
                 if (ReadString(row,"confirming_witness","").Length>0)
                 {
                     if (ResolveLocalConfirmation(c,campaign,timeline,p,row,people,player,day)) count++;
@@ -70,8 +72,17 @@ namespace ReignBetaServer
                 if (superseded.Contains(Convert.ToInt64(row["intent_id"])) ||
                     (updatedSenders.TryGetValue((sender,incident),out int corrected) && corrected>version))
                     p["outcome"]="sender_received_correction";
-                else if (day-ReadDouble(row,"origin_time",day)>30) p["outcome"]="expired";
-                else if (!people.TryGetValue(recipient,out var person) || !ReadBool(person,"isAlive",false)) p["outcome"]="recipient_absent";
+                else if (!commercialOfficial && day-ReadDouble(row,"origin_time",day)>30) p["outcome"]="expired";
+                else if (!people.TryGetValue(recipient, out var person))
+                {
+                    if (commercialOfficial && !CommercialRecipientDeceased(c, recipient))
+                    {
+                        ReputationStore.DeferWitnessDelivery(c, p);
+                        continue;
+                    }
+                    p["outcome"] = "recipient_absent";
+                }
+                else if (!ReadBool(person, "isAlive", false)) p["outcome"] = "recipient_absent";
                 else if (!GossipCommunicationAvailable(person))
                 {
                     ReputationStore.DeferWitnessDelivery(c,p);
@@ -82,7 +93,9 @@ namespace ReignBetaServer
                 {
                     string seed=string.Join("|","witness.arrival.v1",campaign,timeline,incident,version,recipient);
                     var traits=files.Document(recipient,"traits.json");
-                    var judgments=WitnessHearsayStakes(c,timeline,row,recipient,person,people,traits,out double bond);
+                    double bond = 0;
+                    var judgments = commercialOfficial ? CommercialOfficeReaction(c, p, row, recipient)
+                        : WitnessHearsayStakes(c, timeline, row, recipient, person, people, traits, out bond);
                     bool harmful=ReadInt(row,"base_delta",0)<0 || ReadString(row,"conduct","")=="public_accusation";
                     double seriousness=ReadDouble(row,"seriousness",0),loyalty=GossipTrait(traits,"loyalty")/100;
                     double silence=harmful ? ReputationService.ProtectiveSilenceChance(bond,loyalty,seriousness) : 0;
@@ -99,6 +112,7 @@ namespace ReignBetaServer
                     p["outcome"]=draw<silence ? "delivered_confidential" : "delivered";
                     ReputationStore.FinishWitnessDelivery(c,p);
                     count++;
+                    if (commercialOfficial) continue;
                     ScheduleLocalConfirmation(c,p,row,people,player,day);
                     if (revisionReason is "correction" or "retracted" or "mitigated") updatedSenders[(recipient,incident)]=version;
                     if (draw>=silence && revisionReason is not ("retracted" or "mitigated"))
@@ -110,6 +124,41 @@ namespace ReignBetaServer
             tx.Commit();
             if (count>0) RelationshipsService.InvalidateRelationshipPairStateCache(campaign);
             return count;
+        }
+
+        private static bool CommercialRecipientDeceased(ReignDbConnection c, string heroId)
+        {
+            var identity = ReputationStore.SelectIdentityRoster(c, new() { ["id"] = heroId }).FirstOrDefault();
+            return identity != null && ReadInt(identity, "is_alive", 1) == 0;
+        }
+
+        private static List<Dictionary<string, object>> CommercialOfficeReaction(ReignDbConnection c,
+            Dictionary<string, object> context, Dictionary<string, object> incident, string observer)
+        {
+            string buyer = ReadString(incident, "subject_id", "");
+            var commercial = ReadDictionary(TryParseJsonObject(ReadString(incident, "group_payload", "{}")), "commercial");
+            string repeatKey = ReadString(commercial, "repeatKey", "");
+            if (observer == buyer || repeatKey.Length == 0 || ReadInt(incident, "version", 0) != 1)
+                return new();
+
+            string Mbti(string id) => ReadString(RelationshipsStore.SelectRelationshipPersonalities(c, new() { ["hero"] = id })
+                .FirstOrDefault(), "mbti_type", "");
+            int desired = CommercialOpinionChange(Mbti(observer), Mbti(buyer), ReputationService.DeterministicSocialRoll(
+                string.Join("|", "commercial_opinion.v1", ReadString(incident, "source_key", ""), observer)));
+            if (desired != 0 && ReputationStore.HasRecentCommercialReaction(c, context, repeatKey,
+                ReadDouble(incident, "origin_time", 0))) desired = 0;
+            return new() { GossipFields("observer", observer, "subject", buyer, "weight", 1d, "stake", 1d, "temperament", 1d,
+                "basis", desired, "desired", desired, "prior", 0, "actual", 0, "status", desired == 0 ? "zero_change" : "awaiting_cutover") };
+        }
+
+        internal static int CommercialOpinionChange(string observerMbti, string buyerMbti, double roll)
+        {
+            if (!RelationshipCompatibilityPolicy.Types.Contains(observerMbti, StringComparer.OrdinalIgnoreCase)
+                || !RelationshipCompatibilityPolicy.Types.Contains(buyerMbti, StringComparer.OrdinalIgnoreCase)) return 0;
+            int compatibility = RelationshipCompatibilityPolicy.AdjustedScore(
+                RelationshipCompatibilityPolicy.BaseScore(observerMbti, buyerMbti));
+            if (compatibility is >= 45 and <= 55) return 0;
+            return roll < compatibility / 100d ? 1 : -1;
         }
 
         private static void DispatchWitnessGroups(ReignDbConnection c, Dictionary<string, object> tick,
@@ -208,10 +257,11 @@ namespace ReignBetaServer
                     double chance = ReadDouble(row, "seriousness", 0) >= .45 ? .5 : .25;
                     TryRoute("household_staff", settlement, bySettlement[settlement], true, chance);
                 }
-                else if (kind == "workshop" && settlement.Length != 0)
+                else if ((kind is "workshop" or "caravan") && settlement.Length != 0)
                 {
-                    TryRoute("workshop_workers_town", settlement, bySettlement[settlement], true, .65);
-                    if (clan.Length != 0)
+                    TryRoute(kind == "workshop" ? "workshop_workers_town" : "caravan_formation_town",
+                        settlement, bySettlement[settlement], true, .65);
+                    if (kind == "workshop" && ReadDictionary(origin, "commercial") == null && clan.Length != 0)
                         TryRoute("workshop_workers_clan", clan, byClan[clan], false, .65);
                 }
                 ReputationStore.CompleteWitnessGroup(c, p, routes);
@@ -346,7 +396,7 @@ namespace ReignBetaServer
             p["allies"]=Json.Serialize(allied);
             var contacts=ReputationStore.WitnessBroadContacts(c,p).Select(r=>people.TryGetValue((string)r["id"],out var person) ?
                     WitnessTravelContact(sender,person,(string)r["reach"]) : null).Where(r=>r!=null).ToList();
-            if (ReadString(source, "conduct", "") == "workshop_purchase")
+            if (ReadString(source, "conduct", "") is "workshop_purchase" or "caravan_formation")
             {
                 var origin = TryParseJsonObject(ReadString(source, "group_payload", "{}"));
                 string town = ReadString(origin, "settlement", ""), clan = ReadString(origin, "clan", "");
