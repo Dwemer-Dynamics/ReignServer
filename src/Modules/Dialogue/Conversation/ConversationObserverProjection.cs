@@ -25,12 +25,14 @@ namespace ReignBetaServer
             if (Regex.IsMatch(text, @"^(?:I|he|she|we|they)\s+(?:(?:did|do|does)\s+not\b|pretend\w*\s+to\s+(?:return|arrive|depart|leave)\b)",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return false;
             return Regex.IsMatch(text, @"^(?:I|he|she|we|they|the player|the speaker)\s+\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                || Regex.IsMatch(text, ObservableActionPattern + "|" + AdditionalObservableActionPattern + "|" + ProgressiveObservableActionPattern,
+                || Regex.IsMatch(text, ObservableActionPattern + "|" + AdditionalObservableActionPattern + "|" + ProgressiveObservableActionPattern + "|" + CombatObservableActionPattern,
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         private const string AdditionalObservableActionPattern = @"\b(?:sips?|sipped|drinks?|drank|drinking|pulls?|pulled|swallows?|swallowed|refills?|refilled|pours?|poured|pass(?:es|ed)?|hands?|handed|kiss(?:es|ed)?|hugs?|hugged|embraces?|embraced|caress(?:es|ed)?|eats?|ate|chews?|chewed|leans?|leaned|rests?|rested|lays?|laid|lies|lying|closes?|closed|opens?|opened|draws?|drew|shakes?|shook|removes?|removed|unfastens?|unfastened|wraps?|wrapped|press(?:es|ed)?|knocks?|knocked|runs?|ran|kneels?|knelt|writes?|wrote|reads?|read|points?|pointed|waits?|waited|pauses?|paused|shrugs?|shrugged|laughs?|laughed|breathes?|breathed|blush(?:es|ed)?|flinch(?:es|ed)?|chuckles?|chuckled|giggles?|giggled|grins?|grinned|answers?|answered|replies|replied|reply)\b";
         private const string ProgressiveObservableActionPattern = @"\b(?:watch(?:es|ed|ing)?|walking|standing|sitting|smiling|nodding|glancing|looking|turning|holding|offering|reaching|taking|giving|putting|placing|stepping|shifting|straightening|studying|tilting|frowning|raising|lowering|dropping|moving|saying|asking|whispering|sipping|pulling|swallowing|refilling|pouring|passing|handing|kissing|hugging|embracing|caressing|eating|chewing|leaning|resting|closing|opening|drawing|shaking|removing|unfastening|wrapping|pressing|knocking|running|kneeling|writing|reading|pointing|waiting|pausing|shrugging|breathing|blushing|flinching|chuckling|giggling|grinning|answering|replying)\b";
+
+        private const string CombatObservableActionPattern = @"\b(?:feints|feinted|parries|parried|dodges|dodged|lunges|lunged|(?:slips|slipped)\s+(?:inside|past|under|behind)|(?:hooks|hooked)\s+(?:(?:her|his|their)\s+)?(?:heel|foot|leg)\s+behind)\b";
 
         // These standalone clauses assert an internal state without narrating an outward act.
         // Leave mixed clauses and speech attribution to their existing source handling.

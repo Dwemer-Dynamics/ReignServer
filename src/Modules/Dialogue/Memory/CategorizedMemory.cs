@@ -878,8 +878,9 @@ namespace ReignBetaServer
                 eventId);
             string playerTurnId = exchangeId + (floorProjection ? "_floor_player" : "_player");
             string npcTurnId = exchangeId + "_npc_" + SafeMemoryKey(npcId);
+            bool waitForNpcs = IsPartyChatWait(request);
             var result = TestDict("ok", true, "sessionId", sessionId, "exchangeId", exchangeId,
-                "turnIds", new List<string> { playerTurnId, npcTurnId });
+                "turnIds", waitForNpcs ? new List<string> { npcTurnId } : new List<string> { playerTurnId, npcTurnId });
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 using var transaction = connection.BeginTransaction();
@@ -908,14 +909,15 @@ namespace ReignBetaServer
                     || ReadString(existingPlayer, "session_id", "") != sessionId
                     || ContinuityTimeline(TryParseJsonObject(ReadString(existingPlayer, "payload_json", "{}"))) != ContinuityTimeline(request)))
                     throw new InvalidOperationException("This group beat already has different accepted player words or source scope.");
-                PreservePlayerInputSource(connection, request, sessionId, eventId, exchangeId, playerId, playerName, worldDay, ts, locationId);
+                if (!waitForNpcs)
+                    PreservePlayerInputSource(connection, request, sessionId, eventId, exchangeId, playerId, playerName, worldDay, ts, locationId);
                 int nextOrder = ReadInt(DialogueStore.SelectConversationTurns51(connection, new Dictionary<string, object> { ["session"] = sessionId }).FirstOrDefault(), "next_order", 0);
-                if (!playerExists)
+                if (!waitForNpcs && !playerExists)
                 {
                     InsertConversationTurn(connection, playerTurnId, sessionId, eventId, nextOrder++, exchangeId,
                         "player", playerId, playerName, playerText, channel, worldDay, ts, locationId, participants, request);
                 }
-                if (!floorProjection && ReadString(request, "inputSourceId", "").Length > 0)
+                if (!waitForNpcs && !floorProjection && ReadString(request, "inputSourceId", "").Length > 0)
                 {
                     var provisional = DialogueStore.SelectConversationTurns53(connection, TestDict("id", exchangeId + "_floor_player", "session", sessionId, "player", playerId)).SingleOrDefault();
                     if (ReadString(TryParseJsonObject(ReadString(provisional, "payload_json", "{}")), "inputSourceId", "") == ReadString(request, "inputSourceId", ""))
