@@ -9,6 +9,9 @@ namespace Reign.Core.Contracts.Relationships
         public const string WorkshopPurchase = "witness_workshop_purchase";
         public const string CaravanFormation = "witness_caravan_formation";
         public const string CommercialNewsSchema = "reign-commercial-witness-news-v1";
+        public const string LocalSecurityVictory = "witness_local_security_victory";
+        public const string LocalSecurityKind = "local_security";
+        public const string LocalSecuritySourcePrefix = "local_security|";
         public const int MinimumSoldierNewsFighters = 40;
 
         public static string BattleOddsBand(int own, int opposition) =>
@@ -72,6 +75,8 @@ namespace Reign.Core.Contracts.Relationships
                     return ("workshop_purchase", 0);
                 case CaravanFormation when source?.StartsWith("caravan_formation|", StringComparison.Ordinal) == true:
                     return ("caravan_formation", 0);
+                case LocalSecurityVictory when source?.StartsWith(LocalSecuritySourcePrefix, StringComparison.Ordinal) == true:
+                    return (LocalSecurityKind, 0);
                 case "duelist": return ("duel_win", 4);
                 case "fallen_challenger": return ("duel_loss", -4);
                 case "strong_captain": case "tactician": return ("field_victory", 18);

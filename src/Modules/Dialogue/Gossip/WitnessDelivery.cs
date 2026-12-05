@@ -63,7 +63,9 @@ namespace ReignBetaServer
                 p["subject"]=row["subject_id"]; p["second"]=row["second_subject"]; p["realm"]=row["origin_realm"];
                 p["policy"]=row["policy_version"];
                 p["operationDay"]=row["operation_day"];
-                bool commercialOfficial = ReadString(row, "audience", "") == ReputationService.CommercialOfficialRoute;
+                string route = ReadString(row, "audience", "");
+                bool commercialOfficial = route == ReputationService.CommercialOfficialRoute;
+                bool officeReport = commercialOfficial || route == ReputationService.LocalSecurityOfficialRoute;
                 if (ReadString(row,"confirming_witness","").Length>0)
                 {
                     if (ResolveLocalConfirmation(c,campaign,timeline,p,row,people,player,day)) count++;
@@ -72,10 +74,10 @@ namespace ReignBetaServer
                 if (superseded.Contains(Convert.ToInt64(row["intent_id"])) ||
                     (updatedSenders.TryGetValue((sender,incident),out int corrected) && corrected>version))
                     p["outcome"]="sender_received_correction";
-                else if (!commercialOfficial && day-ReadDouble(row,"origin_time",day)>30) p["outcome"]="expired";
+                else if (!officeReport && day-ReadDouble(row,"origin_time",day)>30) p["outcome"]="expired";
                 else if (!people.TryGetValue(recipient, out var person))
                 {
-                    if (commercialOfficial && !CommercialRecipientDeceased(c, recipient))
+                    if (officeReport && !OfficeRecipientDeceased(c, recipient))
                     {
                         ReputationStore.DeferWitnessDelivery(c, p);
                         continue;
@@ -95,6 +97,7 @@ namespace ReignBetaServer
                     var traits=files.Document(recipient,"traits.json");
                     double bond = 0;
                     var judgments = commercialOfficial ? CommercialOfficeReaction(c, p, row, recipient)
+                        : officeReport ? new List<Dictionary<string, object>>()
                         : WitnessHearsayStakes(c, timeline, row, recipient, person, people, traits, out bond);
                     bool harmful=ReadInt(row,"base_delta",0)<0 || ReadString(row,"conduct","")=="public_accusation";
                     double seriousness=ReadDouble(row,"seriousness",0),loyalty=GossipTrait(traits,"loyalty")/100;
@@ -112,7 +115,7 @@ namespace ReignBetaServer
                     p["outcome"]=draw<silence ? "delivered_confidential" : "delivered";
                     ReputationStore.FinishWitnessDelivery(c,p);
                     count++;
-                    if (commercialOfficial) continue;
+                    if (officeReport) continue;
                     ScheduleLocalConfirmation(c,p,row,people,player,day);
                     if (revisionReason is "correction" or "retracted" or "mitigated") updatedSenders[(recipient,incident)]=version;
                     if (draw>=silence && revisionReason is not ("retracted" or "mitigated"))
@@ -126,7 +129,7 @@ namespace ReignBetaServer
             return count;
         }
 
-        private static bool CommercialRecipientDeceased(ReignDbConnection c, string heroId)
+        private static bool OfficeRecipientDeceased(ReignDbConnection c, string heroId)
         {
             var identity = ReputationStore.SelectIdentityRoster(c, new() { ["id"] = heroId }).FirstOrDefault();
             return identity != null && ReadInt(identity, "is_alive", 1) == 0;
@@ -136,8 +139,9 @@ namespace ReignBetaServer
             Dictionary<string, object> context, Dictionary<string, object> incident, string observer)
         {
             string buyer = ReadString(incident, "subject_id", "");
-            var commercial = ReadDictionary(TryParseJsonObject(ReadString(incident, "group_payload", "{}")), "commercial");
-            string repeatKey = ReadString(commercial, "repeatKey", "");
+            var origin = TryParseJsonObject(ReadString(incident, "group_payload", "{}"));
+            var office = ReadDictionary(origin, "officeReport") ?? ReadDictionary(origin, "commercial");
+            string repeatKey = ReadString(office, "repeatKey", "");
             if (observer == buyer || repeatKey.Length == 0 || ReadInt(incident, "version", 0) != 1)
                 return new();
 
@@ -261,7 +265,8 @@ namespace ReignBetaServer
                 {
                     TryRoute(kind == "workshop" ? "workshop_workers_town" : "caravan_formation_town",
                         settlement, bySettlement[settlement], true, .65);
-                    if (kind == "workshop" && ReadDictionary(origin, "commercial") == null && clan.Length != 0)
+                    if (kind == "workshop" && ReadDictionary(origin, "officeReport") == null
+                        && ReadDictionary(origin, "commercial") == null && clan.Length != 0)
                         TryRoute("workshop_workers_clan", clan, byClan[clan], false, .65);
                 }
                 ReputationStore.CompleteWitnessGroup(c, p, routes);

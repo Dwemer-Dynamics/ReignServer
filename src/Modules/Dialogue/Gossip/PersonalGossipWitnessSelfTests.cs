@@ -655,6 +655,11 @@ VALUES($id,$type,'','','fixture',0,1,0,0);", GossipFields("id", id, "type", id =
             }
 
             long first = Submit(1, firstDay), legacy = Submit(2, firstDay, legacy: true);
+            // Simulate a report created before the shared office format.
+            ReignDatabase.ExecuteSql(c, @"UPDATE witness_group_origins SET payload_json =
+CAST((CAST(payload_json AS jsonb) - 'officeReport')
+  || jsonb_build_object('commercial', CAST(payload_json AS jsonb)->'officeReport') AS text)
+WHERE incident_no=$incident;", GossipFields("incident", first));
             long close = Submit(3, firstDay + 2, owner: governor), later = Submit(4, firstDay + 9, owner: governor);
             long caravan = Submit(5, firstDay, former, buyer, caravan: true);
             long reformed = Submit(6, firstDay + 1, buyer, buyer, caravan: true);
@@ -705,6 +710,64 @@ VALUES($id,$type,'','','fixture',0,1,0,0);", GossipFields("id", id, "type", id =
                 && CommercialOpinionChange("", "INTJ", .1) == 0 && CommercialOpinionChange("INTJ", "INTJ", .1) == 0
                 && CommercialOpinionChange("ENTJ", "INTJ", .1) == 1 && CommercialOpinionChange("ENTJ", "INTJ", .99) == -1,
                 new { first, close, later });
+
+            const double victoryDay = firstDay + 10;
+            if (!ReputationStore.WitnessPolicyActive(c, timeline))
+                ReputationStore.RecordWitnessPolicyActivation(c, timeline, "local_security_fixture");
+            long LocalVictory(int number, string threat, string role, bool isPlayer = true)
+            {
+                string battleId = number.ToString("x32", System.Globalization.CultureInfo.InvariantCulture);
+                string source = ReignWitnessOutcomeRules.LocalSecuritySourcePrefix + battleId + "|" + buyer;
+                var payload = GossipFields("archetypeId", ReignWitnessOutcomeRules.LocalSecurityVictory, "subjectId", buyer,
+                    "role", role, "isPlayer", isPlayer, "sourceEventId", source,
+                    "provenanceSummary", "The player helped defeat " + threat + " near the castle.",
+                    "nativeWitnessNews", GossipFields("schema", ReignWitnessOutcomeRules.NativeNewsSchema,
+                        "kind", ReignWitnessOutcomeRules.LocalSecurityKind, "event", source, "threats", new[] { threat },
+                        "settlement", town, "realm", "empire", "clan", clan, "governor", governor, "clanLeader", leader),
+                    "witnessOutcome", GossipFields("schema", ReignWitnessOutcomeRules.Schema, "source", source,
+                        "subject", buyer, "access", "firsthand", "people", new[] { player }));
+                using var tx = c.BeginTransaction();
+                long id = ReputationService.AcceptNativeWitnessOutcome(c, campaign, timeline, payload, source, victoryDay, files);
+                tx.Commit();
+                return id;
+            }
+
+            long bandits = LocalVictory(11, "bandits", "victor");
+            long looters = LocalVictory(12, "looters", "victor");
+            long deserters = LocalVictory(13, "deserters", "assisting_victor");
+            var victories = new[] { bandits, looters, deserters }.ToHashSet();
+            check("local_security_uses_native_player_victories_and_deduplicates_replays",
+                victories.Count == 3 && victories.All(id => id > 0)
+                && bandits == LocalVictory(11, "bandits", "victor")
+                && LocalVictory(14, "mercenaries", "victor") == 0
+                && LocalVictory(15, "looters", "loser") == 0
+                && LocalVictory(16, "bandits", "victor", isPlayer: false) == 0, null);
+            var officialArrivals = ReputationStore.DueWitnessArrivals(c, GossipFields("timeline", timeline, "time", victoryDay + .2))
+                .Where(row => victories.Contains(ReadLong(row, "incident_no", 0))).ToList();
+            check("local_security_reports_use_the_office_queue_without_general_circulation",
+                officialArrivals.Count == 6 && officialArrivals.All(row =>
+                    ReadString(row, "audience", "") == ReputationService.LocalSecurityOfficialRoute
+                    && ReadString(row, "recipient_id", "") is governor or leader
+                    && ReadDouble(row, "ready_time", 0) >= victoryDay + 1d / 24
+                    && ReadDouble(row, "ready_time", 0) <= victoryDay + 3d / 24)
+                && !ReputationStore.DueWitnessGroups(c, GossipFields("timeline", timeline, "time", victoryDay + .2))
+                    .Any(row => victories.Contains(ReadLong(row, "incident_no", 0))), null);
+            bool RemembersVictory(string observer, long id, double day, string topic) =>
+                ReputationService.LoadKnownSocialContextCandidates(c, campaign, timeline, observer, day, topic)
+                    .Any(row => ReadString(row, "belief_id", "") == "witness_" + id + "_v1");
+            check("local_security_clan_prompt_is_delayed_and_scoped_to_the_owner",
+                !RemembersVictory(insider, deserters, victoryDay, "Did you hear about the deserters?")
+                && RemembersVictory(insider, deserters, victoryDay + .2, "Did you hear about the deserters?")
+                && !RemembersVictory(outsider, deserters, victoryDay + .2, "Did you hear about the deserters?"), null);
+            Tick(victoryDay + .2);
+            check("local_security_official_prompt_records_knowledge_without_an_opinion_hit",
+                victories.All(id => Known(governor, victoryDay + .2, true).Contains(id)
+                    && Known(leader, victoryDay + .2, true).Contains(id)
+                    && !Receipts(id, governor, "reaction").Any()
+                    && !Receipts(id, leader, "reaction").Any()
+                    && Receipts(id, governor, "knowledge").Count == 1)
+                && RemembersVictory(governor, looters, victoryDay + .2, "Tell me about the looters"),
+                new { bandits, looters, deserters });
         }
         private static void CheckNativeWitnessOutcomes(ReignDbConnection c, string campaign, Action<string,bool,object> check)
         {

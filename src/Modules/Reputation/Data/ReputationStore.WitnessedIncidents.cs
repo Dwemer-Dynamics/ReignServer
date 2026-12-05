@@ -280,19 +280,22 @@ ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
         }
 
         internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p,
-            bool forConversation = false, bool commercialTopic = false)
+            bool forConversation = false, bool officeTopic = false)
         {
             // Clan access is conversation recall only. It does not manufacture a delivery or a reaction.
-            bool clanRecall = forConversation && (commercialTopic || ReadString(p, "subject", "").Length != 0);
+            bool clanRecall = forConversation && (officeTopic || ReadString(p, "subject", "").Length != 0);
             string clanAccounts = clanRecall ? @"
 UNION ALL
-SELECT o.incident_no,1,'credible_report','commercial_clan_record',terms.due,0
+SELECT o.incident_no,1,'credible_report',
+ CASE WHEN o.kind='local_security' THEN 'local_security_clan_record' ELSE 'commercial_clan_record' END,
+ terms.due,0
 FROM identity_roster observer
-JOIN witness_group_origins o ON o.seed AND o.kind IN ('workshop','caravan')
+JOIN witness_group_origins o ON o.seed AND o.kind IN ('workshop','caravan','local_security')
 JOIN visible ancestry ON ancestry.owner=o.timeline_id AND ancestry.through_seq>=o.seq
 JOIN witness_incidents source ON source.incident_no=o.incident_no
-CROSS JOIN LATERAL jsonb_to_record(CAST(o.payload_json AS jsonb)) origin(clan text,commercial jsonb)
-CROSS JOIN LATERAL jsonb_to_record(CASE WHEN jsonb_typeof(origin.commercial)='object' THEN origin.commercial END)
+CROSS JOIN LATERAL jsonb_to_record(CAST(o.payload_json AS jsonb)) origin(clan text,""officeReport"" jsonb,commercial jsonb)
+CROSS JOIN LATERAL jsonb_to_record(CASE WHEN jsonb_typeof(origin.""officeReport"")='object' THEN origin.""officeReport""
+                                       WHEN jsonb_typeof(origin.commercial)='object' THEN origin.commercial END)
  terms(governor text,leader text,due double precision)
 WHERE observer.hero_id=$observer AND observer.clan_id<>'' AND observer.clan_id=origin.clan
 AND observer.hero_id<>terms.governor AND observer.hero_id<>terms.leader AND terms.due<=$to
