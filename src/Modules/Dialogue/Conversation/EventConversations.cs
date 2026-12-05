@@ -649,8 +649,7 @@ namespace ReignBetaServer
             }
             reply = WorldSimulationService.FinalizeDialogueActionOutcome(reply, payload, profile, queuedEventActions, eventActionErrors);
             reply = DialogueService.RenderGroundedSceneHeading(payload, heroId, parsed, reply, out string displayPrefix);
-            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply,
-                    replyCharacterLimit, displayPrefix))
+            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply))
             {
                 agencyVisibleFailure = true;
                 memoryWrites.Clear(); beliefWrites.Clear(); comprehensionWrites.Clear(); relationshipAssessments.Clear();

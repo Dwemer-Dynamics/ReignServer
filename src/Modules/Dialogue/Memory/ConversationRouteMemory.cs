@@ -151,8 +151,8 @@ namespace ReignBetaServer
             var messages = ReadDictionaryList(request, "messages");
             // Required continuity records use canonical prompt whitespace. Render the
             // same representation; mixed template line endings must not look like lost evidence.
-            int replyLimit = SettingsService.ReadNpcReplyMaxCharacters(context.Settings);
-            evidence.Append(ConversationReplyLengthInstruction(replyLimit > 0 ? Math.Min(replyLimit, maximumReplyCharacters) : 0));
+            int replyTarget = SettingsService.ReadNpcReplyMaxCharacters(context.Settings);
+            evidence.Append(ConversationReplyLengthInstruction(replyTarget > 0 ? Math.Min(replyTarget, maximumReplyCharacters) : 0));
             messages.Add(TestDict("role", "user", "content", NormalizePromptSegment(evidence.ToString())));
             request["messages"] = messages;
             bool Valid(Dictionary<string, object> draft)
@@ -189,8 +189,8 @@ namespace ReignBetaServer
                 return Failed(TestDict("ok", false, "error", "The speaker did not return a complete bounded dialogue response."));
             parsed["reply"] = ConversationResponseService.SanitizeVisibleReply(ReadString(parsed, "reply", ""));
             string finalReply = ReadString(parsed, "reply", "");
-            finalReply = RenderGroundedSceneHeading(context.Payload, context.Observer, parsed, finalReply, out string displayPrefix);
-            FinalizeConversationGrounding(context.Payload, context.Observer, parsed, ref finalReply, replyLimit, displayPrefix);
+            finalReply = RenderGroundedSceneHeading(context.Payload, context.Observer, parsed, finalReply);
+            FinalizeConversationGrounding(context.Payload, context.Observer, parsed, ref finalReply);
             parsed["reply"] = finalReply;
             result["content"] = Json.Serialize(parsed);
             result["providerCallCount"] = context.ProviderCalls;

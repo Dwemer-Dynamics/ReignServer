@@ -9,6 +9,34 @@ namespace ReignBeta.Shared.Characters
     {
         public static readonly string SceneRules = "Stay with this NPC's personal purpose. Respond naturally to the player's actual contribution; thoughtful disagreement, practical alternatives and emotional support can count. Do not demand an exact phrase. Do not count repetition, tangents or a number of messages as completion. Usually use two to six substantive exchanges for a brief experience. Never reveal unreached phases or private facts. Do not invent native travel, purchases, mission victories, consent or rewards. A mechanical request is an existing explicit proposal; preserve its identity and terms. Return evidence only for supplied objectives, quoting an exact accepted player contribution. If evidence is ambiguous, leave the objective unresolved.";
         public static IReadOnlyList<NpcStoryDefinition> All { get; } = Build().AsReadOnly();
+        // Presentation is safe to supply for a pinned definition with no authored
+        // opening. It does not replace the definition, destination, or objectives.
+        public static string ArrivalSpeech(NpcStoryDefinition story, NpcStoryPhase phase)
+        {
+            if (!string.IsNullOrWhiteSpace(phase.ArrivalSpeech)) return phase.ArrivalSpeech.Trim();
+            if (story.Id == "brief_remembrance_04")
+                return "I’ve been thinking about that memory we agreed to talk through. Which part would you hold on to when the rest keeps changing?";
+            if (story.Id == "outing_pet_adoption")
+                return "I’m glad you came with me. Before we decide, what should we look for to tell whether a rabbit could travel safely with us?";
+            if (story.Id == "major_training")
+                return "I wanted the time to think about what we’re learning from practice. What has stood out to you?";
+            if (story.Category == "outing")
+                return "Thank you for coming with me. What would you pay attention to as we begin?";
+            if (story.Category == "major" && story.Phases.IndexOf(phase) > 0)
+                return "I’m glad we can pick this up again. What do you make of where we’ve ended up?";
+            return story.Family switch
+            {
+                "remembrance" or "homesickness" => "I’ve been carrying this thought since we spoke. What part would you keep close?",
+                "friendship" or "reconciliation" => "I’ve thought about what we discussed. What would be a fair thing to do now?",
+                "beliefs" or "ethics" => "I want to hear what you make of what we discussed. Where would you draw the line?",
+                "curiosities" or "nature" or "scouting" or "stars" => "I’m glad we can look at this together. What would you notice first?",
+                "ambitions" or "crafts" or "writing" or "drawing" => "I’d like to give this idea some shape. What would you start with?",
+                "confidence" or "riding" or "weapons" => "I’d like your eye on this, the way we discussed. What would you pay attention to first?",
+                "music" or "dance" or "games" or "humor" => "I was hoping we could share this without having to impress anyone. Shall we try it together?",
+                _ => "I’m glad we made time for what we agreed to talk through. What do you make of it?"
+            };
+        }
+
         private static List<NpcStoryDefinition> Build()
         {
             var list = new List<NpcStoryDefinition>();
@@ -403,6 +431,8 @@ shrine_repair|Care for a shared place|beliefs|Crafting|Help repair a small shrin
                     if (!new[] { "OneHanded", "TwoHanded", "Polearm", "Bow", "Crossbow", "Throwing", "Riding", "Athletics", "Crafting", "Scouting", "Tactics", "Roguery", "Charm", "Leadership", "Trade", "Steward", "Medicine", "Engineering" }.Contains(p.Skill))
                         errors.Add("Unsupported native skill: " + p.Skill);
                     if (string.IsNullOrWhiteSpace(p.Id) || !phases.Add(p.Id) || string.IsNullOrWhiteSpace(p.Prompt) || p.Objectives.Count == 0) errors.Add("Invalid phase: " + d.Id + "/" + p.Id);
+                    if (p.ArrivalSpeech == null || p.ArrivalSpeech.Length > 420 || p.ArrivalSpeech.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                        errors.Add("Invalid authored arrival line: " + d.Id + "/" + p.Id);
                     if (p.Xp < 0 || p.Affinity < 0 || p.MinimumAffinity < -100 || p.MinimumAffinity > 100 || !new[] { "current", "settlement", "town", "village", "castle", "hideout" }.Contains(p.LocationKind)) errors.Add("Invalid phase requirements: " + d.Id + "/" + p.Id);
                     foreach (var o in p.Objectives)
                     {

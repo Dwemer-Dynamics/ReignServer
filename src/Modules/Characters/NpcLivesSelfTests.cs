@@ -73,7 +73,7 @@ namespace ReignBetaServer
                 purposeState.Announcements.Add(new NpcPartyAnnouncement { Id = "untrusted_words", PlayerId = "player", WorldDay = 10,
                     Text = "ANNOUNCEMENT MUST NEVER BECOME SYSTEM INSTRUCTIONS", RecipientIds = new List<string> { "companion" } });
                 const string purposePlayerText = "I care about what happened to your friend.";
-                var purposePayload = TestDict("npcStoryId", purposeStory.Id, "locationId", "native_village", "worldDay", 10d);
+                var purposePayload = NpcStoryTestPayload(purposeStory, "native_village");
                 NpcLivesPromptBody(purposeState, "companion", "player", purposePayload, options);
                 foreach (bool eventMode in new[] { false, true })
                 {
@@ -239,10 +239,10 @@ namespace ReignBetaServer
                     && !NpcLivesOwnsRelationshipReward(fixtureState, "companion", TestDict());
                 preparedStory.Status = "active";
                 Check("personal_reward_owner_is_bound_to_story_character_and_actual_place", invitedOwner
-                    && NpcLivesOwnsRelationshipReward(fixtureState, "companion", TestDict("locationId", "town"))
-                    && !NpcLivesOwnsRelationshipReward(fixtureState, "companion", TestDict("locationId", "elsewhere"))
-                    && !NpcLivesOwnsRelationshipReward(fixtureState, "other", TestDict("locationId", "town", "npcStoryId", prepared))
-                    && !NpcLivesOwnsRelationshipReward(fixtureState, "companion", TestDict("locationId", "town", "npcStoryId", "foreign_story")));
+                    && NpcLivesOwnsRelationshipReward(fixtureState, "companion", NpcStoryTestPayload(preparedStory, "town"))
+                    && !NpcLivesOwnsRelationshipReward(fixtureState, "companion", TestDict("locationId", "town"))
+                    && !NpcLivesOwnsRelationshipReward(fixtureState, "companion", NpcStoryTestPayload(preparedStory, "elsewhere"))
+                    && !NpcLivesOwnsRelationshipReward(fixtureState, "other", NpcStoryTestPayload(preparedStory, "town")));
                 preparedStory.Status = "completed";
                 Check("completed_personal_story_releases_routine_relationships", !NpcLivesOwnsRelationshipReward(fixtureState, "companion",
                     TestDict("locationId", "town", "npcStoryId", prepared)));
@@ -271,14 +271,14 @@ namespace ReignBetaServer
                 var repeatState = new NpcLivesState { CampaignId = campaign, TimelineId = "test" };
                 repeatState.Stories.Add(repeatStory);
                 CharactersSelfTestStore.InsertConversationTurns(c);
+                OpenNpcStoryTestSession(campaign, repeatStory, "town");
                 void SubmitRepeatProbe(string sourceId, string contributionText, string excerpt)
                 {
                     var unit = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Player = "player", Hero = "companion",
-                        Payload = TestDict("locationId", "town", "worldDay", 10d),
+                        Payload = NpcStoryTestPayload(repeatStory, "town"), Reply = "Tell me what you notice.",
                         Parsed = TestDict("npcStoryAssessments", new[] { TestDict("storyId", repeatStory.Id, "revision", 1,
                             "objectiveId", repeatObjective, "outcome", "progress", "evidenceQuote", excerpt) }) };
-                    AcceptNpcStoryAssessment(c, repeatState, unit, new List<Dictionary<string, object>> {
-                        TestDict("turn_id", sourceId, "speaker_id", "player", "role", "player", "text", contributionText) });
+                    AcceptNpcStoryAssessment(c, repeatState, unit, NpcStoryTestSources(repeatStory, sourceId, contributionText, unit.Reply));
                 }
                 SubmitRepeatProbe("repeat_second", "Add unsalted broth. Then taste it.", "Then taste it.");
                 SubmitRepeatProbe("repeat_whitespace", "  Add unsalted broth.\nThen taste it.  ", "Then taste it.");
@@ -290,24 +290,32 @@ namespace ReignBetaServer
                 const string conditionalAdoption = "But if it passes — then yes. Clover travels with us, and the feeding and the water and the gnawing stick are my responsibility, not yours.";
                 Check("conditional_adoption_and_cherry_picked_yes_are_not_final_evidence", !NpcStoryResolutionMatches(conditionalAdoption, conditionalAdoption)
                     && !NpcStoryResolutionMatches(conditionalAdoption, "Clover travels with us, and the feeding and the water and the gnawing stick are my responsibility, not yours.")
-                    && !NpcStoryResolutionMatches("Let's go meet this keeper, then.", "Let's go meet this keeper, then."));
+                    && !NpcStoryResolutionMatches("Let's go meet this keeper, then.", "Let's go meet this keeper, then.")
+                    && !NpcStoryResolutionMatches("That decision is still ahead.", "That decision is still ahead.")
+                    && !NpcStoryResolutionMatches("I have not decided whether to adopt her.", "I have not decided whether to adopt her.")
+                    && !NpcStoryResolutionMatches("I would have adopted her if she were well.", "I would have adopted her if she were well.")
+                    && !NpcStoryResolutionMatches("The adoption isn't finished yet.", "The adoption isn't finished yet.")
+                    && !NpcStoryResolutionMatches("I have adopted her. Unless the keeper changes his mind.",
+                        "I have adopted her. Unless the keeper changes his mind.")
+                    && NpcStoryResolutionMatches("I have adopted her as my companion. She will ride with me.",
+                        "I have adopted her as my companion. She will ride with me."));
                 foreach (string outcome in new[] { "adopted", "declined" })
                 {
                     var petDefinition = NpcStoryCatalog.All.Single(d => d.Id == "outing_pet_adoption");
                     var petStory = new NpcStoryInstance { Id = "pet_resolution_" + outcome, HeroId = "pet_npc_" + outcome,
                         Definition = petDefinition, Status = "active", LocationId = "town" };
                     var petState = new NpcLivesState { CampaignId = campaign, TimelineId = "test", Stories = new List<NpcStoryInstance> { petStory } };
+                    OpenNpcStoryTestSession(campaign, petStory, "town");
                     var activity = petDefinition.Phases[0].Objectives.Single(o => !o.Native);
                     petStory.Evidence.Add(new NpcStoryEvidence { ObjectiveId = petDefinition.Phases[0].Objectives.Single(o => o.Native).Id,
                         SourceId = "arrival", HeroId = petStory.HeroId, Kind = "native", LocationId = "town" });
                     void SubmitPet(string id, string words, string result, string reply, string conclusion)
                     {
                         var unit = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = petStory.HeroId, Player = "player", Reply = reply,
-                            Payload = TestDict("locationId", "town", "npcStoryId", petStory.Id, "worldDay", 10d),
+                            Payload = NpcStoryTestPayload(petStory, "town"),
                             Parsed = TestDict("npcStoryAssessments", new[] { TestDict("storyId", petStory.Id, "revision", 1,
                                 "objectiveId", activity.Id, "outcome", result, "evidenceQuote", words, "resolutionQuote", conclusion) }) };
-                        AcceptNpcStoryAssessment(c, petState, unit, new List<Dictionary<string, object>> {
-                            TestDict("turn_id", id, "speaker_id", "player", "role", "player", "text", words) });
+                        AcceptNpcStoryAssessment(c, petState, unit, NpcStoryTestSources(petStory, id, words, reply));
                     }
                     SubmitPet("care", "Hay, shade and water keep a rabbit healthy on the road.", "progress", "I agree about care.", "");
                     SubmitPet("plan", "We can meet the keeper and inspect the carrier before deciding.", "progress", conditionalAdoption, "");
@@ -323,6 +331,8 @@ namespace ReignBetaServer
                     string conclusion = outcome == "adopted" ? "I have adopted Clover as my companion." : "I have decided against adopting this rabbit.";
                     SubmitPet("final", "The keeper has shown us the rabbit and we have made our final choice.", outcome, conclusion, conclusion);
                     Check("verified_pet_choice_publishes_only_matching_facts_and_rewards_" + outcome, petStory.Status == "completed"
+                        && petStory.ChapterRecaps.Count == 1 && petStory.ChapterRecaps[0].Outcome == outcome
+                        && petStory.ChapterRecaps[0].SourceIds.Contains("final_npc") && petStory.ChapterRecaps[0].SourceIds.Contains("arrival")
                         && petState.Character(petStory.HeroId).Facts.Any(f => f.Kind == "pet") == (outcome == "adopted")
                         && petState.Character(petStory.HeroId).Facts.Any(f => f.Id.EndsWith(":rabbit_declined", StringComparison.Ordinal)) == (outcome == "declined")
                         && petState.Effects.Count == 2 && !petState.Advance(petStory, 11));
@@ -332,18 +342,18 @@ namespace ReignBetaServer
                     var verse = new NpcStoryInstance { Id = "verse_participation_" + conclusionFirst, HeroId = "verse_npc",
                         Definition = NpcStoryCatalog.All.Single(d => d.Id == "brief_music_01"), Status = "active", LocationId = "town" };
                     var verseState = new NpcLivesState { CampaignId = campaign, TimelineId = "test", Stories = new List<NpcStoryInstance> { verse } };
+                    OpenNpcStoryTestSession(campaign, verse, "town");
                     string objectiveId = verse.Definition.Phases[0].Objectives.Single().Id;
                     const string finishedVerse = "The verse is finished, and sharing the work gave its ending the honesty it needed.";
                     void SubmitVerse(string sourceId, string words, string reply, string resolution, string result = "completed",
                         int revision = 1, string hero = "verse_npc", string speaker = "player", string location = "town", string assessedObjective = "")
                     {
                         var unit = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = hero, Player = "player", Reply = reply,
-                            Payload = TestDict("locationId", location, "npcStoryId", verse.Id, "worldDay", 10d),
+                            Payload = NpcStoryTestPayload(verse, location),
                             Parsed = TestDict("npcStoryAssessments", new[] { TestDict("storyId", verse.Id, "revision", revision,
                                 "objectiveId", assessedObjective.Length == 0 ? objectiveId : assessedObjective, "outcome", result,
                                 "evidenceQuote", words, "resolutionQuote", resolution) }) };
-                        AcceptNpcStoryAssessment(c, verseState, unit, new List<Dictionary<string, object>> {
-                            TestDict("turn_id", sourceId, "speaker_id", speaker, "role", "player", "text", words) });
+                        AcceptNpcStoryAssessment(c, verseState, unit, NpcStoryTestSources(verse, sourceId, words, reply, speaker));
                     }
                     SubmitVerse("stale", "A stale contribution cannot count.", finishedVerse, finishedVerse, revision: 2);
                     SubmitVerse("foreign_npc", "A different NPC cannot finish this verse.", finishedVerse, finishedVerse, hero: "other");
@@ -583,13 +593,18 @@ namespace ReignBetaServer
                 PrepareNpcLivesStoryInvitation(reviewState, authored, 0, "companion", new List<NpcStoryLocation>(), "town", "prompt_fixture", 10);
                 reviewState.Stories.Single().Status = "active";
                 WriteNpcLives(c, reviewState);
-                string protectedBatch = NpcLivesPrompt(campaign, "companion", TestDict("playerId", "player", "timelineId", "test", "worldDay", 10d));
+                var batchStory = reviewState.Stories.Single();
+                OpenNpcStoryTestSession(campaign, batchStory, "town");
+                var batchPayload = NpcStoryTestPayload(batchStory, "town");
+                string protectedBatch = NpcLivesPrompt(campaign, "companion", batchPayload);
                 var batchValues = new Dictionary<string, string> { ["playerText"] = "Tell me more.", ["priorDialogueText"] = "",
                     ["contextPullText"] = protectedBatch + "\n\n" + DialogueService.RenderContinuityRecord("optional_batch", "reported_exchange", "companion", "old", 1, 10, false, new string('x', 12000)) };
                 var compactedBatch = DialogueService.BuildBudgetedConversationLiveTurn("dialogue_live_turn_template.txt", "priorDialogueText", batchValues,
                     "A quiet street.", "Speak only for yourself.", "", "Rules.", "Profile.", targetOverride: 9000,
                     capacity: TestDict("inputAllowance", 32000, "outputFits", true));
-                string finalBatchMessages = string.Join("\n", DialogueService.CreatePromptEnvelope("dialogue", "test", "Rules.", "Profile.", compactedBatch.LiveTurn).Messages.Select(m => ReadString(m, "content", "")));
+                var batchEnvelope = DialogueService.CreatePromptEnvelope("dialogue", "test", "Rules.", "Profile.", compactedBatch.LiveTurn);
+                AttachNpcPurposePrompt(batchEnvelope, batchPayload, "companion");
+                string finalBatchMessages = string.Join("\n", batchEnvelope.Messages.Select(m => ReadString(m, "content", "")));
                 Check("provider_compaction_keeps_entire_review_window_and_strict_active_story", Enumerable.Range(0, 15).All(i => finalBatchMessages.Contains("Pending subject " + i + "."))
                     && finalBatchMessages.Contains("npcStoryAssessments") && finalBatchMessages.Contains("no_comment")
                     && finalBatchMessages.Contains(authored.Phases[0].Prompt) && !finalBatchMessages.Contains("A private subject")
@@ -791,16 +806,23 @@ namespace ReignBetaServer
                         && ReadNpcLives(c, campaign, "test").Leaves.Single().Status == "discussing");
                 }
                 Check("catalogue_structural_validation", NpcStoryCatalog.All.Count == 240 && NpcStoryCatalog.Validate(NpcStoryCatalog.All).Count == 0
-                    && NpcStoryCatalog.ValidateLinks(NpcStoryCatalog.All).Count == 0);
+                    && NpcStoryCatalog.ValidateLinks(NpcStoryCatalog.All).Count == 0
+                    && NpcStoryCatalog.All.SelectMany(d => d.Phases.Select(p => NpcStoryCatalog.ArrivalSpeech(d, p)))
+                        .All(speech => speech.Length > 20));
                 foreach (int index in new[] { 0, 31, 65, 99, 130, 180 })
                 {
                     var definition = NpcStoryCatalog.All.Where(d => d.Category == "brief").ElementAt(index);
                     var sample = new NpcStoryInstance { Id = "prompt_sample_" + index, HeroId = "sample_npc_" + index,
                         Status = "active", Definition = definition, LocationId = "town" };
                     state.Stories.Add(sample);
-                    var phase = definition.Phases[0]; var payload = TestDict("worldDay", 12d, "locationId", "town", "npcStoryId", sample.Id);
-                    string prompt = NpcLivesPromptBody(state, sample.HeroId, "player", payload, options);
-                    bool promptMatches = prompt.Contains(phase.Prompt) && prompt.Contains("two different substantive")
+                    OpenNpcStoryTestSession(campaign, sample, "town");
+                    var phase = definition.Phases[0];
+                    var payload = NpcStoryTestPayload(sample, "town");
+                    string reference = NpcLivesPromptBody(state, sample.HeroId, "player", payload, options);
+                    var storyEnvelope = DialogueService.CreatePromptEnvelope("dialogue", "test", "Rules.", "Profile.", "Let us talk.");
+                    AttachNpcPurposePrompt(storyEnvelope, payload, sample.HeroId);
+                    string prompt = string.Join("\n", storyEnvelope.Messages.Select(m => ReadString(m, "content", "")));
+                    bool promptMatches = !reference.Contains(phase.Prompt) && prompt.Contains(phase.Prompt) && prompt.Contains("two different substantive")
                         && prompt.Contains("no required phrase") && prompt.Contains("Never assess native objectives")
                         && (!phase.Objectives.Any(o => !o.Native && o.CompletionOutcomes.Count > 0)
                             || prompt.Contains("copy that entire paragraph exactly into resolutionQuote"));
@@ -809,12 +831,12 @@ namespace ReignBetaServer
                     {
                         void Submit(string sourceId, string quote, string acceptedWords, int revision, string outcome = "progress", string speaker = "player")
                         {
-                            const string conclusion = "I have reached my personal conclusion after our discussion.";
+                            const string conclusion = "I have decided to keep this part of my past between us.";
                             var unit = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = sample.HeroId, Player = "player", Payload = payload, Reply = conclusion,
                                 Parsed = TestDict("npcStoryAssessments", new[] { TestDict("storyId", sample.Id, "revision", revision,
                                     "objectiveId", objective.Id, "outcome", outcome, "evidenceQuote", quote, "resolutionQuote", outcome == "completed" ? conclusion : "") }) };
-                            AcceptNpcStoryAssessment(c, state, unit, new List<Dictionary<string, object>>
-                                { TestDict("turn_id", sourceId, "speaker_id", speaker, "role", speaker == "player" ? "player" : "npc", "text", acceptedWords) });
+                            AcceptNpcStoryAssessment(c, state, unit,
+                                NpcStoryTestSources(sample, sourceId, acceptedWords, conclusion, speaker));
                         }
                         string first = "For " + phase.Title + ", I would begin by asking what matters most to you.";
                         string second = "I see another possibility for " + phase.Title + "; let us compare it with your idea.";
@@ -831,7 +853,9 @@ namespace ReignBetaServer
                     }
                     Check("sampled_prompt_and_accepted_evidence_" + index, promptMatches && rejected && sample.Status == "completed"
                         && state.Effects.Count(e => e.StoryId == sample.Id && e.Kind == "skill_xp") == 1,
-                        TestDict("template", definition.Id, "title", phase.Title, "providerCalls", 0));
+                        TestDict("template", definition.Id, "title", phase.Title, "providerCalls", 0, "promptMatched", promptMatches,
+                            "invalidContributionsRejected", rejected, "status", sample.Status,
+                            "xpReceiptCount", state.Effects.Count(e => e.StoryId == sample.Id && e.Kind == "skill_xp")));
                 }
                 var duelDefinition = NpcStoryCatalog.All.First(d => d.Phases.Any(phase => phase.Objectives.Any(o => o.Kind == "duel")));
                 int duelPhase = duelDefinition.Phases.FindIndex(phase => phase.Objectives.Any(o => o.Kind == "duel"));
@@ -963,6 +987,7 @@ namespace ReignBetaServer
                 Check("meeting_extension_releases_at_original_arrival_plus_new_stay", earlyExtensionEnd
                     && extensionState.Meetings.Single().Status == "completed" && !extensionState.Meetings.Single().NeedsHold("leader", 30)
                     && !extensionState.Meetings.Single().NeedsHold("vassal", 30));
+                VerifyPersonalStoryScene(campaign, c, Check);
             }
             catch (Exception ex)
             {
@@ -1046,6 +1071,138 @@ namespace ReignBetaServer
             return results;
         }
 
+        private static Dictionary<string, object> NpcStoryTestPayload(NpcStoryInstance story, string place) =>
+            TestDict("npcStoryId", story.Id, "npcLivesRevision", story.Revision, "heroId", story.HeroId, "playerId", "player",
+                "sessionId", NpcStorySceneSessionId(story, story.Revision), "conversationMode", "npc_story", "locationId", place,
+                "worldDay", 10d, "timelineId", "test");
+
+        private static void OpenNpcStoryTestSession(string campaign, NpcStoryInstance story, string place)
+        {
+            var p = NpcStoryTestPayload(story, place);
+            p["campaignId"] = campaign;
+            p["npcId"] = story.HeroId;
+            if (!ReadBool(DialogueService.ConversationStartApi(p), "ok", false))
+                throw new InvalidOperationException("Could not start the private NPC story fixture.");
+        }
+
+        private static List<Dictionary<string, object>> NpcStoryTestSources(NpcStoryInstance story, string id,
+            string speech, string reply, string speaker = "player")
+        {
+            string session = NpcStorySceneSessionId(story, story.Revision);
+            return new List<Dictionary<string, object>> {
+                TestDict("turn_id", id, "speaker_id", speaker, "role", "player", "text", speech, "session_id", session),
+                TestDict("turn_id", id + "_npc", "speaker_id", story.HeroId, "role", "npc", "text", reply,
+                    "session_id", session, "status", "active", "participants_json", Json.Serialize(new[] { story.HeroId, "player" }))
+            };
+        }
+
+        private static void VerifyPersonalStoryScene(string campaign, ReignDbConnection c, Action<string, bool, object> check)
+        {
+            var story = new NpcStoryInstance { Id = "remembrance_scene", HeroId = "remembrance_npc", Status = "active",
+                Definition = NpcStoryCatalog.All.Single(d => d.Id == "brief_remembrance_04"), LocationId = "town" };
+            var state = new NpcLivesState { CampaignId = campaign, TimelineId = "test", Stories = new List<NpcStoryInstance> { story } };
+            OpenNpcStoryTestSession(campaign, story, "town");
+            WriteNpcLives(c, state);
+            var payload = NpcStoryTestPayload(story, "town");
+            payload["campaignId"] = campaign; payload["generation"] = NpcLivesGeneration(c); payload["heroName"] = "Companion";
+            var invalid = CloneDictionary(payload); invalid["locationId"] = "elsewhere";
+            var stale = CloneDictionary(payload); stale["generation"] = "stale";
+            var foreign = CloneDictionary(payload); foreign["playerId"] = "other";
+            var publicScene = CloneDictionary(payload); publicScene["npcLifeAudienceIds"] = new[] { "player", story.HeroId, "guest" };
+            check("personal_scene_rejects_wrong_place_generation_or_audience",
+                new[] { invalid, stale, foreign, publicScene }.All(p => !ReadBool(NpcLivesApi("scene-open", p), "ok", false)), null);
+            var initial = NpcLivesApi("scene-open", payload);
+            var reopened = NpcLivesApi("scene-open", payload);
+            var lines = ReadDictionaryList(reopened, "lines");
+            state = ReadNpcLives(c, campaign, "test");
+            story = state.Stories.Single();
+            check("personal_scene_authored_first_line_publishes_once_and_restores",
+                ReadString(initial, "openingStatus", "") == "opened" && ReadString(reopened, "openingStatus", "") == "restored"
+                && lines.Count == 1 && ReadString(lines.SingleOrDefault(), "speakerHeroStringId", "") == story.HeroId
+                && ReadString(lines.SingleOrDefault(), "text", "").Contains("Which part would you hold on to")
+                && story.Evidence.Count == 0 && state.Effects.Count == 0, null);
+
+            var ordinaryEncounter = NpcEncounter(state, "player", story.HeroId, TestDict());
+            ordinaryEncounter.SessionId = "ordinary_existing_session";
+            ordinaryEncounter.LastAcceptedDay = 7;
+            WriteNpcLives(c, state);
+            var storyTurn = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = story.HeroId, Player = "player",
+                Payload = payload, Reply = "I am listening.", Parsed = TestDict() };
+            RecordAcceptedNpcLives(c, storyTurn, NpcStoryTestSources(story, "story_receipt", "A question about your memory.", storyTurn.Reply));
+            state = ReadNpcLives(c, campaign, "test");
+            story = state.Stories.Single();
+            var savedEncounter = NpcEncounter(state, "player", story.HeroId, TestDict());
+            check("personal_story_reply_preserves_ordinary_encounter",
+                savedEncounter.SessionId == ordinaryEncounter.SessionId && savedEncounter.LastAcceptedDay == ordinaryEncounter.LastAcceptedDay,
+                null);
+
+            var phase = story.Definition.Phases.Single();
+            string objective = phase.Objectives.Single().Id;
+            const string resolved = "I have decided to leave the details uncertain. I will still remember what the lesson meant.";
+            void Submit(string id, string speech, string quote, string outcome, Dictionary<string, object> p, bool group = false)
+            {
+                var receipt = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = story.HeroId, Player = "player",
+                    Payload = p, Reply = resolved, GroupConversation = group,
+                    Parsed = TestDict("npcStoryAssessments", new[] { TestDict("storyId", story.Id, "revision", 1, "objectiveId", objective,
+                        "outcome", outcome, "evidenceQuote", quote, "resolutionQuote", resolved) }) };
+                AcceptNpcStoryAssessment(c, state, receipt, NpcStoryTestSources(story, id, speech, resolved));
+            }
+            string consent = NpcStoryConsentSentence(story);
+            const string first = "Keep what the lesson meant to you.";
+            var ordinary = CloneDictionary(payload); ordinary["conversationMode"] = "in_person";
+            Submit("consent", consent, consent, "progress", payload);
+            Submit("ordinary", first, first, "progress", ordinary);
+            Submit("group", first, first, "progress", payload, group: true);
+            Submit("tangent", "What have you heard of the tournament?", "What have you heard", "tangent", payload);
+            check("personal_story_consent_group_and_tangent_supply_no_progress", story.Evidence.Count == 0, null);
+            Submit("mixed", consent + " " + first, first, "progress", payload);
+            Submit("duplicate", "KEEP what the lesson meant to you!", "KEEP what the lesson", "progress", payload);
+            check("personal_story_mixed_speech_counts_once", story.Evidence.Count == 1 && story.Status == "active", null);
+            const string second = "You could tell it honestly and leave the details open.";
+            Submit("conclude", second, second, "completed", payload);
+            WriteNpcLives(c, state);
+            var restored = ReadNpcLives(c, campaign, "test");
+            var final = restored.Stories.Single();
+            var recap = final.ChapterRecaps.SingleOrDefault();
+            string privateRecall = NpcLivesPromptBody(restored, story.HeroId, "player", TestDict(), new NpcLivesOptions());
+            string publicRecall = NpcLivesPromptBody(restored, story.HeroId, "player",
+                TestDict("channel", "party_chat", "participants", new[] { story.HeroId, "player", "guest" }), new NpcLivesOptions());
+            string crowdedRecall = NpcLivesPromptBody(restored, story.HeroId, "player",
+                TestDict("channel", "in_person", "sceneParticipants", new[] {
+                    TestDict("heroStringId", story.HeroId), TestDict("heroStringId", "player"), TestDict("heroStringId", "guest") }),
+                new NpcLivesOptions());
+            check("personal_story_settled_resolution_with_future_implication_and_private_recall",
+                final.Accepted && final.Status == "completed" && final.Revision == 2 && final.Evidence.Count == 2
+                && recap != null && recap.Outcome == "completed" && recap.SourceIds.Contains("conclude_npc")
+                && recap.Text.Contains("decided to leave the details uncertain") && restored.Effects.Count == 2
+                && privateRecall.Contains(recap.Text) && !publicRecall.Contains(recap.Text) && !crowdedRecall.Contains(recap.Text)
+                && !restored.Advance(final, 11), null);
+            final.ChapterRecaps.Clear();
+            final.Accepted = false;
+            int before = restored.Effects.Count;
+            PopulateNpcStoryJournal(c, restored, final, "player");
+            check("personal_story_legacy_terminal_recap_does_not_repeat_awards",
+                final.Accepted && final.ChapterRecaps.Count == 1 && restored.Effects.Count == before
+                && final.ChapterRecaps[0].SourceIds.Contains("conclude_npc"), null);
+
+            var travelling = new NpcStoryInstance { Id = "unbound_arrival", HeroId = "travelling_companion", Status = "active",
+                Definition = story.Definition };
+            restored.Stories.Add(travelling);
+            WriteNpcLives(c, restored);
+            OpenNpcStoryTestSession(campaign, travelling, "previous_place");
+            var retryPayload = NpcStoryTestPayload(travelling, "current_place");
+            retryPayload["campaignId"] = campaign;
+            retryPayload["generation"] = NpcLivesGeneration(c);
+            var arrival = NpcLivesApi("scene-open", retryPayload);
+            var resumed = NpcLivesApi("scene-open", retryPayload);
+            string arrivalSession = NpcStorySceneSessionId(travelling, travelling.Revision);
+            check("personal_scene_unbound_empty_session_reopens_at_verified_current_place",
+                ReadString(arrival, "openingStatus", "") == "opened" && ReadString(resumed, "openingStatus", "") == "restored"
+                && ReadDictionaryList(resumed, "lines").Count == 1
+                && ReadString(ReadNpcStorySession(c, restored, travelling, "player", arrivalSession), "location_id", "") == "current_place",
+                null);
+        }
+
         private static List<Dictionary<string, object>> RunNpcStoryInvitationSelfTests(string campaign, ReignDbConnection c)
         {
             var results = new List<Dictionary<string, object>>();
@@ -1112,12 +1269,12 @@ namespace ReignBetaServer
                 && story.Status == "invited" && story.Revision == 1 && story.Evidence.Count == 0
                 && story.CompletedPhaseIds.Count == 0 && state.Effects.Count == 0);
             story.Status = "active";
-            var activePayload = TestDict("npcStoryId", story.Id, "locationId", story.LocationId, "worldDay", 10d);
+            var activePayload = NpcStoryTestPayload(story, story.LocationId);
             string activeReference = NpcLivesPromptBody(state, "corein", "player", activePayload, new NpcLivesOptions());
             var activeEnvelope = DialogueService.CreatePromptEnvelope("dialogue", "test", "Rules.", "Profile.", "Let us discuss the song.");
             AttachNpcPurposePrompt(activeEnvelope, activePayload, "corein");
-            Check("accepted_story_keeps_authored_activity_and_scoped_system_purpose", activeReference.Contains(story.Definition.Phases[0].Prompt)
-                && activeReference.Contains("npcStoryAssessments") && activeEnvelope.Messages.Any(m => ReadString(m, "role", "") == "system"
+            Check("accepted_story_keeps_authored_activity_and_scoped_system_purpose", !activeReference.Contains(story.Definition.Phases[0].Prompt)
+                && !activeReference.Contains("npcStoryAssessments") && activeEnvelope.Messages.Any(m => ReadString(m, "role", "") == "system"
                     && ReadString(m, "content", "").StartsWith("CURRENT NPC PERSONAL PURPOSE", StringComparison.Ordinal)
                     && ReadString(m, "content", "").Contains(story.Definition.Phases[0].Prompt)));
             return results;

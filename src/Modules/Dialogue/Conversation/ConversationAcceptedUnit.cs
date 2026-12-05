@@ -150,7 +150,7 @@ namespace ReignBetaServer
                         ? "conversation:" + session
                         : DialogueService.BuildMemoryGroupKey(unit.Payload, unit.Hero, unit.Player, unit.Location, "social_event", unit.Timestamp);
                     var personalState = CharactersService.ReadNpcLives(connection, unit.Campaign, ContinuityTimeline(unit.Payload));
-                    bool personalMatter = CharactersService.NpcLivesOwnsRelationshipReward(personalState, unit.Hero, unit.Payload);
+                    bool personalMatter = CharactersService.NpcLivesOwnsRelationshipReward(personalState, unit.Hero, unit.Payload, connection, unit.Player);
                     if (personalMatter) unit.Relationships = new List<Dictionary<string, object>>();
                     // A quiet turn preserves the player's sources and an idempotent
                     // receipt, but supplies no NPC speech or attention evidence.
