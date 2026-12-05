@@ -98,7 +98,14 @@ namespace ReignBetaServer
             }
             var lines = DialogueService.ReadOriginalConversationHistory(state.CampaignId, p, hero, session, 400,
                 new List<Dictionary<string, object>>());
-            return TestDict("ok", true, "lines", lines, "generation", generation, "openingStatus", status);
+            var current = story.Definition.Phases[story.PhaseIndex];
+            // Older sessions can contain turns without the authored arrival ever being spoken.
+            // Guide that saved chapter without inserting a new turn into its transcript.
+            bool needsResumeCue = status == "restored" && !state.OperationReceipts.ContainsKey(key)
+                && !story.Evidence.Any(e => e.Kind == "conversation" && !string.IsNullOrEmpty(e.ContributionKey)
+                    && current.Objectives.Any(o => o.Id == e.ObjectiveId));
+            string resumeCue = needsResumeCue ? NpcStoryCatalog.ArrivalSpeech(story.Definition, current) : "";
+            return TestDict("ok", true, "lines", lines, "generation", generation, "openingStatus", status, "resumeCue", resumeCue);
         }
 
         private static Dictionary<string, object> NpcStoryInvitationSource(ReignDbConnection c, NpcLivesState state,
@@ -248,7 +255,7 @@ namespace ReignBetaServer
                     b.AppendLine("This personal practice duel belongs to this story's existing invitation and Story Location. Invite the player to begin it there. Do not create an additional standalone duel_player action offer; it would be a different encounter and cannot complete this chapter.");
                 b.AppendLine("The personal-story system awards its own affinity and XP. Do not also assign relationship changes just for agreeing, participating, delaying or declining this personal request.");
                 {
-                    b.AppendLine("Stay with this phase. Answer the actual player speech. After a tangent, respond briefly and ask one natural story-specific question so they can return to the subject. Meaningful alternatives and disagreement can be good participation; no required phrase. The engine alone decides native results.");
+                    b.AppendLine("Stay with this phase and answer the actual player speech. While the discussion is unresolved, leave one concrete question tied to the current objective and what has already been said. If the player goes off topic, acknowledge it briefly and return to the story. Meaningful alternatives and disagreement can count; there is no required phrase. The engine alone decides native results.");
                     b.AppendLine("Conversation progress requires at least two different substantive accepted contributions. Only relevant new speech counts. Never assess a signed action sentence, consent, scene opening, stage direction, repetition or a tangent as progress. Return npcStoryAssessments as an array of {storyId,revision,objectiveId,outcome,evidenceQuote,resolutionQuote}; outcome is 'progress' for meaningful participation, 'tangent' otherwise. Quote exact words from this player contribution. Always include the array, using an empty array when there is no evidence to report. Missing or ambiguous evidence earns nothing. Never assess native objectives.");
                     foreach (var objective in phase.Objectives)
                     {

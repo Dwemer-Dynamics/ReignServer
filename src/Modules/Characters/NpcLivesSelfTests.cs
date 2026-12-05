@@ -1120,7 +1120,7 @@ namespace ReignBetaServer
                 ReadString(initial, "openingStatus", "") == "opened" && ReadString(reopened, "openingStatus", "") == "restored"
                 && lines.Count == 1 && ReadString(lines.SingleOrDefault(), "speakerHeroStringId", "") == story.HeroId
                 && ReadString(lines.SingleOrDefault(), "text", "").Contains("Which part would you hold on to")
-                && story.Evidence.Count == 0 && state.Effects.Count == 0, null);
+                && ReadString(reopened, "resumeCue", "").Length == 0 && story.Evidence.Count == 0 && state.Effects.Count == 0, null);
 
             var ordinaryEncounter = NpcEncounter(state, "player", story.HeroId, TestDict());
             ordinaryEncounter.SessionId = "ordinary_existing_session";
@@ -1201,6 +1201,32 @@ namespace ReignBetaServer
                 && ReadDictionaryList(resumed, "lines").Count == 1
                 && ReadString(ReadNpcStorySession(c, restored, travelling, "player", arrivalSession), "location_id", "") == "current_place",
                 null);
+
+            var legacy = new NpcStoryInstance { Id = "legacy_unbound_scene", HeroId = "legacy_companion", Status = "active",
+                Definition = story.Definition };
+            restored = ReadNpcLives(c, campaign, "test");
+            restored.Stories.Add(legacy);
+            WriteNpcLives(c, restored);
+            OpenNpcStoryTestSession(campaign, legacy, "previous_place");
+            const string oldLine = "Let's choose where to set camp later.";
+            string legacySession = NpcStorySceneSessionId(legacy, legacy.Revision);
+            DialogueService.InsertConversationTurn(c, "legacy_scene_reply", legacySession, "legacy_scene_turn", 0,
+                "legacy_scene_turn", "npc", legacy.HeroId, "Companion", oldLine, "in_person", 10d, 1L, "previous_place",
+                new List<string> { legacy.HeroId, "player" }, TestDict("timelineId", "test"));
+            var legacyPayload = NpcStoryTestPayload(legacy, "current_place");
+            legacyPayload["campaignId"] = campaign;
+            legacyPayload["generation"] = NpcLivesGeneration(c);
+            var firstResume = NpcLivesApi("scene-open", legacyPayload);
+            var secondResume = NpcLivesApi("scene-open", legacyPayload);
+            var after = ReadNpcLives(c, campaign, "test");
+            check("personal_scene_legacy_transcript_receives_a_cue_without_changing_history",
+                new[] { firstResume, secondResume }.All(r => ReadString(r, "openingStatus", "") == "restored"
+                    && ReadString(r, "resumeCue", "").Contains("Which part would you hold on to")
+                    && ReadString(ReadDictionaryList(r, "lines").SingleOrDefault(), "text", "") == oldLine)
+                && after.Revision == restored.Revision && after.Effects.Count == restored.Effects.Count
+                && after.Stories.Single(s => s.Id == legacy.Id).Evidence.Count == 0
+                && NpcStoryCatalog.DiscussionGuidance(legacy.Definition, legacy.Definition.Phases[0], "Zotyra")
+                    .Contains("how to honor it"), null);
         }
 
         private static List<Dictionary<string, object>> RunNpcStoryInvitationSelfTests(string campaign, ReignDbConnection c)
