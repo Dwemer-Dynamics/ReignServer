@@ -128,7 +128,7 @@ namespace ReignBetaServer
         internal static Dictionary<string, object> BuildNpcApproachDraft(Dictionary<string, object> payload,
             Dictionary<string, object> llm, Dictionary<string, object> parsed, string reply,
             Dictionary<string, object> motive, Dictionary<string, object> identity,
-            List<Dictionary<string, object>> prior, string hero, string heroName, string playerName, int replyCharacterLimit = 0)
+            List<Dictionary<string, object>> prior, string hero, string heroName, string playerName)
         {
             var view = CloneDictionary(parsed ?? TestDict()); view["reply"] = reply;
             if (parsed == null || !ReadBool(llm, "ok", false) || ReadBool(llm, "visibleRepairFailure", false)
@@ -137,7 +137,7 @@ namespace ReignBetaServer
                 || !DialogueService.IsSinglePassConversation(payload) && !DialogueService.ValidateAgencyRepairedResponse(view, motive, payload, identity, prior, hero, heroName, playerName))
                 return TestDict("ok", false, "error", "The approach could not be grounded in the current conversation. Please try again.",
                     "npcApproachGroundingFailed", true);
-            var draft = TestDict("ok", true, "reply", DialogueService.LimitPublishedConversationReply(reply, replyCharacterLimit),
+            var draft = TestDict("ok", true, "reply", reply,
                 "activity", ReadString(parsed, "activity", "").Trim(),
                 "receptiveness", ReadString(parsed, "receptiveness", "neutral"));
             foreach (string key in new[] { "announcementReview", "announcementReactions" })

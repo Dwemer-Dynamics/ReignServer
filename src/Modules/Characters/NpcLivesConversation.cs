@@ -93,6 +93,12 @@ namespace ReignBetaServer
             }
             // Seed upgraded saves from their accepted in-person transcript, never
             // from letters, failed drafts or a wall-clock timestamp.
+            if (!encounter.OpeningPending && encounter.ContextKey == "in_person"
+                && encounter.SessionId.StartsWith("npc_story_scene_", StringComparison.Ordinal))
+            {
+                encounter.SessionId = "";
+                encounter.LastAcceptedDay = null;
+            }
             if (!encounter.LastAcceptedDay.HasValue && encounter.ContextKey == "in_person")
             {
                 var last = CharactersStore.SelectConversationTurns5(c, TestDict("hero", hero, "day", day, "player", Json.Serialize(new[] { player }), "timeline", timeline)).FirstOrDefault();
@@ -244,11 +250,21 @@ namespace ReignBetaServer
         {
             var b = new StringBuilder();
             var person = state.Characters.FirstOrDefault(n => n.HeroId == hero);
-            var facts = person?.Facts.Where(f => f.Active).ToList() ?? new List<NpcLifeFact>();
-            // Durable possessions and relationships always remain present. Keep recent
-            // experiences concise; their full accepted transcripts remain in memory.
+            var audience = new[] { "participants", "npcLifeAudienceIds", "activeHeroIds", "activeHeroStringIds", "activeParticipantIds" }
+                .SelectMany(key => ReadStringList(p, key))
+                .Concat(ReadDictionaryList(p, "sceneParticipants").Select(actor => ReadFirstString(actor, "heroStringId", "heroId"))
+                    .Where(id => id.Length > 0))
+                .Concat(new[] { hero, player });
+            bool privateStoryRecall = ReadString(p, "channel", "in_person") == "in_person"
+                && ReadString(p, "conversationMode", "in_person") is "in_person" or "npc_story"
+                && ExactNpcStoryAudience(audience, hero, player);
+            var facts = person?.Facts.Where(f => f.Active && (f.Kind != "experience" || !f.Private || privateStoryRecall))
+                .ToList() ?? new List<NpcLifeFact>();
+            // The accepted outcome is owner-only private recall. Keep the
+            // recent experiences concise while their source transcripts remain durable.
             foreach (var fact in facts.Where(f => f.Kind != "experience").Concat(facts.Where(f => f.Kind == "experience").TakeLast(8)))
-                b.AppendLine("Established personal fact [" + fact.Kind + "]: " + fact.Text);
+                b.AppendLine("Established personal fact [" + fact.Kind + "]: " + fact.Text
+                    + (fact.Kind == "experience" ? " Recall it when relevant to this private conversation." : ""));
             foreach (var meeting in state.Meetings.Where(m => (m.IssuerId == hero || m.TargetId == hero)
                 && m.Status != "completed" && m.Status != "cancelled" && m.Status != "interrupted"
                 && (m.ProposalId?.StartsWith("comm_", StringComparison.Ordinal) != true || m.TargetId == hero
@@ -279,8 +295,8 @@ namespace ReignBetaServer
             }
             if (pending.Count > 0 && options.Allows("reaction"))
                 b.AppendLine("Consider ALL " + pending.Count + " pending announcements above together in light of your personality, interests, relationship and current activity. You may comment on some or all, combine your thoughts, or choose not to discuss any of them and simply continue your day. Do not invent a reason to care or an obligatory acknowledgment. No one outside each recorded audience heard it. Return announcementReview:{reviewedAll:true,disposition:'commented' or 'no_comment',evidenceQuote:'an exact 8–40 character excerpt of your visible reply if commenting; otherwise empty'}. The server already captured exactly this supplied batch; do not copy announcement IDs into the review. This does not claim you spoke about every announcement. Use no_comment when deliberately leaving them alone. Do not claim review in an empty or unpublished reply.");
-            CaptureNpcPurposePrompt(state, hero, p);
-            AppendNpcStoryPrompt(b, state, hero, p);
+            CaptureNpcPurposePrompt(state, hero, p, communicationConnection, player);
+            AppendNpcStoryPrompt(b, state, hero, p, referenceOnly: true);
             return b.Length == 0 ? "" : "\nNPC PERSONAL LIFE — authoritative owner-only context. Never share private facts merely because they appear here.\n" + b;
         }
         private static void AcceptNpcAnnouncementReactions(NpcLivesState state, string hero, string player, string source, string reply, Dictionary<string, object> parsed, double day,
@@ -322,9 +338,14 @@ namespace ReignBetaServer
             if (npcSource == null) return TestDict("status", "no_source");
             var state = ReadNpcLives(c, unit.Campaign, DialogueService.ContinuityTimeline(unit.Payload));
             string source = ReadString(npcSource, "turn_id", "");
-            var encounter = NpcEncounter(state, unit.Player, unit.Hero, unit.Payload);
-            if (encounter.AcceptTurn(source, ReadDouble(unit.Payload, "worldDay", 0))) encounter.OpeningPending = false;
-            encounter.SessionId = ReadFirstString(unit.Payload, "conversationSessionId", "sessionId");
+            string session = ReadFirstString(unit.Payload, "conversationSessionId", "sessionId");
+            if (ReadString(unit.Payload, "conversationMode", "") != "npc_story"
+                || !session.StartsWith("npc_story_scene_", StringComparison.Ordinal))
+            {
+                var encounter = NpcEncounter(state, unit.Player, unit.Hero, unit.Payload);
+                if (encounter.AcceptTurn(source, ReadDouble(unit.Payload, "worldDay", 0))) encounter.OpeningPending = false;
+                encounter.SessionId = session;
+            }
             AcceptNpcAnnouncementReactions(state, unit.Hero, unit.Player, source, unit.Reply, unit.Parsed, ReadDouble(unit.Payload, "worldDay", 0),
                 CapturedNpcAnnouncementReview(unit.Payload, unit.Hero, unit.Player));
             AcceptNpcStoryAssessment(c, state, unit, sources);

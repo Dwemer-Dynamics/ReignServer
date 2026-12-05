@@ -79,9 +79,9 @@ namespace ReignBetaServer
                     && captured.Contains("The old mill beside the orchard is my choice.")
                     && !captured.Contains("PRIVATE-MARRIAGE-902") && !captured.Contains("UNAUTHORIZED-TREASURY-901")
                     && captured.Contains("current authoritative facts and terms remain controlling") && SourceCount("royal_council") == 2);
-                Check("council_enforces_configured_length_after_provider",
+                Check("council_prompts_for_target_and_delivers_the_complete_reply",
                     captured.Contains("at most 40 characters")
-                    && ReadString(councilReply, "reply", "") == "I remember your choice of the old mill."
+                    && ReadString(councilReply, "reply", "") == "I remember your choice of the old mill. We can walk past the orchard and see the wheel from the hill."
                     && ReadString(councilReply, "routedRole", "") == "war");
                 int afterCouncil = calls;
                 councilSettings["npcReplyMaxCharacters"] = 12;
