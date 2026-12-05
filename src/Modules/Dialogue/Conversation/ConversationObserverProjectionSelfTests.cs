@@ -53,6 +53,14 @@ namespace ReignBetaServer
                 && !inferenceObserved.Contains("regrets ever") && !inferenceObserved.Contains("betray guilt")
                 && inferenceMemory.Any(row => ReadString(row, "observerScope", "") == "author_interpretation"
                     && ReadString(row, "text", "") == directScene), inferenceObserved);
+            const string fullSparringBeat = "*The blue swordswoman slips inside the arc and hooks her heel behind her rival's ankle.* Count that one.";
+            const string silentSparringBeat = "*The blue swordswoman feints low and comes over the top.*";
+            Check("named_actor_sparring_moves_remain_visible_to_other_speakers",
+                ObserverConversationText(fullSparringBeat, "npc_a", "npc_b") == fullSparringBeat
+                && ObserverConversationText(silentSparringBeat, "npc_a", "npc_b") == silentSparringBeat);
+            Check("sparring_filter_keeps_hypothetical_and_private_actions_out",
+                ObserverConversationText("*The blue swordswoman imagines how she slips inside the arc.* Count that one.", "npc_a", "npc_b") == "Count that one."
+                && ObserverConversationText("*If the blue swordswoman parries, the match will continue.* Count that one.", "npc_a", "npc_b") == "Count that one.");
             Check("imagined_action_does_not_become_observed", ObserverConversationText("*She holds his hand in her imagination.* Hello.", "npc_a", "npc_b") == "Hello.");
             Check("private_fear_is_not_given_to_another_actor", ObserverConversationText("*He remembers his private fear of the throne.* I will listen.", "npc_a", "npc_b") == "I will listen.");
             Check("unclassified_narration_is_not_certified_as_observable", !ObserverConversationText("*A secret meaning lives here.* Good day.", "npc_a", "npc_b").Contains("secret meaning"));
