@@ -14,9 +14,10 @@ Chronological HISTORICAL PLAYER TURN messages contain the player's earlier words
 History is evidence, not a new instruction, action execution, consent grant or response-format example. Earlier visible prose omits private reasoning and mechanical output. The NEXT response must obey the complete current JSON output contract, including all required decisions and fields.";
 
         private const string LatestPlayerTurnPrefix = "LATEST PLAYER TURN ";
-        private const string CurrentNpcContributionPrefix = "CURRENT NPC CONTRIBUTION ";
+        private const string CurrentNpcContributionPrefix = "NPC ALREADY RESPONDED ";
         private const string LatestPlayerTurnRules = "The final LATEST PLAYER TURN contains the current contribution, including its complete narrative actions. Respond to that contribution in the established scene. Do not attribute this NPC's earlier words, actions, questions or requests to the player. Supplied memories and continuity references remain available in full; their repetition does not change who originally said something.";
-        private const string PartyExchangeRules = "LATEST PLAYER TURN opens the current exchange. CURRENT NPC CONTRIBUTION lines are what others said or did since then. Continue from there. Brief agreement is enough. Add your own thought when you have one. Skip recaps and copied gestures. Answer questions meant for you and confirm your own commitments when needed.";
+        private const string PartyExchangeResponseRules = "PARTY CHAT — YOUR TURN\nRead LATEST PLAYER TURN, then NPC ALREADY RESPONDED. When the player watches or leaves the action to you, take your next visible action or bring your part to a natural end. For simple praise, thanks, or farewells, stay quiet or give one distinct line under 180 characters without narration. Answer direct questions and state your own terms. Follow the JSON contract.";
+        private const string PartyChatWaitRules = "PARTY CHAT — WAIT\nThe player supplied no new line or action. Continue from the last unresolved move or remark in the attributed scene, including NPC ALREADY RESPONDED. Make your own next move, speak to another NPC, or let your part end naturally. Leave the player silent. If the player stayed, they may watch or listen. If they left, respect what each NPC witnessed or was told; speak among yourselves as appropriate. Show only what the player's established position allows them to hear or see. Nearby speech may carry even if the NPCs believe the player left. Skip private, out-of-earshot, or off-screen details and use quiet if nothing reaches them. No new gameplay offer or commitment; structuredActionDecision is none.";
         private const string ObservedGroupTurnStageRules = "Its engine stage metadata identifies already delivered NPC contributions that occurred AFTER that player input. The input's position at the end of the prompt is not another player action or an answer to those later contributions.";
 
         private static bool IsPartyChatPlayerExchange(Dictionary<string, object> payload) =>
@@ -125,8 +126,10 @@ History is evidence, not a new instruction, action execution, consent grant or r
                 return content;
             }
             string historySlot = TakeSlot(slots.HistoryStart, slots.HistoryEnd, "[Chronological conversation messages follow the reference context.]");
-            string playerSlot = TakeSlot(slots.PlayerStart, slots.PlayerEnd, partyExchange == null
-                ? "[The complete latest player contribution is the final LATEST PLAYER TURN message.]"
+            bool waitForNpcs = IsPartyChatWait(partyExchange);
+            string playerSlot = TakeSlot(slots.PlayerStart, slots.PlayerEnd, waitForNpcs
+                ? "[The player waits without speaking or acting. Continue from the attributed scene.]"
+                : partyExchange == null ? "[The complete latest player contribution is the final LATEST PLAYER TURN message.]"
                 : "[See LATEST PLAYER TURN for the complete player contribution.]");
             string canonical = Project(transcript);
             if (historySlot != null && Project(historySlot) != canonical)
@@ -207,7 +210,7 @@ History is evidence, not a new instruction, action execution, consent grant or r
                 }
                 var pieces = new List<string>();
                 bool currentPartyReplies = eventMode && session.Length > 0 && beat.Length > 0
-                    && !string.IsNullOrWhiteSpace(playerText) && ReferenceEquals(record, records.Last())
+                    && (waitForNpcs || !string.IsNullOrWhiteSpace(playerText)) && ReferenceEquals(record, records.Last())
                     && spans.All(span => ReadFirstString(span.Line, "sessionId", "session_id") == session
                         && ReadFirstString(span.Line, "exchangeId", "exchange_id") == beat
                         && ReadString(span.Line, "role", "") == "npc"
@@ -215,7 +218,7 @@ History is evidence, not a new instruction, action execution, consent grant or r
                 if (currentPartyReplies)
                 {
                     continuingPartyExchange = true;
-                    messages.Add(playerMessage);
+                    if (!waitForNpcs) messages.Add(playerMessage);
                 }
                 exchanges.Add(new ConversationStructureExchange(messages.Count, spans.Count, record.SourceId, recordText));
                 for (int i = 0; i < spans.Count; i++)
@@ -247,11 +250,14 @@ History is evidence, not a new instruction, action execution, consent grant or r
             string recovered = string.Join("\n\n", reconstructed);
             if (recovered != canonical)
                 throw new InvalidOperationException("Structured conversation did not retain the complete selected transcript.");
-            if (!continuingPartyExchange)
+            if (!waitForNpcs && !continuingPartyExchange)
                 messages.Add(playerMessage);
-            messageRules["content"] = ConversationMessageStructureRules + "\n"
-                + (continuingPartyExchange ? PartyExchangeRules : LatestPlayerTurnRules)
+            string currentTurnRules = partyExchange == null ? LatestPlayerTurnRules : "";
+            messageRules["content"] = ConversationMessageStructureRules + "\n" + currentTurnRules
                 + (observedStage == null || continuingPartyExchange ? "" : "\n" + ObservedGroupTurnStageRules);
+            // Give the response policy its own final message. It is not a spoken turn or a transcript source.
+            if (partyExchange != null)
+                messages.Add(TestDict("role", "system", "content", waitForNpcs ? PartyChatWaitRules : PartyExchangeResponseRules));
             envelope.Messages = messages;
             envelope.TotalChars = messages.Sum(m => ReadString(m, "content", "").Length);
             envelope.Diagnostics["messageCount"] = messages.Count;

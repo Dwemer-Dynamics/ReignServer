@@ -83,6 +83,38 @@ namespace ReignBetaServer
                 Check("accepted_contribution_keeps_floor_cache", ReadBool(GroupConversationFloorApi(payload), "replayed", false));
                 var changed = CloneDictionary(payload); changed["playerText"] = "A different request with the same turn id.";
                 Check("changed_retry_input_rejected", !ReadBool(GroupConversationFloorApi(changed), "ok", true));
+                var waitBeat = CloneDictionary(payload);
+                string waitId = "floor-session_wait_" + Guid.NewGuid().ToString("N");
+                waitBeat["sceneTurnId"] = waitBeat["turnId"] = waitId;
+                waitBeat["playerText"] = "";
+                waitBeat["partyChatWait"] = true;
+                var emptyScene = CloneDictionary(waitBeat);
+                emptyScene["conversationSessionId"] = "unstarted";
+                emptyScene["sceneTurnId"] = "unstarted_wait_" + Guid.NewGuid().ToString("N");
+                Check("wait_cannot_open_an_empty_scene", !ReadBool(GroupConversationFloorApi(emptyScene), "ok", true));
+                var openedWait = GroupConversationFloorApi(waitBeat);
+                Check("wait_keeps_one_floor_and_admits_no_player_input", ReadBool(openedWait, "partyChatWait", false)
+                    && ReadInt(openedWait, "providerCalls", -1) == 0
+                    && ReadStringList(openedWait, "responseOrder").Count == 3
+                    && !openedWait.ContainsKey("inputReceipt")
+                    && ReadBool(GroupConversationFloorApi(waitBeat), "replayed", false), openedWait);
+                var wrongKind = CloneDictionary(waitBeat); wrongKind.Remove("partyChatWait");
+                Check("wait_cannot_replay_as_an_ordinary_turn", !ReadBool(GroupConversationFloorApi(wrongKind), "ok", true));
+                foreach (var mixed in new[] { TestDict("playerText", "I accept the offer."), TestDict("approachOpening", true),
+                    TestDict("structuredActionRecipientId", "arven"), TestDict("mode", "social_event") })
+                {
+                    var invalid = CloneDictionary(waitBeat);
+                    foreach (var entry in mixed) invalid[entry.Key] = entry.Value;
+                    Check("wait_cannot_be_mixed_with_" + mixed.Keys.First(), !ReadBool(GroupConversationFloorApi(invalid), "ok", true));
+                }
+                var storedWait = StorePartyConversationExchange(campaign, waitBeat, "arven", "player", "Player", "Arven", "",
+                    "Lysa, let us go to the river.", "wait-reply", 12);
+                using (var waitConnection = ReignDatabase.OpenCampaignConnection(campaign))
+                {
+                    var saved = DialogueStore.SelectConversationTurns31(waitConnection, TestDict("session", "floor-session", "beat", waitId));
+                    Check("wait_publication_has_only_the_npc_row", saved.Count == 1 && ReadString(saved[0], "role", "") == "npc"
+                        && ReadStringList(storedWait, "turnIds").Count == 1);
+                }
                 payload = CloneDictionary(payload);
                 payload["sceneTurnId"] = "floor-2"; payload["turnId"] = "floor-2"; payload["contributionId"] = "floor-2";
                 payload["playerText"] = "Only Arven, tell me your view.";

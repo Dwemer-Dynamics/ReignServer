@@ -7,6 +7,8 @@ namespace ReignBetaServer
 {
     internal static partial class DialogueService
     {
+        internal static bool IsPartyChatWait(Dictionary<string, object> payload) => ReadBool(payload, "partyChatWait", false);
+
         // Provider-free ordering and retry binding only. Every present NPC gets
         // a contextual writer opportunity; personality and scene context guide
         // the writer's speech-or-quiet decision, never a mechanical prefilter.
@@ -17,6 +19,11 @@ namespace ReignBetaServer
             var plan = ResolveGroupConversationFloor(payload);
             if (!ReadBool(plan, "ok", false)) return plan;
             payload["conversationSessionId"] = ReadString(plan, "sessionId", "");
+            if (IsPartyChatWait(payload))
+            {
+                payload["suppressPlayerTranscript"] = true;
+                return plan;
+            }
             if (!PlayerInputSources.TryGetValue(payload, out var captured) || captured.InputId.Length == 0)
             {
                 string campaign = ReadString(plan, "campaignId", ""), generation;
@@ -66,12 +73,23 @@ namespace ReignBetaServer
 
             bool opening = ReadBool(payload, "castleOpening", false) || ReadBool(payload, "approachOpening", false);
             string actionRecipientId = ReadString(payload, "structuredActionRecipientId", "");
+            bool waitForNpcs = IsPartyChatWait(payload);
+            if (waitForNpcs && (ReadString(payload, "mode", "") != "party_chat" || opening
+                || ReadString(payload, "turnType", "") == "npc_approach_opening" || ReadBool(payload, "familyChambers", false)
+                || !string.IsNullOrWhiteSpace(ReadFirstString(payload, "castleDialoguePrompt", "playerText", "text", "message"))
+                || actionRecipientId.Length > 0 || ReadDictionary(ReadDictionary(payload, "structuredActionContext"), "proposal") != null
+                || player.Length == 0 || !beat.StartsWith(session + "_wait_", StringComparison.Ordinal)
+                || !Guid.TryParseExact(beat.Substring(session.Length + "_wait_".Length), "N", out _)))
+                return TestDict("ok", false, "error", "Wait requires a Party Chat beat without a player contribution or action.");
             if (actionRecipientId.Length > 0 && !active.Contains(actionRecipientId, StringComparer.Ordinal))
                 return TestDict("ok", false, "error", "The structured action recipient is outside this conversation.");
             var lines = GroupFloorTranscript(payload, profiles);
             string replyFocusId = WildernessConversationReplyFocus(payload, profiles, active, lines);
-            string signature = PromptHash(CanonicalJson(TestDict("session", session, "beat", beat, "timeline", timeline,
-                "player", player, "text", text, "opening", opening, "approachRequestId", ReadString(payload, "approachRequestId", ""), "replyFocusId", replyFocusId, "actionRecipientId", actionRecipientId, "audience", active.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray())));
+            var signatureInput = TestDict("session", session, "beat", beat, "timeline", timeline,
+                "player", player, "text", text, "opening", opening, "approachRequestId", ReadString(payload, "approachRequestId", ""), "replyFocusId", replyFocusId, "actionRecipientId", actionRecipientId, "audience", active.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray());
+            // Retained old-client plans must keep their existing signatures.
+            if (waitForNpcs) signatureInput["partyChatWait"] = true;
+            string signature = PromptHash(CanonicalJson(signatureInput));
             double day = ReadDouble(payload, "worldDay", 0);
             using var connection = ReignDatabase.OpenCampaignConnection(campaign);
             using var transaction = connection.BeginTransaction();
@@ -87,6 +105,14 @@ namespace ReignBetaServer
                 transaction.Commit();
                 var replay = CloneDictionary(existing); replay["replayed"] = true;
                 return replay;
+            }
+            if (waitForNpcs)
+            {
+                var observer = BuildKnowledgeAccessContext(player, player, "", payload);
+                if (!ReadLogicalConversationTurns(connection, session, 100, observer).Any(line =>
+                    (ReadString(line, "role", "") is "player" or "npc")
+                    && !IsTechnicalConversationNotice(ConversationTurnTextForRecall(line))))
+                    return TestDict("ok", false, "error", "Approach or send a message before waiting for the group.");
             }
             // Never reroll an old delivered turn after its small plan cache expires.
             if (DialogueStore.SelectGroupConversationContributions(connection, TestDict("session", session, "timeline", timeline, "beat", beat)).Count > 0
@@ -133,6 +159,7 @@ namespace ReignBetaServer
                 "replyFocusHeroStringId", replyFocusId, "structuredActionRecipientId", actionRecipientId,
                 "addressedHeroStringIds", selected.AddressedIds, "audienceHeroStringIds", active,
                 "providerCalls", 0, "replayed", false);
+            if (waitForNpcs) plan["partyChatWait"] = true;
             plans.Add(plan);
             state["speakingFloorPlans"] = plans.TakeLast(32).ToList();
             DialogueStore.UpsertGroupConversationState(connection, TestDict("session", session, "campaign", campaign, "mode", ReadString(payload, "mode", "party_chat"),
@@ -144,7 +171,7 @@ namespace ReignBetaServer
 
         internal static Dictionary<string, object> ApplyGroupConversationFloorToSpeaker(Dictionary<string, object> payload)
         {
-            if (ReadStringList(payload, "activeHeroIds").Count == 0) return null;
+            if (!IsPartyChatWait(payload) && ReadStringList(payload, "activeHeroIds").Count == 0) return null;
             var plan = GroupConversationFloorApi(payload);
             if (!ReadBool(plan, "ok", false)) return plan;
             var order = ReadStringList(plan, "responseOrder");

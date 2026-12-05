@@ -93,7 +93,14 @@ namespace ReignBetaServer
             builder.AppendLine("An earlier speaker's account of a tournament is dialogue, not a result record. If authoritative world history names the current speaker on a winning team, do not echo another speaker's claim that they lost or only heard of that victory.");
             builder.AppendLine("Epistemic boundary: attendance in this shared scene proves only hearing this scene. It does not make a participant a firsthand witness to an older event discussed here. Treat another NPC's 'we/everyone/all three' wording as that NPC's claim, never as a witness link, and never let it override the current speaker's own earlier denial or absent source evidence.");
             builder.AppendLine("Current speaker id: " + currentSpeakerId);
-            builder.AppendLine("Present participant ids: " + string.Join(", ", participants));
+            bool waitForNpcs = IsPartyChatWait(payload);
+            if (waitForNpcs)
+            {
+                string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
+                builder.AppendLine("NPC scene participant ids: " + string.Join(", ", participants.Where(id => id != player))
+                    + ". Read the established scene for the player's whereabouts.");
+            }
+            else builder.AppendLine("Present participant ids: " + string.Join(", ", participants));
             builder.AppendLine(GroupConversationParticipationGuidance);
             var floor = ReadDictionary(payload, "groupTurnPlan");
             if (floor != null && floor.Count > 0)
@@ -128,7 +135,9 @@ namespace ReignBetaServer
                 List<string> topics = DialogueService.MemoryQueryTerms(ObserverConversationText(ReadString(stored, "last_text", ""), lastSpeakerId, currentSpeakerId));
                 if (topics.Count > 0) builder.AppendLine("Active topic terms: " + string.Join(", ", topics.Take(8)));
             }
-            builder.AppendLine("Only delivered contributions establish who has answered this player turn. Queue position, an empty reply or a pending request never establishes an answer.");
+            builder.AppendLine(waitForNpcs
+                ? "Only delivered NPC contributions establish what happened in this beat. Waiting supplies no player reply or consent."
+                : "Only delivered contributions establish who has answered this player turn. Queue position, an empty reply or a pending request never establishes an answer.");
             foreach (var contribution in delivered)
             {
                 string speech = ObserverConversationText(ReadString(contribution, "text", ""),
