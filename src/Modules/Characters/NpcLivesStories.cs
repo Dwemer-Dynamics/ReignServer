@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
+using Reign.Core.Contracts.Actions;
 using ReignBeta.Shared.Characters;
 
 namespace ReignBetaServer
@@ -22,16 +24,149 @@ namespace ReignBetaServer
             return merged;
         }
 
-        private static void CaptureNpcPurposePrompt(NpcLivesState state, string hero, Dictionary<string, object> p)
+        private static string NpcStorySceneSessionId(NpcStoryInstance story, int revision) =>
+            "npc_story_scene_" + story.Id + "_" + revision;
+
+        private static bool ExactNpcStoryAudience(IEnumerable<string> ids, string hero, string player) =>
+            player.Length > 0 && hero.Length > 0 && player != hero
+            && new HashSet<string>(ids, StringComparer.Ordinal).SetEquals(new[] { hero, player });
+
+        private static Dictionary<string, object> ReadNpcStorySession(ReignDbConnection c, NpcLivesState state,
+            NpcStoryInstance story, string player, string session) =>
+            CharactersStore.SelectNpcStorySession(c, TestDict("id", session, "campaign", state.CampaignId,
+                "player", player, "hero", story.HeroId, "timeline", state.TimelineId,
+                "audience", Json.Serialize(new[] { story.HeroId, player }))).SingleOrDefault();
+
+        private static NpcStoryInstance SelectActiveNpcStory(NpcLivesState state, string hero, string player,
+            Dictionary<string, object> p, ReignDbConnection c = null)
+        {
+            if (ReadString(p, "conversationMode", "") != "npc_story" || hero == player || player.Length == 0) return null;
+            string storyId = ReadString(p, "npcStoryId", ""), place = ReadFirstString(p, "locationId", "currentSettlementId", "settlementId");
+            int revision = ReadInt(p, "npcLivesRevision", -1);
+            string session = ReadFirstString(p, "conversationSessionId", "sessionId");
+            var audience = ReadStringList(p, "npcLifeAudienceIds");
+            if (audience.Count > 0 && !ExactNpcStoryAudience(audience, hero, player)) return null;
+            var story = state.Stories.FirstOrDefault(s => s.Id == storyId && s.HeroId == hero && s.Status == "active"
+                && s.Revision == revision && s.PhaseIndex >= 0 && s.PhaseIndex < s.Definition.Phases.Count
+                && (s.LocationId.Length == 0 || s.LocationId == place));
+            if (story == null || session != NpcStorySceneSessionId(story, revision)
+                || c != null && ReadNpcStorySession(c, state, story, player, session) == null) return null;
+            return story;
+        }
+
+        private static Dictionary<string, object> OpenNpcStoryScene(ReignDbConnection c, NpcLivesState state,
+            Dictionary<string, object> p, string player, string generation, double day)
+        {
+            string hero = ReadString(p, "heroId", "");
+            var story = SelectActiveNpcStory(state, hero, player, p);
+            if (story == null || day < story.StartedDay)
+                return TestDict("ok", false, "error", "The active story, companion or location has changed.");
+            string session = NpcStorySceneSessionId(story, story.Revision);
+            var savedSession = ReadNpcStorySession(c, state, story, player, session);
+            if (savedSession == null)
+                return TestDict("ok", false, "error", "Reopen the private conversation for this story.");
+            string place = ReadString(p, "locationId", "");
+            string sessionPlace = ReadString(savedSession, "location_id", "");
+            string key = "npc_story_opening:" + story.Id + ":" + story.Revision;
+            string status = "restored";
+            if (!state.OperationReceipts.ContainsKey(key) && ReadInt(savedSession, "has_history", 0) == 0)
+            {
+                bool legacyPartyAnchor = place.Length == 0 && sessionPlace.Length > 0 && sessionPlace == ReadString(p, "partyId", "");
+                if (!legacyPartyAnchor && (place.Length == 0 || (story.LocationId.Length > 0 && place != sessionPlace)))
+                    return TestDict("ok", false, "error", "The scene location has changed since opening the conversation.");
+                string arrivalPlace = legacyPartyAnchor ? sessionPlace : place;
+                var phase = story.Definition.Phases[story.PhaseIndex];
+                string source = key + "_npc";
+                var invitation = NpcStoryInvitationSource(c, state, story, player, story.Revision);
+                string speaker = FirstNonEmpty(ReadString(invitation, "speaker_name", ""), ReadString(p, "heroName", ""), hero);
+                using var transaction = c.BeginTransaction();
+                // NPC Lives and normal accepted dialogue share the campaign write lock.
+                // An unbound chapter might have reserved this empty session
+                // at a prior stop before its first successful arrival.
+                if (arrivalPlace != sessionPlace)
+                    CharactersStore.UpdateEmptyNpcStorySessionLocation(c,
+                        TestDict("id", session, "oldPlace", sessionPlace, "place", arrivalPlace), transaction);
+                // The source and receipt commit together under that lock.
+                DialogueService.InsertConversationTurn(c, source, session, key, 0, key, "npc", hero, speaker,
+                    NpcStoryCatalog.ArrivalSpeech(story.Definition, phase), "in_person", day,
+                    DateTimeOffset.UtcNow.ToUnixTimeSeconds(), arrivalPlace, new List<string> { hero, player },
+                    TestDict("timelineId", state.TimelineId, "npcStoryId", story.Id, "npcLivesRevision", story.Revision));
+                state.OperationReceipts[key] = source;
+                WriteNpcLives(c, state);
+                transaction.Commit();
+                status = "opened";
+            }
+            var lines = DialogueService.ReadOriginalConversationHistory(state.CampaignId, p, hero, session, 400,
+                new List<Dictionary<string, object>>());
+            return TestDict("ok", true, "lines", lines, "generation", generation, "openingStatus", status);
+        }
+
+        private static Dictionary<string, object> NpcStoryInvitationSource(ReignDbConnection c, NpcLivesState state,
+            NpcStoryInstance story, string player, int revision)
+        {
+            return state.OperationReceipts.TryGetValue("npc_invitation_opening:" + story.Id + ":" + revision, out string operation)
+                ? CharactersStore.SelectNpcStoryOpeningSource(c, TestDict("id", operation + "_npc", "hero", story.HeroId,
+                    "player", player, "audience", Json.Serialize(new[] { story.HeroId, player }))).SingleOrDefault()
+                : null;
+        }
+
+        private static void PopulateNpcStoryJournal(ReignDbConnection c, NpcLivesState state, NpcStoryInstance story, string player)
+        {
+            if (!story.Accepted && (story.Status == "active" || story.Status == "completed" || story.CompletedPhaseIds.Count > 0))
+                story.Accepted = true;
+            if (!story.Accepted) return;
+            if (story.EntryRecap.Length == 0)
+            {
+                story.EntryRecap = story.EntrySummary;
+                if (story.Definition.Id == "brief_remembrance_04")
+                {
+                    var opening = NpcStoryInvitationSource(c, state, story, player, 1);
+                    string text = ReadString(opening, "text", "");
+                    string speaker = ReadString(opening, "speaker_name", "");
+                    // The riding lesson is true of this invitation only when the
+                    // exact accepted NPC source established it. The template alone
+                    // does not supply a parent or a riding lesson.
+                    if (speaker.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(text,
+                        @"my father (?:teach(?:es|ing)?|taught)[^.\r\n]{0,75}(?:horse|rid[ei])",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        story.EntryRecap = speaker + " told you about learning to ride from their father. Some details of the lesson are hazy.";
+                    else
+                        story.EntryRecap = "You agreed to talk about an important memory whose details have become uncertain.";
+                }
+            }
+            for (int i = 0; i < story.CompletedPhaseIds.Count; i++)
+            {
+                var phase = story.Definition.Phases.FirstOrDefault(x => x.Id == story.CompletedPhaseIds[i]);
+                if (phase == null || story.ChapterRecaps.Any(r => r.PhaseId == phase.Id)) continue;
+                story.ChapterRecaps.Add(story.BuildChapterRecap(phase, Math.Max(1, story.Revision - story.CompletedPhaseIds.Count + i),
+                    story.CompletedDay ?? story.StartedDay));
+            }
+            DiscardLegacyNpcStoryConsent(c, story, player);
+        }
+
+        private static void DiscardLegacyNpcStoryConsent(ReignDbConnection c, NpcStoryInstance story, string player)
+        {
+            if (story.Status != "active" || story.PhaseIndex < 0 || story.PhaseIndex >= story.Definition.Phases.Count) return;
+            var objectives = story.Definition.Phases[story.PhaseIndex].Objectives.Select(o => o.Id).ToHashSet(StringComparer.Ordinal);
+            story.Evidence.RemoveAll(e => e.Kind == "conversation" && e.ContributionKey.Length == 0 && objectives.Contains(e.ObjectiveId)
+                && IsLegacyNpcStoryConsent(ReadString(CharactersStore.SelectConversationTurns7(c,
+                    TestDict("source", e.SourceId, "player", player)).FirstOrDefault(), "text", ""), story));
+        }
+
+        private static string NpcStoryConsentSentence(NpcStoryInstance story) =>
+            "We agree to share this personal experience: " + NpcLivesPolicy.StoryActionTitle(story, story.Id).TrimEnd('.') + ".";
+
+        private static bool IsLegacyNpcStoryConsent(string text, NpcStoryInstance story) =>
+            text.Trim().TrimEnd('.').Equals(NpcStoryConsentSentence(story).TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
+
+        private static void CaptureNpcPurposePrompt(NpcLivesState state, string hero, Dictionary<string, object> p, ReignDbConnection c = null, string player = "")
         {
             if (p == null) return;
-            string storyId = ReadString(p, "npcStoryId", ""), leaveId = ReadString(p, "npcLifeRequestId", "");
+            string leaveId = ReadString(p, "npcLifeRequestId", "");
+            player = FirstNonEmpty(player, ReadFirstString(p, "playerHeroStringId", "playerId"));
+            var active = SelectActiveNpcStory(state, hero, player, p, c);
             var scoped = new NpcLivesState { CampaignId = state.CampaignId, TimelineId = state.TimelineId,
-                // Pending offers remain reference context; only an accepted story
-                // may turn its authored activity into a current system objective.
-                Stories = state.Stories.Where(s => s.HeroId == hero && s.Status == "active"
-                    && s.PhaseIndex >= 0 && s.PhaseIndex < s.Definition.Phases.Count
-                    && (storyId.Length > 0 ? s.Id == storyId : s.Definition.Phases[s.PhaseIndex].LocationKind == "current")).ToList(),
+                Stories = active == null ? new List<NpcStoryInstance>() : new List<NpcStoryInstance> { active },
                 Leaves = state.Leaves.Where(l => l.HeroId == hero && l.Status == "discussing"
                     && (leaveId.Length == 0 || l.Id == leaveId)).ToList() };
             var b = new StringBuilder();
@@ -57,13 +192,20 @@ namespace ReignBetaServer
                 "characters", body.Length, "sha256", DialogueService.PromptHash(body));
         }
 
-        private static void AppendNpcStoryPrompt(StringBuilder b, NpcLivesState state, string hero, Dictionary<string, object> p)
+        private static void AppendNpcStoryPrompt(StringBuilder b, NpcLivesState state, string hero, Dictionary<string, object> p, bool referenceOnly = false)
         {
             foreach (var story in state.Stories.Where(s => s.HeroId == hero && (s.Status == "invited" || s.Status == "active")
                 && s.PhaseIndex >= 0 && s.PhaseIndex < s.Definition.Phases.Count))
             {
                 var phase = story.Definition.Phases[story.PhaseIndex];
                 bool invited = story.Status == "invited";
+                if (!invited && referenceOnly)
+                {
+                    b.AppendLine("Accepted personal commitment: " + phase.Title + ". It is available in the player's Quests journal."
+                        + (story.LocationName.Length > 0 ? " The agreed destination is " + story.LocationName + "." : "")
+                        + " In ordinary conversation, only discuss it when relevant. Do not perform its activity or report story progress here.");
+                    continue;
+                }
                 b.AppendLine((invited ? "For this optional personal invitation" : "For this current personal purpose")
                     + ", the saved bindings and fixed destination below take precedence over conflicting older dialogue, memories or player suggestions. Older descriptions cannot rename this person, substitute a different friend, or move this purpose to another place. Do not invent a second friend or a changed name to reconcile a conflict. Use the established identity naturally without discussing system instructions.");
                 if (story.PhaseIndex >= story.Definition.SupportingRevealPhase)
@@ -81,7 +223,9 @@ namespace ReignBetaServer
                 string destinationName = story.LocationName.Length > 0 ? story.LocationName
                     : story.LocationId == story.LinkedLocationId ? story.LinkedLocationName : "";
                 if (destinationName.Length > 0) b.AppendLine("This phase's fixed native destination is " + destinationName + ". Do not substitute a tavern, town or village recalled from a different experience.");
-                else b.AppendLine("The bound destination's native name has not been supplied. Refer to the agreed destination without inventing its name or borrowing a place from older dialogue.");
+                else if (story.LocationId.Length > 0)
+                    b.AppendLine("The bound destination's native name has not been supplied. Refer to the agreed destination without inventing its name or borrowing a place from older dialogue.");
+                else b.AppendLine("This chapter can take place where you are together. Use the actual current native surroundings.");
                 if (invited)
                 {
                     b.AppendLine("This is an optional, unaccepted offer, not a current conversation objective. Answer the player's actual contribution. A pending invitation is not evidence that this topic is new or unfinished in ordinary conversation. Honor supplied accepted dialogue and memories; acknowledge what you already discussed. Do not repeat the setup, ask again for an opinion already given, or redirect an unrelated conversation to this offer just because it is pending.");
@@ -95,18 +239,25 @@ namespace ReignBetaServer
                     continue;
                 }
                 b.AppendLine(phase.Prompt);
+                b.AppendLine("This scene follows the accepted invitation. Start from the shared discussion and any story-session lines; do not replay settled setup or let unrelated older conversations take over.");
+                if (story.EntryRecap.Length > 0) b.AppendLine("Established invitation recap: " + story.EntryRecap);
+                foreach (var receipt in story.Evidence.Where(e => e.Kind == "conversation"
+                    && phase.Objectives.Any(o => o.Id == e.ObjectiveId)).TakeLast(6))
+                    b.AppendLine("An already accepted contribution, as quoted data: " + Json.Serialize(receipt.Quote));
                 if (phase.Objectives.Any(o => o.Kind == "duel"))
                     b.AppendLine("This personal practice duel belongs to this story's existing invitation and Story Location. Invite the player to begin it there. Do not create an additional standalone duel_player action offer; it would be a different encounter and cannot complete this chapter.");
                 b.AppendLine("The personal-story system awards its own affinity and XP. Do not also assign relationship changes just for agreeing, participating, delaying or declining this personal request.");
                 {
-                    b.AppendLine("Stay with this phase. If the player goes off topic, respond briefly and bring the conversation back to your purpose. Meaningful alternatives and disagreement can be good participation; no required phrase. The engine alone decides native results.");
-                    b.AppendLine("Conversation progress requires at least two different substantive accepted contributions. Return npcStoryAssessments as an array of {storyId,revision,objectiveId,outcome,evidenceQuote,resolutionQuote}; outcome is 'progress' for meaningful participation, 'tangent' otherwise. Quote exact words from this player contribution. Missing or ambiguous evidence earns nothing. Never assess native objectives.");
+                    b.AppendLine("Stay with this phase. Answer the actual player speech. After a tangent, respond briefly and ask one natural story-specific question so they can return to the subject. Meaningful alternatives and disagreement can be good participation; no required phrase. The engine alone decides native results.");
+                    b.AppendLine("Conversation progress requires at least two different substantive accepted contributions. Only relevant new speech counts. Never assess a signed action sentence, consent, scene opening, stage direction, repetition or a tangent as progress. Return npcStoryAssessments as an array of {storyId,revision,objectiveId,outcome,evidenceQuote,resolutionQuote}; outcome is 'progress' for meaningful participation, 'tangent' otherwise. Quote exact words from this player contribution. Always include the array, using an empty array when there is no evidence to report. Missing or ambiguous evidence earns nothing. Never assess native objectives.");
                     foreach (var objective in phase.Objectives)
                     {
                         b.AppendLine((objective.Native ? "NATIVE RECEIPT REQUIRED" : "CONVERSATION OBJECTIVE") + " [" + objective.Id + "]: " + objective.Instruction);
                         if (!objective.Native && objective.CompletionOutcomes.Count > 0)
                             b.AppendLine("For this objective, participation alone never completes the chapter. Only after the actual activity or personal conclusion has occurred, return one of these final outcomes: "
-                                + string.Join(", ", objective.CompletionOutcomes) + ". Supply resolutionQuote as one complete, self-contained paragraph from your final visible reply establishing the accomplished conclusion, alongside the exact accepted player evidenceQuote. Put the accomplished conclusion in its own short paragraph, and copy that entire paragraph exactly into resolutionQuote. Keep conditional plans or side remarks in separate paragraphs. Future plans, conditional willingness, permission, inspection still to come, or 'let us go' remain progress. Do not cherry-pick an affirmative fragment from a conditional paragraph. For adoption, 'adopted' means the rabbit is now your companion after meeting its keeper and deciding; 'declined' means the decision against adoption is final. Both are valid personal conclusions. Do not invent a purchase, coin transfer or inventory effect.");
+                                + string.Join(", ", objective.CompletionOutcomes) + ". Supply resolutionQuote as one complete, self-contained paragraph from your final visible reply establishing the accomplished conclusion, alongside the exact accepted player evidenceQuote. Put the accomplished conclusion in its own short paragraph, and copy that entire paragraph exactly into resolutionQuote. A settled decision can have future implications. Future plans, conditional willingness, permission, inspection still to come, or 'let us go' remain progress. Do not cherry-pick an affirmative fragment from a conditional paragraph.");
+                        if (objective.CompletionOutcomes.Contains("adopted"))
+                            b.AppendLine("For this outing, 'adopted' means the rabbit is now your companion after meeting its keeper and deciding. 'Declined' means the decision against adoption is final. Do not invent a purchase, coin transfer or inventory effect.");
                     }
                 }
             }
@@ -130,14 +281,13 @@ namespace ReignBetaServer
             }
         }
 
-        internal static bool NpcLivesOwnsRelationshipReward(NpcLivesState state, string hero, Dictionary<string, object> payload)
+        internal static bool NpcLivesOwnsRelationshipReward(NpcLivesState state, string hero, Dictionary<string, object> payload,
+            ReignDbConnection c = null, string player = "")
         {
             string storyId = ReadString(payload, "npcStoryId", "");
-            string location = ReadFirstString(payload, "locationId", "currentSettlementId", "settlementId");
-            return state.Stories.Any(s => s.HeroId == hero && s.PhaseIndex >= 0 && s.PhaseIndex < s.Definition.Phases.Count
-                && (s.Status == "invited" && s.Id == storyId
-                    || s.Status == "active" && (s.LocationId.Length == 0 || s.LocationId == location)
-                        && (s.Id == storyId || storyId.Length == 0 && s.Definition.Phases[s.PhaseIndex].LocationKind == "current")))
+            player = FirstNonEmpty(player, ReadFirstString(payload, "playerHeroStringId", "playerId"));
+            return SelectActiveNpcStory(state, hero, player, payload, c) != null
+                || state.Stories.Any(s => s.HeroId == hero && s.Status == "invited" && s.Id == storyId)
                 || state.Leaves.Any(l => l.HeroId == hero && l.Id == ReadString(payload, "npcLifeRequestId", "") && l.Status == "discussing");
         }
 
@@ -152,59 +302,108 @@ namespace ReignBetaServer
             return true;
         }
 
-        private static bool RepeatedNpcStoryContribution(ReignDbConnection c, NpcStoryInstance story,
-            string objective, string player, string sourceText)
+        private static string NpcStoryContributionKey(string speech) =>
+            DialogueService.PromptHash(string.Join(" ", Regex.Matches(speech.ToLowerInvariant(), @"[\p{L}\p{N}]+")
+                .Select(m => m.Value)));
+
+        private static string NpcStoryAcceptedSpeech(NpcStoryInstance story, string input, Dictionary<string, object> payload)
         {
-            string Normalize(string text) => System.Text.RegularExpressions.Regex.Replace(text.Trim(), @"\s+", " ");
-            string current = Normalize(sourceText);
-            foreach (string id in story.Evidence.Where(e => e.ObjectiveId == objective && e.Kind == "conversation")
-                .Select(e => e.SourceId).Distinct(StringComparer.Ordinal))
+            string speech = Regex.Replace(input, @"\*[^*]+\*", "");
+            speech = speech.Replace(NpcStoryConsentSentence(story), "", StringComparison.OrdinalIgnoreCase);
+            if (IsLegacyNpcStoryConsent(speech, story)) return "";
+            var context = ReadDictionary(payload, "structuredActionContext");
+            string declaration = ReadString(context, "playerDeclaration", "");
+            if (declaration.Length > 0 && ReadDictionary(context, "nativeReceipt") != null)
+                speech = speech.Replace(declaration, "", StringComparison.Ordinal);
+            var proposal = ReadDictionary(context, "proposal");
+            if (proposal != null)
             {
-                // Compare the immutable accepted contribution, not the excerpt
-                // selected by the writer. Choosing another quote cannot reroll it.
-                var original = CharactersStore.SelectConversationTurns7(c, TestDict("source", id, "player", player)).FirstOrDefault();
-                if (original != null && string.Equals(current, Normalize(ReadString(original, "text", "")), StringComparison.OrdinalIgnoreCase)) return true;
+                // The signed display terms supply exact generated text. Stripping
+                // a proposal never grants any action or rewrites the transcript.
+                var agreement = Json.Deserialize<ActionAgreement>(Json.Serialize(proposal));
+                if (agreement?.Clauses != null && agreement.Clauses.All(x => x != null && x.Arguments != null && x.DisplayText != null)
+                    && agreement.TermsHash() == ReadString(context, "termsHash", ""))
+                {
+                    foreach (var clause in agreement.Clauses)
+                    {
+                        string sentence = clause.DisplayText.Trim().TrimEnd('.');
+                        if (sentence.Length > 0) speech = speech.Replace(sentence, "", StringComparison.Ordinal);
+                    }
+                }
+            }
+            return speech.Trim();
+        }
+
+        private static bool RepeatedNpcStoryContribution(ReignDbConnection c, NpcStoryInstance story,
+            string objective, string player, string speech)
+        {
+            string current = NpcStoryContributionKey(speech);
+            foreach (var evidence in story.Evidence.Where(e => e.ObjectiveId == objective && e.Kind == "conversation"))
+            {
+                if (evidence.ContributionKey.Length > 0)
+                {
+                    if (evidence.ContributionKey == current) return true;
+                    continue;
+                }
+                var original = CharactersStore.SelectConversationTurns7(c, TestDict("source", evidence.SourceId, "player", player)).FirstOrDefault();
+                if (original != null && NpcStoryContributionKey(NpcStoryAcceptedSpeech(story,
+                    ReadString(original, "text", ""), TestDict())) == current) return true;
             }
             return false;
         }
 
-        private static bool NpcStoryResolutionMatches(string reply, string quote)
+        private static bool NpcStoryResolutionMatches(string reply, string quote) =>
+            NpcStoryResolutionStatement(reply, quote).Length > 0;
+
+        private static string NpcStoryResolutionStatement(string reply, string quote)
         {
             if (string.IsNullOrWhiteSpace(reply) || quote.Length < 12 || quote.Length > 2000
-                || !System.Text.RegularExpressions.Regex.Split(reply.Trim(), @"\r?\n\s*\r?\n").Any(paragraph => paragraph.Trim() == quote)) return false;
-            // A complete paragraph prevents extracting "yes" from "if it passes, then yes".
-            // These words never initiate actions; they only reject uncertain completion evidence.
-            return !System.Text.RegularExpressions.Regex.IsMatch(quote,
-                @"\b(if|unless|would|might|could|perhaps|maybe|will|shall|before|once)\b|\b(let us|let's|need to|going to|want to|plan to)\b",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                || !Regex.Split(reply.Trim(), @"\r?\n\s*\r?\n").Any(paragraph => paragraph.Trim() == quote)) return "";
+            string spoken = Regex.Replace(quote, @"\*[^*]+\*", "").Trim();
+            var sentences = Regex.Split(spoken, @"(?<=[.!?])\s+").Select(x => x.Trim()).ToArray();
+            if (sentences.Skip(1).Any(sentence => Regex.IsMatch(sentence,
+                @"^(?:(?:but|and)\s+)?(?:unless|only if|provided that|on condition that)\b", RegexOptions.IgnoreCase))) return "";
+            foreach (string sentence in sentences)
+            {
+                // Keep the same full-paragraph provenance. An early conditional
+                // invalidates a dependent affirmative sentence in that paragraph.
+                if (Regex.IsMatch(sentence, @"\b(if|unless|provided that|on condition that)\b", RegexOptions.IgnoreCase))
+                    return "";
+                foreach (string clause in Regex.Split(sentence, @";\s*|,\s*(?=(?:and|but|though)\b)", RegexOptions.IgnoreCase))
+                {
+                    string statement = clause.Trim();
+                    if (statement.Length < 12 || statement.EndsWith("?", StringComparison.Ordinal)
+                        || Regex.IsMatch(statement, @"\b(not yet|still ahead|still deciding|we haven['’]t decided|I haven['’]t decided|I have not decided)\b",
+                            RegexOptions.IgnoreCase)) continue;
+                    var settled = Regex.Match(statement, @"\b(decided|settled|chosen|adopted|declined|finished|agreed|completed|resolved)\b"
+                        + @"|\bI (choose|accept|decline)\b", RegexOptions.IgnoreCase);
+                    if (settled.Success && !Regex.IsMatch(statement.Substring(0, settled.Index),
+                        @"\b(if|unless|would|might|could|will|shall|may|once|before|to|almost|considering|not|never)\b|n['’]t\b",
+                        RegexOptions.IgnoreCase))
+                        return statement;
+                }
+            }
+            return "";
         }
 
-        private static void AcceptNpcStoryAssessment(ReignDbConnection c, NpcLivesState state, DialogueService.AcceptedConversationUnit unit, List<Dictionary<string, object>> sources)
+        private static void AcceptNpcStoryAssessment(ReignDbConnection c, NpcLivesState state,
+            DialogueService.AcceptedConversationUnit unit, List<Dictionary<string, object>> sources)
         {
-            string current = ReadFirstString(unit.Payload, "locationId", "currentSettlementId", "settlementId");
+            string place = ReadFirstString(unit.Payload, "locationId", "currentSettlementId", "settlementId");
             var playerSources = sources.Where(r => ReadString(r, "speaker_id", "") == unit.Player && ReadString(r, "role", "") == "player").ToList();
-            var accepted = new HashSet<string>(playerSources.Select(r => ReadString(r, "turn_id", "")), StringComparer.Ordinal);
-            foreach (var row in ReadDictionaryList(unit.Parsed, "npcStoryAssessments").Take(8))
+            var accepted = playerSources.Select(r => ReadString(r, "turn_id", "")).ToHashSet(StringComparer.Ordinal);
+            var story = SelectActiveNpcStory(state, unit.Hero, unit.Player, unit.Payload, c);
+            if (story != null && !unit.GroupConversation && !unit.PrivateWhisper)
             {
-                var story = state.Stories.FirstOrDefault(s => s.Id == ReadString(row, "storyId", "") && s.HeroId == unit.Hero && s.Status == "active");
-                if (story == null || story.PhaseIndex >= story.Definition.Phases.Count || story.LocationId.Length > 0 && story.LocationId != current) continue;
-                if (story.Definition.Phases[story.PhaseIndex].LocationKind != "current" && ReadString(unit.Payload, "npcStoryId", "") != story.Id) continue;
-                var objective = story.Definition.Phases[story.PhaseIndex].Objectives.FirstOrDefault(o => o.Id == ReadString(row, "objectiveId", "") && !o.Native);
-                string quote = ReadString(row, "evidenceQuote", "").Trim();
-                string outcome = ReadString(row, "outcome", ""), resolution = ReadString(row, "resolutionQuote", "").Trim();
-                bool resolved = objective != null && objective.CompletionOutcomes.Contains(outcome) && NpcStoryResolutionMatches(unit.Reply, resolution);
-                // A malformed completion quote cannot erase otherwise valid
-                // participation. Keep the exact accepted player source as progress;
-                // a verified full conclusion is still required before completion.
-                bool participation = objective != null && (outcome == "progress" || objective.CompletionOutcomes.Contains(outcome));
-                if (objective == null || quote.Length < 6 || !participation) continue;
-                var source = playerSources.FirstOrDefault(r => ReadString(r, "text", "").IndexOf(quote, StringComparison.Ordinal) >= 0);
-                if (source == null || RepeatedNpcStoryContribution(c, story, objective.Id, unit.Player, ReadString(source, "text", ""))) continue;
-                story.AcceptEvidence(new NpcStoryEvidence { ObjectiveId = objective.Id, HeroId = unit.Hero,
-                    SourceId = ReadString(source, "turn_id", ""), Quote = quote, LocationId = current,
-                    Outcome = resolved ? outcome : "", ResolutionQuote = resolved ? resolution : "" },
-                    ReadInt(row, "revision", -1), accepted, false, resolved);
-                state.Advance(story, ReadDouble(unit.Payload, "worldDay", 0), SettingsService.ReadNpcLivesOptions());
+                string session = NpcStorySceneSessionId(story, story.Revision);
+                var replySource = sources.LastOrDefault(r => ReadString(r, "speaker_id", "") == unit.Hero && ReadString(r, "role", "") == "npc"
+                    && ReadString(r, "session_id", "") == session && ReadString(r, "status", "") == "active"
+                    && ExactNpcStoryAudience(DialogueService.TextListFromJson(ReadString(r, "participants_json", "[]")), unit.Hero, unit.Player));
+                if (replySource != null)
+                {
+                    PopulateNpcStoryJournal(c, state, story, unit.Player);
+                    ApplyNpcStoryParticipation(c, state, story, unit, replySource, playerSources, accepted, place);
+                }
             }
             var assessment = ReadDictionary(unit.Parsed, "npcLeaveAssessment");
             if (assessment != null)
@@ -225,6 +424,40 @@ namespace ReignBetaServer
                 }
             }
             ApplyNpcLifeAffinity(c, state, unit.Player, ReadDouble(unit.Payload, "worldDay", 0));
+        }
+
+        private static void ApplyNpcStoryParticipation(ReignDbConnection c, NpcLivesState state, NpcStoryInstance story,
+            DialogueService.AcceptedConversationUnit unit, Dictionary<string, object> replySource,
+            List<Dictionary<string, object>> playerSources, HashSet<string> accepted, string place)
+        {
+            int revision = story.Revision;
+            var phase = story.Definition.Phases[story.PhaseIndex];
+            foreach (var row in ReadDictionaryList(unit.Parsed, "npcStoryAssessments").Take(8))
+            {
+                if (ReadString(row, "storyId", "") != story.Id || ReadInt(row, "revision", -1) != revision) continue;
+                var objective = phase.Objectives.FirstOrDefault(o => o.Id == ReadString(row, "objectiveId", "") && !o.Native);
+                string quote = ReadString(row, "evidenceQuote", "").Trim();
+                string outcome = ReadString(row, "outcome", ""), resolution = ReadString(row, "resolutionQuote", "").Trim();
+                if (objective == null || quote.Length < 6 || !Regex.IsMatch(quote, @"\p{L}")
+                    || outcome != "progress" && !objective.CompletionOutcomes.Contains(outcome)) continue;
+                string statement = objective.CompletionOutcomes.Contains(outcome)
+                    ? NpcStoryResolutionStatement(ReadString(replySource, "text", ""), resolution) : "";
+                foreach (var source in playerSources)
+                {
+                    if (ReadString(source, "session_id", "") != NpcStorySceneSessionId(story, revision)) continue;
+                    string speech = NpcStoryAcceptedSpeech(story, ReadString(source, "text", ""), unit.Payload);
+                    if (speech.IndexOf(quote, StringComparison.Ordinal) < 0
+                        || RepeatedNpcStoryContribution(c, story, objective.Id, unit.Player, speech)) continue;
+                    bool resolved = statement.Length > 0;
+                    story.AcceptEvidence(new NpcStoryEvidence { ObjectiveId = objective.Id, HeroId = unit.Hero,
+                        SourceId = ReadString(source, "turn_id", ""), ReplySourceId = ReadString(replySource, "turn_id", ""),
+                        ContributionKey = NpcStoryContributionKey(speech), Quote = quote, LocationId = place,
+                        Outcome = resolved ? outcome : "", ResolutionQuote = resolved ? resolution : "", ResolutionStatement = statement },
+                        revision, accepted, false, resolved);
+                    break;
+                }
+                if (state.Advance(story, ReadDouble(unit.Payload, "worldDay", 0), SettingsService.ReadNpcLivesOptions())) break;
+            }
         }
 
         private static void NpcLivesDecision(ReignDbConnection c, NpcLivesState state, Dictionary<string, object> p,
@@ -248,6 +481,8 @@ namespace ReignBetaServer
                 {
                     if (ReadString(p, "agreementHash", "").Length == 0) throw new InvalidOperationException("Accept the explicit story action offer.");
                     story.Status = "active";
+                    story.Accepted = true;
+                    PopulateNpcStoryJournal(c, state, story, player);
                 }
                 else if (choice == "decline")
                 {

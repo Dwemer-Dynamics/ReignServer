@@ -82,6 +82,7 @@ namespace ReignBeta.Shared.Characters
         public string Title { get; set; } = "";
         public string Prompt { get; set; } = "";
         public string OpeningText { get; set; } = "You join {npc} for a quiet personal moment.";
+        public string ArrivalSpeech { get; set; } = "";
         public int MinimumAffinity { get; set; }
         public string LocationKind { get; set; } = "current";
         public bool RequiresCoast { get; set; }
@@ -117,6 +118,18 @@ namespace ReignBeta.Shared.Characters
         public string Quote { get; set; } = "";
         public string ResolutionQuote { get; set; } = "";
         public int Progress { get; set; } = 1;
+        public string ReplySourceId { get; set; } = "";
+        public string ContributionKey { get; set; } = "";
+        public string ResolutionStatement { get; set; } = "";
+    }
+    public sealed class NpcStoryChapterRecap
+    {
+        public string PhaseId { get; set; } = "";
+        public int Revision { get; set; }
+        public string Text { get; set; } = "";
+        public string Outcome { get; set; } = "";
+        public List<string> SourceIds { get; set; } = new List<string>();
+        public double WorldDay { get; set; }
     }
     public sealed class NpcStoryInstance
     {
@@ -138,6 +151,43 @@ namespace ReignBeta.Shared.Characters
         public double? CompletedDay { get; set; }
         public List<NpcStoryEvidence> Evidence { get; set; } = new List<NpcStoryEvidence>();
         public List<string> CompletedPhaseIds { get; set; } = new List<string>();
+        public bool Accepted { get; set; }
+        public string EntryRecap { get; set; } = "";
+        public List<NpcStoryChapterRecap> ChapterRecaps { get; set; } = new List<NpcStoryChapterRecap>();
+
+        public string EntrySummary => EntryRecap.Length > 0 ? EntryRecap
+            : "You agreed to share this personal experience: " + Definition.Title + ".";
+
+        public NpcStoryChapterRecap BuildChapterRecap(NpcStoryPhase phase, int revision, double day)
+        {
+            var evidence = Evidence.Where(e => phase.Objectives.Any(o => o.Id == e.ObjectiveId)).ToList();
+            var resolution = evidence.LastOrDefault(e => e.Kind == "conversation" && e.ResolutionQuote.Length > 0);
+            var native = evidence.LastOrDefault(e => e.Kind == "native" && e.Outcome.Length > 0);
+            string outcome = resolution?.Outcome ?? native?.Outcome ?? "";
+            string text = "You completed " + phase.Title + " together.";
+            if (resolution != null)
+            {
+                string words = resolution.ResolutionStatement.Length > 0 ? resolution.ResolutionStatement : resolution.ResolutionQuote;
+                if (words.Length <= 650) text = "“" + words + "”";
+            }
+            else if (native != null)
+            {
+                string kind = phase.Objectives.First(o => o.Id == native.ObjectiveId).Kind;
+                if (kind == "duel" && outcome == "won") text = "You won the practice duel and completed this chapter together.";
+                else if (kind == "duel" && outcome == "lost") text = "Your companion won the practice duel and you completed this chapter together.";
+                else if (outcome == "rescued" && Bindings.TryGetValue("heroName", out var name))
+                    text = "You and your companion helped free " + name + ".";
+                else if (outcome == "recovered" && Bindings.TryGetValue("itemName", out var item))
+                    text = "You and your companion recovered " + item + ".";
+                else if (kind == "hideout" && outcome == "won")
+                    text = "You and your companion cleared the hideout together.";
+            }
+            return new NpcStoryChapterRecap {
+                PhaseId = phase.Id, Revision = revision, Text = text, Outcome = outcome, WorldDay = day,
+                SourceIds = evidence.SelectMany(e => new[] { e.SourceId, e.ReplySourceId })
+                    .Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToList()
+            };
+        }
         public bool AcceptEvidence(NpcStoryEvidence evidence, int revision, ISet<string> acceptedSources, bool nativeReceiptVerified, bool narrativeResolutionVerified = false)
         {
             if (Status != "active" || revision != Revision || PhaseIndex >= Definition.Phases.Count || evidence.HeroId != HeroId || string.IsNullOrWhiteSpace(evidence.SourceId)) return false;
@@ -347,6 +397,9 @@ namespace ReignBeta.Shared.Characters
             var phase = story.Definition.Phases[story.PhaseIndex];
             if (story.CompletedPhaseIds.Contains(phase.Id)) return false;
             story.CompletedPhaseIds.Add(phase.Id);
+            story.Accepted = true;
+            var recap = story.BuildChapterRecap(phase, story.Revision, day);
+            story.ChapterRecaps.Add(recap);
             foreach (var award in new[] { new NpcLifeEffect { Kind = "skill_xp", Amount = phase.Xp, Skill = phase.Skill }, new NpcLifeEffect { Kind = "affinity", Amount = phase.Affinity } })
             {
                 award.Id = story.Id + ":" + phase.Id + ":" + award.Kind; award.HeroId = story.HeroId; award.StoryId = story.Id;
@@ -365,7 +418,9 @@ namespace ReignBeta.Shared.Characters
                 else if (phase.Objectives.Any(o => o.Kind == "duel"))
                     memory = "You and the player completed a practice duel for " + phase.Title + ". The verified player outcome was "
                         + (story.Evidence.LastOrDefault(e => e.Kind == "native" && e.Outcome.Length > 0)?.Outcome ?? "participation") + ".";
-                character.Facts.Add(new NpcLifeFact { Id = memoryId, Kind = "experience", Text = memory, SourceId = story.Id });
+                if (recap.Outcome.Length > 0 && recap.Text.StartsWith("“", StringComparison.Ordinal))
+                    memory += " Your accepted conclusion was: " + recap.Text;
+                character.Facts.Add(new NpcLifeFact { Id = memoryId, Kind = "experience", Text = memory, SourceId = story.Id, Private = true });
             }
             if (story.Definition.RelatedMajorId.Length > 0 && !character.Facts.Any(f => f.Id == story.Id + ":shared_experience"))
                 character.Facts.Add(new NpcLifeFact { Id = story.Id + ":shared_experience", SourceId = story.Id, Kind = "experience",

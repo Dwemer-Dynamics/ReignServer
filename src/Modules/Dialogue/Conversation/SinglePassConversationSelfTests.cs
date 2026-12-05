@@ -29,29 +29,21 @@ namespace ReignBetaServer
                 string final = speech;
                 parsed["repairStatus"] = TestDict("allChecksCleared", false);
                 Check(mode + "_no_late_semantic_veto", FinalizeConversationGrounding(payload, "npc", parsed, ref final) && final == speech);
-                string envelopeBeforeLimit = Json.Serialize(parsed);
+                string envelopeBeforeDelivery = Json.Serialize(parsed);
                 const string prefix = "The tavern\n\n";
                 const string suffix = "\n\n" + ConversationResponseService.DialogueActionFailureNotice;
                 final = prefix + speech + suffix;
-                Check(mode + "_npc_reply_limit_keeps_machine_fields_and_delivery_hash",
-                    FinalizeConversationGrounding(payload, "npc", parsed, ref final, configuredLimit, prefix)
-                    && final == prefix + "I'll put it to each of them." + suffix && Json.Serialize(parsed) == envelopeBeforeLimit
+                Check(mode + "_npc_reply_target_keeps_full_reply_and_delivery_hash",
+                    speech.Length > configuredLimit && FinalizeConversationGrounding(payload, "npc", parsed, ref final)
+                    && final == prefix + speech + suffix && Json.Serialize(parsed) == envelopeBeforeDelivery
                     && ReadString(ReadDictionary(payload, "conversationGrounding"), "replyHash", "") == ConversationExactTextHash(final));
                 Check(mode + "_clone_keeps_server_policy", IsSinglePassConversation(CloneDictionary(payload)));
                 Check(mode + "_no_time_charge", IntoxicationWorldHour(payload) == 486d && ReadDouble(payload, "worldDay", 0) == 20.25d);
             }
-            Check("npc_reply_limit_preserves_sentence_and_closing_quote",
-                LimitPublishedConversationReply("“Ask Dr. Arun first.” Then bring the horse.", 24) == "“Ask Dr. Arun first.”");
-            Check("npc_reply_limit_preserves_word_and_grapheme_boundaries",
-                LimitPublishedConversationReply("I will go together with you", 12) == "I will go…"
-                && LimitPublishedConversationReply("👩🏽‍🚒 rides soon.", 1) == "👩🏽‍🚒"
-                && LimitPublishedConversationReply("待って。あとで話そう。", 5) == "待って。");
-            Check("npc_reply_limit_does_not_change_silence_or_diagnostics",
-                LimitPublishedConversationReply("", 12) == ""
-                && LimitPublishedConversationReply(ConversationResponseService.DialogueActionFailureNotice, 12)
-                    == ConversationResponseService.DialogueActionFailureNotice);
-            Check("npc_reply_limit_zero_leaves_prompt_unchanged",
-                ConversationReplyLengthInstruction(0) == "" && ConversationReplyLengthInstruction(configuredLimit).Contains("33 characters", StringComparison.Ordinal));
+            Check("npc_reply_target_appears_in_the_prompt",
+                ConversationReplyLengthInstruction(0) == ""
+                && ConversationReplyLengthInstruction(configuredLimit).Contains("33 characters", StringComparison.Ordinal)
+                && ConversationReplyLengthInstruction(1000, partyPlayerExchange: true).Contains("1000 characters", StringComparison.Ordinal));
             var forged = TestDict("conversationDeliveryPolicy", "single_pass", "singlePass", true);
             Check("serialized_flags_have_no_authority", !IsSinglePassConversation(forged));
             var transport = TestDict("ok", false, "content", Json.Serialize(TestDict("reply", speech)), "error", "connection failed");
@@ -87,9 +79,9 @@ namespace ReignBetaServer
             CaptureStructuredActionDecision(actionPayload, actionParsed);
             string actionSpeech = speech;
             var actionDecision = ReadDictionary(actionParsed, "structuredActionDecision");
-            Check("npc_reply_limit_does_not_change_structured_action_decision",
-                FinalizeConversationGrounding(actionPayload, "npc", actionParsed, ref actionSpeech, configuredLimit)
-                && actionSpeech.Length <= configuredLimit
+            Check("npc_reply_target_keeps_speech_and_structured_action_decision",
+                FinalizeConversationGrounding(actionPayload, "npc", actionParsed, ref actionSpeech)
+                && actionSpeech == speech
                 && ReferenceEquals(actionDecision, ReadDictionary(actionParsed, "structuredActionDecision")));
             Check("invalid_consent_does_not_hide_speech_or_authorize_action", ReadBool(actionResult, "ok", false)
                 && ReadString(actionParsed, "reply", "") == speech

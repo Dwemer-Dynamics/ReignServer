@@ -31,8 +31,12 @@ namespace ReignBetaServer
             var pair = CharactersStore.SelectRelationshipPairChemistry4(c, TestDict("pair", RelationshipsService.AmbientPairKey(hero, player))).FirstOrDefault();
             return pair == null ? native : ReputationService.EffectiveDirectionalAffinity(pair, ReadString(pair, "hero_a_id", "") == hero, native);
         }
-        private static Dictionary<string, object> NpcLivesSnapshot(ReignDbConnection c, NpcLivesState state, string invitation = "") =>
-            TestDict("ok", true, "generation", NpcLivesGeneration(c), "state", state, "invitationId", invitation);
+        private static Dictionary<string, object> NpcLivesSnapshot(ReignDbConnection c, NpcLivesState state, string player, string invitation = "")
+        {
+            foreach (var story in state.Stories)
+                PopulateNpcStoryJournal(c, state, story, player);
+            return TestDict("ok", true, "generation", NpcLivesGeneration(c), "state", state, "invitationId", invitation);
+        }
 
         internal static Dictionary<string, object> NpcLivesApi(string operation, Dictionary<string, object> p)
         {
@@ -47,7 +51,7 @@ namespace ReignBetaServer
             using var c = ReignDatabase.OpenCampaignConnection(campaign);
             var state = ReadNpcLives(c, campaign, timeline);
             string generation = NpcLivesGeneration(c);
-            if (operation == "state") return NpcLivesSnapshot(c, state);
+            if (operation == "state") return NpcLivesSnapshot(c, state, player);
             if (operation == "history")
             {
                 string storyId = ReadString(p, "npcStoryId", "");
@@ -61,6 +65,8 @@ namespace ReignBetaServer
             }
             if (ReadString(p, "generation", "") != generation)
                 return TestDict("ok", false, "status", "stale_generation", "error", "The campaign was restored. Refresh NPC Lives before continuing.");
+            if (operation == "scene-open")
+                return OpenNpcStoryScene(c, state, p, player, generation, day);
             var options = SettingsService.ReadNpcLivesOptions();
             using var transaction = c.BeginTransaction();
             string invitation = ""; Dictionary<string, object> inputReceipt = null;
@@ -117,7 +123,7 @@ namespace ReignBetaServer
                 default: return TestDict("ok", false, "error", "Unknown NPC Lives operation.");
             }
             WriteNpcLives(c, state); transaction.Commit();
-            var snapshot = NpcLivesSnapshot(c, state, invitation);
+            var snapshot = NpcLivesSnapshot(c, state, player, invitation);
             if (inputReceipt != null) snapshot["inputReceipt"] = inputReceipt;
             return snapshot;
             }

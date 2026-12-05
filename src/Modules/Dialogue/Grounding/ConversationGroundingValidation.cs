@@ -339,13 +339,10 @@ namespace ReignBetaServer
         }
 
         internal static bool FinalizeConversationGrounding(Dictionary<string, object> payload, string observer,
-            Dictionary<string, object> parsed, ref string reply, int replyCharacterLimit = 0, string displayPrefix = "")
+            Dictionary<string, object> parsed, ref string reply)
         {
             if (IsSinglePassConversation(payload))
             {
-                // The optional length cap affects delivery only. Consent is
-                // checked independently by CaptureStructuredActionDecision.
-                reply = LimitPublishedConversationReply(reply, replyCharacterLimit, displayPrefix);
                 payload["conversationGrounding"] = TestDict("schema", "reign-conversation-grounding-v1",
                     "status", "single_pass", "replyHash", ConversationExactTextHash(reply),
                     "semanticCoverage", "not_run", "additionalProviderCalls", 0);
@@ -376,9 +373,8 @@ namespace ReignBetaServer
                 payload["validatedStructuredActionDecision"] = noDecision;
                 reply = ReadString(parsed, "reply", reply);
                 payload["conversationGroundingFailed"] = true;
+                ReadDictionary(payload, "conversationGrounding")["replyHash"] = ConversationExactTextHash(reply);
             }
-            if (ok) reply = LimitPublishedConversationReply(reply, replyCharacterLimit, displayPrefix);
-            ReadDictionary(payload, "conversationGrounding")["replyHash"] = ConversationExactTextHash(reply);
             return ok;
         }
     }

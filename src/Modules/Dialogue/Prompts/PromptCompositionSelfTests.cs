@@ -242,11 +242,17 @@ namespace ReignBetaServer
                         new List<Dictionary<string, object>>(), new List<Dictionary<string, object>>(),
                         mode, out string text, out var diagnostics);
                     var drinkBudget = ReadDictionary(diagnostics, "drinkPromptBudget");
+                    var last = messages.LastOrDefault();
+                    var latestPlayer = mode == "party_chat" ? messages.SkipLast(1).LastOrDefault() : last;
+                    bool responseOrdering = ReadString(latestPlayer, "role", "") == "user"
+                        && ReadString(latestPlayer, "content", "").EndsWith("What do you mean? I do not understand.", StringComparison.Ordinal)
+                        && (mode != "party_chat" || (ReadString(last, "role", "") == "system"
+                            && ReadString(last, "content", "") == PartyExchangeResponseRules));
                     add("production_envelope_" + id + "_" + mode + (structured ? "_structured" : ""), messages.Count >= 7
                         && ReadString(messages[1], "content", "").Contains(DrinkingOutputContract)
                         && ReadString(messages[1], "role", "") == "system"
                         && messages.Any(m => ReadString(m, "role", "") == "assistant" && ReadString(m, "content", "").Contains("NPC_HISTORY_SENTINEL"))
-                        && ReadString(messages.Last(), "content", "").EndsWith("What do you mean? I do not understand.", StringComparison.Ordinal)
+                        && responseOrdering
                         && ReadInt(ReadDictionary(diagnostics, "conversationMessageStructure"), "referenceHistoryRecords", -1) == 0
                         && ReadInt(drinkBudget, "inputTokenBudget", 0) == ConversationDrinkInputTokenBudget
                         && ReadInt(drinkBudget, "inputTokenEstimate", int.MaxValue) <= ConversationDrinkInputTokenBudget
