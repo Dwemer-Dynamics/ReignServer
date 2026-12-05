@@ -149,6 +149,20 @@ namespace ReignBetaServer
                 Check("codex_adapter_keeps_explicit_roles_" + route, LlmProviderService.BuildCodexPrompt(envelope.Messages).Replace("\r\n", "\n").Contains("--- ASSISTANT ---\nHISTORICAL RESPONDING NPC TURN"));
             }
             const string stockBeatInstruction = "Answer the latest player message directly. Earlier lines provide continuity but are not the current question.";
+            string eventPrefix = BuildDialogueGlobalPrefix(true, true, new(), structuredActions: true);
+            string partyPrefix = BuildDialogueGlobalPrefix(true, true, new(), structuredActions: true, partyPlayerExchange: true);
+            Check("party_presence_allows_silence_and_optional_gestures",
+                partyPrefix.Contains("Simple acknowledgments can be brief or quiet", StringComparison.Ordinal)
+                && partyPrefix.Contains("react to the last visible action and advance your own part", StringComparison.Ordinal)
+                && partyPrefix.Contains("only for a new visible action of your own", StringComparison.Ordinal)
+                && !partyPrefix.Contains("physically present and speaking now", StringComparison.Ordinal)
+                && partyPrefix.Length < eventPrefix.Length
+                && eventPrefix.Contains("physically present and speaking now", StringComparison.Ordinal));
+            Check("party_reply_cap_allows_brief_agreement_and_retains_terms",
+                ConversationReplyLengthInstruction(1600, true).Contains("1600 characters", StringComparison.Ordinal)
+                && ConversationReplyLengthInstruction(1600, true).Contains("one short spoken sentence", StringComparison.Ordinal)
+                && ConversationReplyLengthInstruction(1600, true).Contains("visible speech and action", StringComparison.Ordinal)
+                && ConversationReplyLengthInstruction(0, true) == "");
             var partyExchange = TestDict("mode", "party_chat", "conversationSessionId", "session", "sceneTurnId", "current");
             var partyReplies = new[] {
                 Line("peer1", "npc", "other_a", "Ulagara", "Ready at dawn. Keep an eye on the bridge.", "current"),
@@ -170,7 +184,14 @@ namespace ReignBetaServer
                     TestDict("promptEnvelope", envelope.Diagnostics), envelope.Messages, "fixture-model"));
                 string beforeWire = Wire(before), afterWire = Wire(after);
                 var serializedMessages = ReadDictionaryList(TryParseJsonObject(afterWire), "messages");
-                var ending = serializedMessages.TakeLast(previousSpeakers + 1).Select(m => ReadString(m, "content", "")).ToList();
+                var ending = serializedMessages.SkipLast(1).TakeLast(previousSpeakers + 1).Select(m => ReadString(m, "content", "")).ToList();
+                Check("party_response_policy_follows_the_complete_exchange_" + previousSpeakers,
+                    ReadString(serializedMessages.Last(), "role", "") == "system"
+                    && ReadString(serializedMessages.Last(), "content", "") == PartyExchangeResponseRules
+                    && serializedMessages.Count(m => ReadString(m, "content", "") == PartyExchangeResponseRules) == 1
+                    && PartyExchangeResponseRules.Contains("When the player watches or leaves the action to you", StringComparison.Ordinal)
+                    && PartyExchangeResponseRules.Contains("For simple praise, thanks, or farewells", StringComparison.Ordinal)
+                    && serializedMessages.Count(m => ReadString(m, "content", "").StartsWith("NPC ALREADY RESPONDED ", StringComparison.Ordinal)) == previousSpeakers);
                 Check("party_order_and_single_player_input_" + previousSpeakers,
                     ending[0].StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
                     && ending[0].EndsWith("\n" + partyInput, StringComparison.Ordinal)
@@ -190,6 +211,22 @@ namespace ReignBetaServer
                     repair != null && carriedExchanges.Count == GroupContinuityTranscriptLines(rows).Count
                     && repair.TakeLast(previousSpeakers + 1).Select(m => ReadString(m, "content", "")).SequenceEqual(ending));
             }
+            var waitExchange = new Dictionary<string, object>(partyExchange) { ["partyChatWait"] = true };
+            const string departure = "*I step outside the tent, staying by the flap.*";
+            var unseenPrivateLine = Line("private_wait_fixture", "npc", "other_a", "Ulagara", "PRIVATE_WAIT_CANARY", "current");
+            unseenPrivateLine["audienceHeroStringId"] = "other_b";
+            var waitRows = ProjectConversationLinesForObserver(lines
+                .Append(Line("departure", "player", "player", "Player", departure, "previous"))
+                .Concat(partyReplies.Take(1)).Append(unseenPrivateLine).ToList(), "npc", eventPayload);
+            var waitEnvelope = Build(waitRows, true, "", revisedPartyTemplate, partyExchange: waitExchange);
+            Check("party_wait_has_a_system_cue_no_new_player_message_and_ordered_peer_reply",
+                LatestPlayerMessageIndex(waitEnvelope.Messages) == -1
+                && ReadString(waitEnvelope.Messages[^1], "content", "") == PartyChatWaitRules
+                && ReadString(waitEnvelope.Messages[^1], "role", "") == "system"
+                && ReadString(waitEnvelope.Messages[^2], "content", "").StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal)
+                && Content(waitEnvelope).Contains(departure, StringComparison.Ordinal)
+                && !Content(waitEnvelope).Contains("PRIVATE_WAIT_CANARY", StringComparison.Ordinal)
+                && ConversationStructureMatches(waitEnvelope.Diagnostics, waitEnvelope.Messages));
             var verbatimEarlier = Line("previous_question", "player", "player", "Player", partyInput, "previous");
             var repeatedRequest = new Dictionary<string, object>(partyExchange)
             {
@@ -212,7 +249,7 @@ namespace ReignBetaServer
             Check("party_event_id_alone_cannot_remove_player_history", BuildPartyChatPromptTranscript(repeatedRequest, partyInput).Count == 1);
             var unmatched = Build(lines.Concat(partyReplies).ToList(), true, partyInput, revisedPartyTemplate,
                 partyExchange: TestDict("conversationSessionId", "other_session", "sceneTurnId", "current"));
-            Check("party_foreign_session_stays_historical", ReadString(unmatched.Messages.Last(), "content", "").StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
+            Check("party_foreign_session_stays_historical", ReadString(unmatched.Messages[^2], "content", "").StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)
                 && unmatched.Messages.All(m => !ReadString(m, "content", "").StartsWith(CurrentNpcContributionPrefix, StringComparison.Ordinal)));
             var others = lines.Concat(new[] { Line("other", "npc", "town_npc", "Ingeiyna", "OTHER_NPC_SENTINEL", "four"),
                 Line("unknown", "npc", "", "Ingeiyna", "UNKNOWN_ID_SENTINEL", "five") }).ToList();

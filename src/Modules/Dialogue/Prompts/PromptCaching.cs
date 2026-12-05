@@ -793,12 +793,13 @@ namespace ReignBetaServer
             string variant = nobleStatus == true ? "noble" : nobleStatus == false ? "commoner" : "unknown";
             string ambassadorRoleBlock = CourtService.BuildAmbassadorRolePrompt(campaignId, heroId, heroName, eventPayload);
             var composition = new Dictionary<string, object>();
-            string globalPrefix = BuildDialogueGlobalPrefix(true, NativeNoblePromptApplicability(profile), actionCatalog, ambassadorRoleBlock, UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload));
+            bool partyPlayerExchange = IsPartyChatPlayerExchange(eventPayload);
+            string globalPrefix = BuildDialogueGlobalPrefix(true, NativeNoblePromptApplicability(profile), actionCatalog, ambassadorRoleBlock,
+                UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange);
             CaptureRequiredPromptEvidence(eventPayload, "canonicalTranscript", canonicalTranscript);
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, eventPayload, state, contextPullText,
                 eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true);
             var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event");
-            bool partyPlayerExchange = IsPartyChatPlayerExchange(eventPayload);
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "event_live_turn_template.txt", "eventHistoryText", values,
                 conversationScenePrompt, roleAttribution,
@@ -826,7 +827,7 @@ namespace ReignBetaServer
             if (!string.IsNullOrWhiteSpace(naturalnessPrompt)) liveTurn += "\n\n" + naturalnessPrompt;
             string culturalVoiceReminder = CulturalVoiceTurnReminder(profile, false);
             if (!string.IsNullOrWhiteSpace(culturalVoiceReminder)) liveTurn += "\n\n" + culturalVoiceReminder;
-            liveTurn += ConversationReplyLengthInstruction(replyCharacterLimit);
+            liveTurn += ConversationReplyLengthInstruction(replyCharacterLimit, partyPlayerExchange);
             budgeted.Structure.MarkedLiveTurn = liveTurn;
             PromptEnvelope envelope = CreatePromptEnvelope("social_event", variant, globalPrefix, characterPrefix, budgeted.Structure.WithoutMarkers(liveTurn));
             CharactersService.AttachNpcPurposePrompt(envelope, eventPayload, heroId);
