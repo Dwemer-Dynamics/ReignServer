@@ -480,8 +480,7 @@ namespace ReignBetaServer
             // NPC Lives owns the eventual generation/session-checked publication.
             // Return only grounded prose; no player turn or ordinary side effects.
             if (CharactersService.IsNpcLifeApproach(payload))
-                return CharactersService.BuildNpcApproachDraft(payload, llm, parsed, reply, motiveDecision, identityView, priorLines, heroId, heroName, playerName,
-                    replyCharacterLimit);
+                return CharactersService.BuildNpcApproachDraft(payload, llm, parsed, reply, motiveDecision, identityView, priorLines, heroId, heroName, playerName);
             // A bounded leave reply replaces its whole draft. Do this before
             // deriving memory/state/action caches, not only at final grounding.
             if (!governmentCertificationMemoryIsolation && !agencyVisibleFailure)
@@ -712,8 +711,7 @@ namespace ReignBetaServer
             }
             reply = WorldSimulationService.FinalizeDialogueActionOutcome(reply, payload, hero, queuedDialogueActions, dialogueActionErrors);
             reply = DialogueService.RenderGroundedSceneHeading(payload, heroId, parsed, reply, out string displayPrefix);
-            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply,
-                    replyCharacterLimit, displayPrefix))
+            if (!DialogueService.FinalizeConversationGrounding(payload, heroId, parsed, ref reply))
             {
                 agencyVisibleFailure = true;
                 memoryWrites.Clear(); beliefWrites.Clear(); comprehensionWrites.Clear(); relationshipAssessments.Clear();

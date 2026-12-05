@@ -979,6 +979,7 @@ VALUES($id,$timeline,$session,$player,$source,$hash,$generation,'received',$now,
             return ReignDatabase.QuerySql(connection, @"SELECT t.world_day FROM conversation_turns t WHERE t.speaker_id=$hero AND t.role='npc'
 AND t.status='active' AND t.world_day<=$day AND t.channel IN ('in_person','dialogue','individual') AND jsonb_array_length(t.participants_json::jsonb)=2
 AND t.participants_json::jsonb @> $player::jsonb AND t.payload_json::jsonb->>'timelineId'=$timeline
+AND LEFT(t.session_id, LENGTH('npc_story_scene_')) <> 'npc_story_scene_'
 ORDER BY t.world_day DESC LIMIT 1;", parameters, transaction);
         }
 
@@ -987,6 +988,31 @@ ORDER BY t.world_day DESC LIMIT 1;", parameters, transaction);
             return ReignDatabase.QuerySql(connection, @"SELECT session_id FROM conversation_sessions WHERE session_id=$id AND player_id=$player
 AND participants_json::jsonb @> $audience::jsonb AND $audience::jsonb @> participants_json::jsonb
 AND payload_json::jsonb->>'timelineId'=$timeline;", parameters, transaction);
+        }
+
+        internal static List<Dictionary<string, object>> SelectNpcStorySession(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT location_id, CASE WHEN EXISTS (
+SELECT 1 FROM conversation_turns AS t WHERE t.session_id=s.session_id AND t.status='active') THEN 1 ELSE 0 END AS has_history
+FROM conversation_sessions s WHERE s.session_id=$id AND s.campaign_id=$campaign AND s.player_id=$player
+AND s.npc_id=$hero AND s.channel='in_person' AND s.participants_json::jsonb @> $audience::jsonb
+AND $audience::jsonb @> s.participants_json::jsonb AND s.payload_json::jsonb->>'timelineId'=$timeline;", parameters);
+        }
+
+        internal static void UpdateEmptyNpcStorySessionLocation(ReignDbConnection connection, Dictionary<string, object> parameters,
+            ReignDbTransaction transaction)
+        {
+            ReignDatabase.ExecuteSql(connection, @"UPDATE conversation_sessions SET location_id=$place
+WHERE session_id=$id AND location_id=$oldPlace AND NOT EXISTS (
+SELECT 1 FROM conversation_turns WHERE session_id=$id AND status='active');", parameters, transaction);
+        }
+
+        internal static List<Dictionary<string, object>> SelectNpcStoryOpeningSource(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT t.text,t.speaker_name FROM conversation_turns t
+JOIN conversation_sessions s ON s.session_id=t.session_id WHERE t.turn_id=$id AND t.role='npc' AND t.status='active'
+AND t.speaker_id=$hero AND s.player_id=$player AND t.participants_json::jsonb @> $audience::jsonb
+AND $audience::jsonb @> t.participants_json::jsonb;", parameters);
         }
 
         internal static List<Dictionary<string, object>> SelectConversationTurns6(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

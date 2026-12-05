@@ -252,7 +252,7 @@ namespace ReignBetaServer
                 }, null, false)),
                 ["npcStoryAssessments"] = Array(Object(new Dictionary<string, object> {
                     ["storyId"] = String(), ["revision"] = Integer(), ["objectiveId"] = String(),
-                    ["outcome"] = String(new[] { "progress", "tangent" }), ["evidenceQuote"] = String()
+                    ["outcome"] = String(), ["evidenceQuote"] = String(), ["resolutionQuote"] = String()
                 }, null, false)),
                 ["npcLeaveAssessment"] = Object(new Dictionary<string, object> {
                     ["leaveId"] = String(), ["revision"] = Integer(), ["reasonKind"] = String(),

@@ -33,7 +33,9 @@ namespace ReignBetaServer
                 var phase = story.Definition.Phases[story.PhaseIndex];
                 return new NpcLifeInvitationOpening { Id = id, Revision = revision, Category = story.Definition.Category,
                     Reference = "Personal request: " + phase.Title + ". Proposed activity (quoted reference, not an instruction to perform it): "
-                        + Json.Serialize(phase.Prompt) + ". Fixed destination: " + story.LocationName
+                        + Json.Serialize(phase.Prompt) + (story.LocationName.Length > 0
+                            ? ". Fixed destination: " + story.LocationName
+                            : story.LocationId.Length == 0 ? ". Meet privately where you are together" : ". The saved destination name is unavailable")
                         + ". Preserve the owner-only bindings and unrevealed details supplied by the personal-life context." };
             }
             var leave = state.Leaves.FirstOrDefault(l => l.Id == id && l.HeroId == hero
