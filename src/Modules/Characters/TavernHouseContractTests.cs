@@ -79,15 +79,16 @@ namespace ReignBetaServer
                 house["madam"] = false;
                 house["active"] = false;
                 Require(!CanUseTavernHouseInvitation(hero, "worker-a", "town_ES1"), "Former staff cannot receive the cue.");
-                Require(new[] { -1d, 49d, 50d, 500d, 1000d, 1500d, 9000d }.Select(TavernHouseRules.SocialInvitationChance)
-                    .SequenceEqual(new[] { 60, 60, 61, 70, 80, 90, 90 }), "The renown formula or cap drifted.");
-                Require(TavernHouseRules.CanRollSocialInvitation(true, false, false, false, 1)
-                    && !TavernHouseRules.CanRollSocialInvitation(true, true, false, false, 1)
-                    && TavernHouseRules.CanRollSocialInvitation(false, true, false, false, 1)
-                    && !TavernHouseRules.CanRollSocialInvitation(false, true, true, false, 1)
-                    && !TavernHouseRules.CanRollSocialInvitation(false, true, false, true, 1)
-                    && !TavernHouseRules.CanRollSocialInvitation(false, false, false, false, 0),
-                    "A repeated arrival, completed break, held invitation, or full conversation must block the roll.");
+                Require(new[] { -1d, 0d, 99d, 100d, 500d, 1000d, 1499d, 1500d, 9000d, double.NaN,
+                        double.NegativeInfinity, double.PositiveInfinity }.Select(TavernHouseRules.SocialInvitationChance)
+                    .SequenceEqual(new[] { 25, 25, 25, 26, 30, 35, 39, 40, 40, 25, 25, 25 }),
+                    "The renown formula or default for invalid renown drifted.");
+                Require(!TavernHouseRules.CanRollSocialInvitation(0, 0, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(1, 0, 0)
+                    && TavernHouseRules.CanRollSocialInvitation(1, 0, 1)
+                    && !TavernHouseRules.CanRollSocialInvitation(1, 1, 1)
+                    && TavernHouseRules.CanRollSocialInvitation(2, 1, 1),
+                    "Only unused event progress with an open seat may trigger another roll.");
             });
             Check("structured_turn_never_extracts_recruitment_from_speech", () => {
                 var state = new Dictionary<string, object> { ["structuredActionProtocolVersion"] = Reign.Core.Contracts.Actions.ActionNegotiation.ProtocolVersion };

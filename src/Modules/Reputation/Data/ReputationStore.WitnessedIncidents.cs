@@ -280,15 +280,36 @@ ORDER BY day,seq,kind,person,payload::text LIMIT $limit OFFSET $offset;", p);
         }
 
         internal static List<Dictionary<string, object>> KnownWitnessIncidents(ReignDbConnection c, Dictionary<string, object> p,
-            bool forConversation = false)
+            bool forConversation = false, bool officeTopic = false)
         {
-            var rows = ReignDatabase.QuerySql(c, WitnessScope + @", known AS (
+            // Clan access is conversation recall only. It does not manufacture a delivery or a reaction.
+            bool clanRecall = forConversation && (officeTopic || ReadString(p, "subject", "").Length != 0);
+            string clanAccounts = clanRecall ? @"
+UNION ALL
+SELECT o.incident_no,1,'credible_report',
+ CASE WHEN o.kind='local_security' THEN 'local_security_clan_record' ELSE 'commercial_clan_record' END,
+ terms.due,0
+FROM identity_roster observer
+JOIN witness_group_origins o ON o.seed AND o.kind IN ('workshop','caravan','local_security')
+JOIN visible ancestry ON ancestry.owner=o.timeline_id AND ancestry.through_seq>=o.seq
+JOIN witness_incidents source ON source.incident_no=o.incident_no
+CROSS JOIN LATERAL jsonb_to_record(CAST(o.payload_json AS jsonb)) origin(clan text,""officeReport"" jsonb,commercial jsonb)
+CROSS JOIN LATERAL jsonb_to_record(CASE WHEN jsonb_typeof(origin.""officeReport"")='object' THEN origin.""officeReport""
+                                       WHEN jsonb_typeof(origin.commercial)='object' THEN origin.commercial END)
+ terms(governor text,leader text,due double precision)
+WHERE observer.hero_id=$observer AND observer.clan_id<>'' AND observer.clan_id=origin.clan
+AND observer.hero_id<>terms.governor AND observer.hero_id<>terms.leader AND terms.due<=$to
+AND ($subject='' OR source.subject_id=$subject)
+AND NOT EXISTS(SELECT 1 FROM direct_knowledge k WHERE k.incident_no=o.incident_no)
+" : "";
+            var rows = ReignDatabase.QuerySql(c, WitnessScope + @", direct_knowledge AS (
 SELECT DISTINCT ON (k.incident_no) k.incident_no,k.version,k.evidence AS learned_evidence,k.route,k.world_time AS learned_day,k.protective_silence FROM witness_knowledge k
 JOIN visible vis ON vis.owner=k.timeline_id AND vis.through_seq>=k.seq
 JOIN witness_incidents source ON source.incident_no=k.incident_no
  WHERE k.observer_id=$observer AND k.world_time<=$to AND source.source_kind<>'accepted_personal_reaction'
 AND ($subject='' OR source.subject_id=$subject OR source.second_subject=$subject)
-ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), accounts AS (
+ORDER BY k.incident_no,k.version DESC,k.confirmation DESC,k.seq DESC), known AS (
+SELECT * FROM direct_knowledge " + clanAccounts + @"), accounts AS (
 SELECT i.incident_no,i.source_kind,i.source_key,i.conduct,i.subject_id,i.second_subject,i.author_id,i.world_time,
  i.base_delta AS original_base,i.summary AS original_summary,i.evidence AS original_evidence,z.version,z.summary,z.reason,k.learned_evidence AS evidence,k.route,k.learned_day,z.base_delta
 FROM known k JOIN witness_incidents i ON i.incident_no=k.incident_no

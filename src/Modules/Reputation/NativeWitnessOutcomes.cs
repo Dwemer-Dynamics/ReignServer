@@ -92,12 +92,56 @@ namespace ReignBetaServer
                     var parts = source.Split('|');
                     if (parts.Length != 3 || parts[2] != subject || !Guid.TryParseExact(parts[1], "N", out var id) || id == Guid.Empty)
                         return null;
-                    double townX = ReadDouble(packet, "x", double.NaN), townY = ReadDouble(packet, "y", double.NaN);
-                    return new(kind, eventKey, settlement, realm, clan, Array.Empty<string>(),
-                        double.IsFinite(townX) ? townX : null, double.IsFinite(townY) ? townY : null);
+                    // Older saved outboxes describe purchases without a native office snapshot.
+                    if (!packet.ContainsKey("commercialSchema"))
+                    {
+                        double townX = ReadDouble(packet, "x", double.NaN), townY = ReadDouble(packet, "y", double.NaN);
+                        return new(kind, eventKey, settlement, realm, clan, Array.Empty<string>(),
+                            double.IsFinite(townX) ? townX : null, double.IsFinite(townY) ? townY : null);
+                    }
+                    int slot = ReadInt(packet, "workshopSlot", -1);
+                    return slot is >= 0 and <= 255
+                        ? NativeOfficeNews(packet, kind, eventKey, settlement, realm, clan,
+                            "workshop|" + settlement + "|" + slot.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        : null;
+                case "caravan" when archetype == ReignWitnessOutcomeRules.CaravanFormation && eventKey == source
+                    && settlement.Length != 0:
+                    string caravan = ReadString(packet, "caravan", ""), captain = ReadString(packet, "captain", "");
+                    var caravanParts = source.Split('|');
+                    if (!NativeWitnessId(caravan) || !NativeWitnessId(captain) || captain == subject || caravanParts.Length != 4
+                        || caravanParts[0] != "caravan_formation" || caravanParts[2] != caravan || caravanParts[3] != subject
+                        || !Guid.TryParseExact(caravanParts[1], "N", out var formation) || formation == Guid.Empty) return null;
+                    return NativeOfficeNews(packet, kind, eventKey, settlement, realm, clan,
+                        "caravan|" + settlement + "|" + captain);
+                case ReignWitnessOutcomeRules.LocalSecurityKind when archetype == ReignWitnessOutcomeRules.LocalSecurityVictory
+                    && eventKey == source && settlement.Length != 0 && clan.Length != 0:
+                    var battleParts = source.Split('|');
+                    var threats = ReadStringList(packet, "threats");
+                    if (!source.StartsWith(ReignWitnessOutcomeRules.LocalSecuritySourcePrefix, StringComparison.Ordinal)
+                        || battleParts.Length != 3 || battleParts[2] != subject
+                        || !Guid.TryParseExact(battleParts[1], "N", out var battle) || battle == Guid.Empty
+                        || battle.ToString("N") != battleParts[1] || threats.Count is < 1 or > 3
+                        || threats.Distinct(StringComparer.Ordinal).Count() != threats.Count
+                        || threats.Any(threat => threat is not ("bandits" or "looters" or "deserters"))) return null;
+                    return NativeOfficeNews(packet, kind, eventKey, settlement, realm, clan, "");
                 default:
                     return null;
             }
+        }
+
+        private static WitnessNewsOrigin NativeOfficeNews(Dictionary<string, object> packet, string kind, string eventKey,
+            string town, string realm, string clan, string repeatKey)
+        {
+            if (!packet.ContainsKey("governor") || !packet.ContainsKey("clanLeader")
+                || (kind != ReignWitnessOutcomeRules.LocalSecurityKind
+                    && ReadString(packet, "commercialSchema", "") != ReignWitnessOutcomeRules.CommercialNewsSchema)) return null;
+            string governor = ReadString(packet, "governor", ""), clanLeader = ReadString(packet, "clanLeader", "");
+            if ((governor.Length != 0 && !NativeWitnessId(governor))
+                || (clanLeader.Length != 0 && (clan.Length == 0 || !NativeWitnessId(clanLeader)))) return null;
+            double x = ReadDouble(packet, "x", double.NaN), y = ReadDouble(packet, "y", double.NaN);
+            return new(kind, eventKey, town, realm, clan, Array.Empty<string>(),
+                double.IsFinite(x) ? x : null, double.IsFinite(y) ? y : null,
+                OfficeReport: new(governor, clanLeader, repeatKey));
         }
 
         internal static long AcceptNativeWitnessOutcome(ReignDbConnection c, string campaign, string timeline,
@@ -162,7 +206,13 @@ namespace ReignBetaServer
             }
             var groupPacket = ReadDictionary(payload, "nativeWitnessNews");
             var news = NativeNews(groupPacket, archetype, source, subject, conduct, ref delta);
-            if ((groupPacket != null || archetype == ReignWitnessOutcomeRules.WorkshopPurchase) && news == null) return 0;
+            if ((groupPacket != null || archetype is ReignWitnessOutcomeRules.WorkshopPurchase
+                or ReignWitnessOutcomeRules.CaravanFormation or ReignWitnessOutcomeRules.LocalSecurityVictory)
+                && news == null) return 0;
+            if (news?.OfficeReport != null && (access != "firsthand" || listeners.Count != 0
+                || !ReadBool(payload, "isPlayer", false))) return 0;
+            if (archetype == ReignWitnessOutcomeRules.LocalSecurityVictory
+                && ReadString(payload, "role", "") is not ("victor" or "assisting_victor")) return 0;
             var present = listeners.Append(subject).ToHashSet(StringComparer.Ordinal);
             var onward = edges.ToLookup(edge => ReadString(edge, "from", ""), StringComparer.Ordinal);
             var ids = present.Where(id => id != subject).Select(id => RelationshipsService.AmbientPairKey(id, subject)).ToList();
