@@ -337,6 +337,7 @@ namespace ReignBetaServer
                 CheckPrivateVisitVows(c,campaign,check);
                 CheckIndependentWitnessConfirmation(c,campaign,check);
                 CheckPlayerReputationLog(check);
+                CheckCommercialWitnessNews(c, campaign, check);
             }
             catch (Exception ex) { check("witness_fixture_completed", false, ex.ToString()); }
             finally { LlmProviderService.CodexPerformanceSettings.Value = priorSettings; ReignPostgreSqlStorage.DropCampaign(campaign); }
@@ -595,6 +596,179 @@ namespace ReignBetaServer
             tx.Rollback();
         }
 
+        private static void CheckCommercialWitnessNews(ReignDbConnection c, string campaign, Action<string,bool,object> check)
+        {
+            const string timeline = "main", buyer = "commercial_buyer", governor = "commercial_governor", leader = "commercial_leader",
+                clan = "commercial_clan", town = "commercial_town", insider = "commercial_insider", outsider = "commercial_outsider",
+                former = "commercial_deceased", captain = "commercial_captain";
+            const double firstDay = 120d;
+            var player = GossipTestHero(buyer, town);
+            var official = GossipTestHero(governor);
+            official["isPrisoner"] = true;
+            var head = GossipTestHero(leader);
+            var people = new[] { player, official, head, GossipTestHero(insider), GossipTestHero(outsider) };
+            var files = RelationshipsService.RelationshipFileSnapshot.Capture(campaign, timeline, new[] { buyer, governor, leader });
+            foreach (string id in new[] { governor, leader, insider, outsider, former })
+                ReignDatabase.ExecuteSql(c, "INSERT INTO identity_roster(hero_id,canonical_name,clan_id,is_alive) VALUES($id,$id,$clan,$alive);",
+                    GossipFields("id", id, "clan", id == outsider ? "outside_clan" : clan, "alive", id == former ? 0 : 1));
+            foreach (string id in new[] { buyer, governor })
+                ReignDatabase.ExecuteSql(c, @"INSERT INTO relationship_personalities
+(hero_id,mbti_type,title,description,source,assignment_day,template_version,created_ts,updated_ts)
+VALUES($id,$type,'','','fixture',0,1,0,0);", GossipFields("id", id, "type", id == buyer ? "INTJ" : "ENTJ"));
+            GossipTestPair(c, governor, buyer, 5, -2);
+            var state = PersonalGossipStatusApi(new() { ["campaignId"] = campaign, ["deliveryOnly"] = "true" });
+            void Tick(double day) => PersonalGossipTickApi(GossipFields("campaignId", campaign, "timelineId", timeline, "worldDay", day,
+                "playerHeroStringId", buyer, "gossipClockEpoch", ReadString(state, "clockEpoch", ""), "gossipPresence",
+                GossipFields("schema", "reign-gossip-presence-v1", "timelineId", timeline, "worldDay", day, "rosterComplete", true, "people", people)));
+            List<Dictionary<string,object>> Receipts(long id, string observer, string kind) =>
+                ReputationStore.WitnessIncidentReceipts(c, GossipFields("timeline", timeline, "incident", id, "observer", observer,
+                    "from", firstDay, "to", 140d, "result", "", "limit", 100, "offset", 0))
+                .Where(row => ReadString(row, "kind", "") == kind).Select(row => TryParseJsonObject(ReadString(row, "record", "{}"))).ToList();
+            HashSet<long> Known(string who, double day, bool conversation) => ReputationStore.KnownWitnessIncidents(c,
+                GossipFields("timeline", timeline, "observer", who, "subject", buyer, "to", day, "limit", 20), conversation)
+                .Select(row => ReadLong(row, "incident_no", 0)).ToHashSet();
+            long Submit(int number, double day, string recipient = governor, string owner = leader, bool caravan = false,
+                bool legacy = false, string caravanCaptain = captain)
+            {
+                string transaction = number.ToString("x32", System.Globalization.CultureInfo.InvariantCulture);
+                string kind = caravan ? "caravan" : "workshop", archetype = caravan ? ReignWitnessOutcomeRules.CaravanFormation : ReignWitnessOutcomeRules.WorkshopPurchase;
+                const string nativeCaravan = "commercial_native_caravan";
+                string source = caravan ? "caravan_formation|" + transaction + "|" + nativeCaravan + "|" + buyer
+                    : "workshop_purchase|" + transaction + "|" + buyer;
+                var details = GossipFields("schema", ReignWitnessOutcomeRules.NativeNewsSchema, "kind", kind, "event", source,
+                    "settlement", town, "realm", "empire", "clan", clan, "seller", "commercial_seller", "workshop", "workshop_0",
+                    "workshopSlot", 0, "caravan", nativeCaravan, "captain", caravanCaptain);
+                if (!legacy)
+                {
+                    details["commercialSchema"] = ReignWitnessOutcomeRules.CommercialNewsSchema;
+                    details["governor"] = recipient;
+                    details["clanLeader"] = owner;
+                }
+                var payload = GossipFields("archetypeId", archetype, "subjectId", buyer, "isPlayer", true, "sourceEventId", source,
+                    "provenanceSummary", "The traveler " + (caravan ? "funded a caravan." : "bought a workshop."), "nativeWitnessNews", details,
+                    "witnessOutcome", GossipFields("schema", ReignWitnessOutcomeRules.Schema, "source", source, "subject", buyer,
+                        "access", "firsthand", "people", new[] { player }));
+                using var tx = c.BeginTransaction();
+                long id = ReputationService.AcceptNativeWitnessOutcome(c, campaign, timeline, payload, source + "|retry", day, files);
+                tx.Commit();
+                return id;
+            }
+
+            long first = Submit(1, firstDay), legacy = Submit(2, firstDay, legacy: true);
+            // Simulate a report created before the shared office format.
+            ReignDatabase.ExecuteSql(c, @"UPDATE witness_group_origins SET payload_json =
+CAST((CAST(payload_json AS jsonb) - 'officeReport')
+  || jsonb_build_object('commercial', CAST(payload_json AS jsonb)->'officeReport') AS text)
+WHERE incident_no=$incident;", GossipFields("incident", first));
+            long close = Submit(3, firstDay + 2, owner: governor), later = Submit(4, firstDay + 9, owner: governor);
+            long caravan = Submit(5, firstDay, former, buyer, caravan: true);
+            long reformed = Submit(6, firstDay + 1, buyer, buyer, caravan: true);
+            check("commercial_native_occurrences_survive_replay_and_native_caravan_id_reuse",
+                first > 0 && legacy > 0 && close > 0 && later > 0 && caravan > 0 && first == Submit(1, firstDay)
+                && reformed > 0 && reformed != caravan && caravan == Submit(5, firstDay, former, buyer, caravan: true)
+                && Submit(7, firstDay, caravan: true, caravanCaptain: buyer) == 0, null);
+            var pending = ReputationStore.DueWitnessArrivals(c, GossipFields("timeline", timeline, "time", firstDay + 10d));
+            var officialJobs = pending.Where(row => ReadString(row, "audience", "") == ReputationService.CommercialOfficialRoute).ToList();
+            IEnumerable<Dictionary<string,object>> Jobs(long id) => officialJobs.Where(row => ReadLong(row, "incident_no", 0) == id);
+            check("commercial_offices_are_frozen_deduplicated_and_due_in_one_to_three_hours",
+                Jobs(first).Select(row => ReadString(row, "recipient_id", "")).ToHashSet().SetEquals(new[] { governor, leader })
+                && Jobs(first).All(row => ReadDouble(row, "ready_time", 0) >= firstDay + 1d / 24
+                    && ReadDouble(row, "ready_time", 0) <= firstDay + 3d / 24)
+                && Jobs(close).Count() == 1 && Jobs(caravan).SingleOrDefault() is { } job
+                && ReadString(job, "recipient_id", "") == former && !Jobs(legacy).Any() && !Jobs(reformed).Any(), null);
+            check("commercial_clan_recall_is_scoped_delayed_and_safe_with_legacy_workshops",
+                !Known(insider, firstDay, true).Contains(first) && Known(insider, firstDay + .2, true).Contains(first)
+                && !Known(insider, firstDay + .2, true).Contains(legacy) && !Known(insider, firstDay + .2, false).Contains(first)
+                && !Known(outsider, firstDay + .2, true).Contains(first) && !Known(governor, firstDay + .2, true).Contains(first), null);
+            Tick(firstDay + .2);
+            check("commercial_absence_defers_the_original_governor_and_drops_a_known_deceased_official",
+                Known(leader, firstDay + .2, false).Contains(first) && !Known(governor, firstDay + .2, false).Contains(first)
+                && !Known(former, firstDay + .2, false).Contains(caravan)
+                && !ReputationStore.DueWitnessArrivals(c, GossipFields("timeline", timeline, "time", firstDay + .46))
+                    .Any(row => ReadLong(row, "incident_no", 0) == caravan), null);
+            const string beforeDelivery = "commercial_before_governor_delivery";
+            using (var tx = c.BeginTransaction())
+            {
+                ReputationStore.InheritWitnessStream(c, tx, timeline, beforeDelivery);
+                tx.Commit();
+            }
+            official["isPrisoner"] = false;
+            Tick(firstDay + 9.4);
+            Tick(firstDay + 9.5);
+            int Desired(long id) => ReadInt(Receipts(id, governor, "reaction").SingleOrDefault(), "desired", 999);
+            check("commercial_save_fork_excludes_a_governor_reaction_recorded_after_the_fork",
+                ReputationStore.HasRecentCommercialReaction(c,
+                    GossipFields("timeline", timeline, "incident", close, "recipient", governor, "subject", buyer),
+                    "workshop|" + town + "|0", firstDay + 2)
+                && !ReputationStore.HasRecentCommercialReaction(c,
+                    GossipFields("timeline", beforeDelivery, "incident", close, "recipient", governor, "subject", buyer),
+                    "workshop|" + town + "|0", firstDay + 2), null);
+            check("commercial_reactions_are_directional_and_repeat_guard_compares_transaction_dates",
+                Math.Abs(Desired(first)) == 1 && Desired(close) == 0 && Math.Abs(Desired(later)) == 1
+                && Receipts(first, governor, "knowledge").Count == 1 && Receipts(first, leader, "reaction").Count == 1
+                && !Receipts(first, insider, "reaction").Any()
+                && CommercialOpinionChange("", "INTJ", .1) == 0 && CommercialOpinionChange("INTJ", "INTJ", .1) == 0
+                && CommercialOpinionChange("ENTJ", "INTJ", .1) == 1 && CommercialOpinionChange("ENTJ", "INTJ", .99) == -1,
+                new { first, close, later });
+
+            const double victoryDay = firstDay + 10;
+            if (!ReputationStore.WitnessPolicyActive(c, timeline))
+                ReputationStore.RecordWitnessPolicyActivation(c, timeline, "local_security_fixture");
+            long LocalVictory(int number, string threat, string role, bool isPlayer = true)
+            {
+                string battleId = number.ToString("x32", System.Globalization.CultureInfo.InvariantCulture);
+                string source = ReignWitnessOutcomeRules.LocalSecuritySourcePrefix + battleId + "|" + buyer;
+                var payload = GossipFields("archetypeId", ReignWitnessOutcomeRules.LocalSecurityVictory, "subjectId", buyer,
+                    "role", role, "isPlayer", isPlayer, "sourceEventId", source,
+                    "provenanceSummary", "The player helped defeat " + threat + " near the castle.",
+                    "nativeWitnessNews", GossipFields("schema", ReignWitnessOutcomeRules.NativeNewsSchema,
+                        "kind", ReignWitnessOutcomeRules.LocalSecurityKind, "event", source, "threats", new[] { threat },
+                        "settlement", town, "realm", "empire", "clan", clan, "governor", governor, "clanLeader", leader),
+                    "witnessOutcome", GossipFields("schema", ReignWitnessOutcomeRules.Schema, "source", source,
+                        "subject", buyer, "access", "firsthand", "people", new[] { player }));
+                using var tx = c.BeginTransaction();
+                long id = ReputationService.AcceptNativeWitnessOutcome(c, campaign, timeline, payload, source, victoryDay, files);
+                tx.Commit();
+                return id;
+            }
+
+            long bandits = LocalVictory(11, "bandits", "victor");
+            long looters = LocalVictory(12, "looters", "victor");
+            long deserters = LocalVictory(13, "deserters", "assisting_victor");
+            var victories = new[] { bandits, looters, deserters }.ToHashSet();
+            check("local_security_uses_native_player_victories_and_deduplicates_replays",
+                victories.Count == 3 && victories.All(id => id > 0)
+                && bandits == LocalVictory(11, "bandits", "victor")
+                && LocalVictory(14, "mercenaries", "victor") == 0
+                && LocalVictory(15, "looters", "loser") == 0
+                && LocalVictory(16, "bandits", "victor", isPlayer: false) == 0, null);
+            var officialArrivals = ReputationStore.DueWitnessArrivals(c, GossipFields("timeline", timeline, "time", victoryDay + .2))
+                .Where(row => victories.Contains(ReadLong(row, "incident_no", 0))).ToList();
+            check("local_security_reports_use_the_office_queue_without_general_circulation",
+                officialArrivals.Count == 6 && officialArrivals.All(row =>
+                    ReadString(row, "audience", "") == ReputationService.LocalSecurityOfficialRoute
+                    && ReadString(row, "recipient_id", "") is governor or leader
+                    && ReadDouble(row, "ready_time", 0) >= victoryDay + 1d / 24
+                    && ReadDouble(row, "ready_time", 0) <= victoryDay + 3d / 24)
+                && !ReputationStore.DueWitnessGroups(c, GossipFields("timeline", timeline, "time", victoryDay + .2))
+                    .Any(row => victories.Contains(ReadLong(row, "incident_no", 0))), null);
+            bool RemembersVictory(string observer, long id, double day, string topic) =>
+                ReputationService.LoadKnownSocialContextCandidates(c, campaign, timeline, observer, day, topic)
+                    .Any(row => ReadString(row, "belief_id", "") == "witness_" + id + "_v1");
+            check("local_security_clan_prompt_is_delayed_and_scoped_to_the_owner",
+                !RemembersVictory(insider, deserters, victoryDay, "Did you hear about the deserters?")
+                && RemembersVictory(insider, deserters, victoryDay + .2, "Did you hear about the deserters?")
+                && !RemembersVictory(outsider, deserters, victoryDay + .2, "Did you hear about the deserters?"), null);
+            Tick(victoryDay + .2);
+            check("local_security_official_prompt_records_knowledge_without_an_opinion_hit",
+                victories.All(id => Known(governor, victoryDay + .2, true).Contains(id)
+                    && Known(leader, victoryDay + .2, true).Contains(id)
+                    && !Receipts(id, governor, "reaction").Any()
+                    && !Receipts(id, leader, "reaction").Any()
+                    && Receipts(id, governor, "knowledge").Count == 1)
+                && RemembersVictory(governor, looters, victoryDay + .2, "Tell me about the looters"),
+                new { bandits, looters, deserters });
+        }
         private static void CheckNativeWitnessOutcomes(ReignDbConnection c, string campaign, Action<string,bool,object> check)
         {
             const string sourceKey = "field-12|defender|retreat";

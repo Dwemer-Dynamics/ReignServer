@@ -92,11 +92,10 @@ namespace ReignBeta.Shared.Characters
         public const string SocialInvitationOpening = "tavern_worker_invitation";
 
         public static int SocialInvitationChance(double renown)
-            => 60 + (int)(Math.Min(1500, Math.Max(0, double.IsNaN(renown) ? 0 : renown)) / 50);
+            => 25 + (int)(Math.Min(1500, Math.Max(0, double.IsNaN(renown) || double.IsInfinity(renown) ? 0 : renown)) / 100);
 
-        public static bool CanRollSocialInvitation(bool arrival, bool arrivalRolled, bool breakRolled,
-            bool invitationAdmitted, int remainingSlots)
-            => !invitationAdmitted && remainingSlots > 0 && !breakRolled && (!arrival || !arrivalRolled);
+        public static bool CanRollSocialInvitation(int progress, int rolledProgress, int remainingSlots)
+            => progress > 0 && progress > rolledProgress && remainingSlots > 0;
 
         public static bool IsActive(TavernHousePerson? person) => person != null && person.Initialized && !person.Retired && !person.Recruited;
 

@@ -9,6 +9,14 @@ namespace ReignBeta.Shared.Characters
     {
         public static readonly string SceneRules = "Stay with this NPC's personal purpose. Respond naturally to the player's actual contribution; thoughtful disagreement, practical alternatives and emotional support can count. Do not demand an exact phrase. Do not count repetition, tangents or a number of messages as completion. Usually use two to six substantive exchanges for a brief experience. Never reveal unreached phases or private facts. Do not invent native travel, purchases, mission victories, consent or rewards. A mechanical request is an existing explicit proposal; preserve its identity and terms. Return evidence only for supplied objectives, quoting an exact accepted player contribution. If evidence is ambiguous, leave the objective unresolved.";
         public static IReadOnlyList<NpcStoryDefinition> All { get; } = Build().AsReadOnly();
+
+        public static string DiscussionGuidance(NpcStoryDefinition story, NpcStoryPhase phase, string name)
+        {
+            if (story.Id == "brief_remembrance_04")
+                return "Ask " + name + " privately what is still clear about the memory, then talk about how to honor it.";
+            return "Speak privately with " + name + " about “" + phase.Title + "”.";
+        }
+
         // Presentation is safe to supply for a pinned definition with no authored
         // opening. It does not replace the definition, destination, or objectives.
         public static string ArrivalSpeech(NpcStoryDefinition story, NpcStoryPhase phase)

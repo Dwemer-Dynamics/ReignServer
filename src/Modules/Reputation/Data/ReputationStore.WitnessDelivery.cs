@@ -31,7 +31,13 @@ CREATE INDEX IF NOT EXISTS ix_witness_group_dispatch_incident ON witness_group_d
             {
                 kind = origin.Kind, eventKey = origin.Event, settlement = origin.Settlement, realm = origin.Realm,
                 clan = origin.Clan, realms = origin.Realms, x = origin.X, y = origin.Y, own = origin.Own,
-                opposition = origin.Opposition, odds = origin.Odds, seed = origin.Seed
+                opposition = origin.Opposition, odds = origin.Odds, seed = origin.Seed,
+                officeReport = origin.OfficeReport == null ? null : new
+                {
+                    governor = origin.OfficeReport.Governor, leader = origin.OfficeReport.ClanLeader,
+                    repeatKey = origin.OfficeReport.RepeatKey,
+                    due = ReputationService.OfficeNewsDue(origin, Convert.ToDouble(p["time"]))
+                }
             });
             p["groupSeed"] = origin.Seed;
             ReignDatabase.ExecuteSql(c, @"INSERT INTO witness_group_origins(incident_no,timeline_id,seq,world_time,kind,event_key,payload_json,seed)
@@ -40,7 +46,7 @@ VALUES($incident,$timeline,$seq,$time,$groupKind,$groupEvent,$groupPayload,$grou
 
         private const string PendingWitnessGroups = @", pending_group AS (
  SELECT o.* FROM witness_group_origins o JOIN visible v ON v.owner=o.timeline_id AND v.through_seq>=o.seq
- WHERE o.seed AND o.world_time>=$time-30 AND NOT EXISTS(
+ WHERE o.seed AND o.kind<>'local_security' AND o.world_time>=$time-30 AND NOT EXISTS(
  SELECT 1 FROM witness_group_dispatches d JOIN visible dv ON dv.owner=d.timeline_id AND dv.through_seq>=d.seq
  WHERE d.incident_no=o.incident_no)) ";
 
@@ -131,6 +137,16 @@ ORDER BY q.ready_time,d.intent_id;",p);
             }
             return rows;
         }
+
+        internal static bool HasRecentCommercialReaction(ReignDbConnection c, Dictionary<string, object> p, string repeatKey, double transactionDay) =>
+            ReignDatabase.QuerySql(c, WitnessScope + @"SELECT 1 FROM witness_reactions r
+JOIN visible v ON v.owner=r.timeline_id AND v.through_seq>=r.seq
+JOIN witness_group_origins o ON o.incident_no=r.incident_no
+WHERE r.observer_id=$recipient AND r.subject_id=$subject AND r.version=1 AND NOT r.confirmation
+AND r.desired<>0 AND r.incident_no<>$incident AND o.world_time>$transactionDay-7 AND o.world_time<$transactionDay+7
+AND COALESCE(CAST(o.payload_json AS jsonb)#>>'{officeReport,repeatKey}',
+             CAST(o.payload_json AS jsonb)#>>'{commercial,repeatKey}')=$repeatKey LIMIT 1;",
+                new Dictionary<string, object>(p) { ["repeatKey"] = repeatKey, ["transactionDay"] = transactionDay }).Count != 0;
 
         internal static int HighestKnownWitnessVersion(ReignDbConnection c, Dictionary<string,object> p) =>
             Convert.ToInt32(ReignDatabase.QuerySql(c,WitnessScope + @"SELECT COALESCE(MAX(k.version),0) AS version FROM witness_knowledge k
