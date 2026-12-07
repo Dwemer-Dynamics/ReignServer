@@ -14,9 +14,24 @@ namespace ReignBetaServer
             var rows = new List<Dictionary<string, object>>();
             void Check(string id, bool ok) => rows.Add(TestDict("caseId", "war_economy_options." + id, "suite", "interaction_architecture", "passed", ok));
             var settings = DefaultSettings(); settings["private_fixture"] = "preserve";
+            var projection = WarEconomyOptionsForClient(settings);
+            var originalFields = ReadDictionary(projection, "values");
+            var siegeFields = ReadDictionary(projection, EconomyOptions.SiegeUpkeepEnvelopeKey);
+            var logisticsFields = ReadDictionary(projection, EconomyOptions.CampaignLogisticsEnvelopeKey);
             Check("defaults_and_public_projection", ReadWarEconomyOptions(settings).TroopWage(5, false, 0) == 40
-                && ReadDictionary(WarEconomyOptionsForClient(settings), "values").Count == EconomyOptions.DefaultValues().Count
-                && !ReadDictionary(WarEconomyOptionsForClient(settings), "values").ContainsKey("private_fixture"));
+                && originalFields.Count + siegeFields.Count + logisticsFields.Count == EconomyOptions.DefaultValues().Count
+                && !originalFields.ContainsKey("private_fixture"));
+            Check("siege_defaults_and_legacy_envelope", siegeFields.Count == 2
+                && !originalFields.Keys.Any(EconomyOptions.IsSiegeMultiplier)
+                && ReadDouble(siegeFields, EconomyOptions.SiegeGoldMultiplierKey, -1) == EconomyOptions.Defaults.SiegeGoldMultiplier
+                && ReadDouble(siegeFields, EconomyOptions.SiegeFoodMultiplierKey, -1) == EconomyOptions.Defaults.SiegeFoodMultiplier);
+            Check("campaign_logistics_defaults_and_legacy_envelope",
+                !originalFields.Keys.Any(EconomyOptions.IsCampaignLogisticsOption)
+                && logisticsFields.Keys.All(EconomyOptions.IsCampaignLogisticsOption)
+                && ReadDouble(logisticsFields, "economyArmyGoldPerSoldierDay", -1) == 10
+                && ReadDouble(logisticsFields, "economyArmyFoodExtraPercent", -1) == 10
+                && ReadDouble(logisticsFields, "economyWorkshopPurchaseMultiplier", -1) == 1.5
+                && ReadDouble(logisticsFields, "economyRaidFrontierDispatchIntervalDays", -1) == 6);
             foreach (var pair in EconomyOptions.Switches)
             {
                 Check(pair.Key + ".strict", ValidateWarEconomyPatch(settings, TestDict(pair.Key, false)) == ""
@@ -60,6 +75,32 @@ namespace ReignBetaServer
             Check("npc_trade_rejects_invalid_values", ValidateWarEconomyPatch(restored, TestDict("economyNpcTradeConvoyLimit", 9)) != ""
                 && ValidateWarEconomyPatch(restored, TestDict("economyNpcTradeCashPercent", 0)) != ""
                 && ValidateWarEconomyPatch(restored, TestDict("economyNpcTradeDailyChance", 4.05)) != "");
+            var siegePatch = TestDict("expectedSettingsRevision", "current",
+                EconomyOptions.SiegeGoldMultiplierKey, 0, EconomyOptions.SiegeFoodMultiplierKey, .75);
+            var siegeSettings = new Dictionary<string, object>(restored, StringComparer.Ordinal);
+            string siegeError = ValidateWarEconomyPatch(siegeSettings, siegePatch, requireRevision: true);
+            LlmProviderService.MergeProviderSettings(siegeSettings, siegePatch);
+            var adjustedSiege = ReadWarEconomyOptions(Json.Deserialize<Dictionary<string, object>>(Json.Serialize(siegeSettings)));
+            Check("siege_independent_save_and_reload", siegeError == "" && adjustedSiege.SiegeGoldMultiplier == 0
+                && adjustedSiege.SiegeFoodMultiplier == .75 && adjustedSiege.Number("economyTroopWageTier5") == 40);
+            Check("siege_rejects_out_of_bounds_or_non_numeric_values",
+                ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.SiegeGoldMultiplierKey, 10.1)) != ""
+                && ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.SiegeFoodMultiplierKey, -.05)) != ""
+                && ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.SiegeFoodMultiplierKey, .74)) != ""
+                && ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.SiegeFoodMultiplierKey, "1")) != "");
+            var logisticsPatch = TestDict("expectedSettingsRevision", "current",
+                "economyArmyGoldPerSoldierDay", 0, "economyArmyFoodExtraPercent", 25,
+                "economyWorkshopPurchaseMultiplier", 1.75, "economyRaidFrontierDispatchIntervalDays", 9);
+            var adjustedLogistics = new Dictionary<string, object>(restored, StringComparer.Ordinal);
+            string logisticsError = ValidateWarEconomyPatch(adjustedLogistics, logisticsPatch, requireRevision: true);
+            LlmProviderService.MergeProviderSettings(adjustedLogistics, logisticsPatch);
+            var reloaded = ReadWarEconomyOptions(Json.Deserialize<Dictionary<string, object>>(Json.Serialize(adjustedLogistics)));
+            Check("campaign_logistics_independent_save_and_reload", logisticsError == ""
+                && reloaded.Number("economyArmyGoldPerSoldierDay") == 0
+                && reloaded.Number("economyArmyFoodExtraPercent") == 25
+                && reloaded.Number("economyWorkshopPurchaseMultiplier") == 1.75
+                && reloaded.Number("economyRaidFrontierDispatchIntervalDays") == 9
+                && reloaded.SiegeFoodMultiplier == EconomyOptions.Defaults.SiegeFoodMultiplier);
             Check("production_registered", ReignXpOptionsHtml().Contains("id='warEconomyOptions'")
                 && ReignXpOptionsScript().Contains("warEconomySettingsForSave")
                 && ReignXpOptionsForClient(restored).ContainsKey("warEconomy"));

@@ -47,10 +47,10 @@ async function main() {
   assert.equal(typeof fixture.diagnosticsMarkup, 'string'); assert.equal(typeof fixture.diagnosticsScript, 'string');
   assert.ok(!markup.includes('npcStoryJson') && !markup.includes('npcLivesResumeHours') && !markup.includes('npcLivesApproachProvider'));
   assert.ok(fixture.diagnosticsMarkup.includes('npcStoryJson'));
-  assert.ok(program.includes('.Replace("@NPC_LIVES_DIAGNOSTICS@", NpcLivesDiagnosticsHtml())'));
+  assert.ok(program.includes('.Replace("@NPC_LIVES_DIAGNOSTICS@", SettingsService.NpcLivesDiagnosticsHtml())'));
   assert.equal(typeof markup, 'string'); assert.equal(typeof script, 'string');
-  assert.ok(program.includes('CodexPerformanceControlCenterScript() + ReignXpOptionsScript() + NpcStoryEditorScript()'), 'Production page injects the XP script');
-  assert.ok(program.includes('.Replace("@REIGN_XP_OPTIONS@", ReignXpOptionsHtml())'), 'Production page injects the XP markup');
+  assert.ok(program.includes('CodexPerformanceControlCenterScript() + SettingsService.ReignXpOptionsScript() + CharactersService.NpcStoryEditorScript()'), 'Production page injects the XP script');
+  assert.ok(program.includes('.Replace("@REIGN_XP_OPTIONS@", SettingsService.ReignXpOptionsHtml())'), 'Production page injects the XP markup');
   assert.ok(template.indexOf('@REIGN_XP_OPTIONS@') < template.indexOf("<section id='campaigns'"), 'Options must be a sibling page');
   const prefix = template.slice(0, template.indexOf("<section id='general'"));
   const tabsStart = template.indexOf('const mainTabs =');
@@ -67,7 +67,7 @@ async function main() {
   const fieldsAfterOptions = settingsFields.filter(field => field.position > injectionPosition).map(field => field.code).join('\n');
   const globalSave = template.slice(template.indexOf('async function saveSettings()'), template.indexOf('function updateReasoningPolicyHint()'))
     + template.slice(template.indexOf('async function controlCenterJson('), template.indexOf('function capturePromptDraft('));
-  const settingsStubs = `const chatModelProfiles={}; function captureChatModels(){} function codexPerformanceLegacyReasoningForSave(){return {}} function codexPerformanceSettingsForSave(){return {}} async function savePromptDrafts(){} async function loadSettings(){loadReignXpOptions(await (await fetch('/api/gameplay-options')).json())} async function loadSharedPortraitCatalog(){} async function loadSharedPortraitGenerationStatus(){} function updateImagePresetHints(){} function updateReasoningPolicyHint(){}`;
+  const settingsStubs = `const globalKeySlotIds=[]; const globalKeyState={}; const chatModelProfiles={}; function captureChatModels(){} function codexPerformanceLegacyReasoningForSave(){return {}} function codexPerformanceSettingsForSave(){return {}} async function savePromptDrafts(){} async function loadSettings(){loadReignXpOptions(await (await fetch('/api/gameplay-options')).json())} async function loadSharedPortraitCatalog(){} async function loadSharedPortraitGenerationStatus(){} function updateImagePresetHints(){} function updateReasoningPolicyHint(){}`;
   const browser = await chromium.launch({ headless: true, channel: 'msedge' });
   const checks = [], screenshots = [], failures = [];
   const categoryIds = ['reignXpConversationMultiplier', 'reignXpSocialCharmMultiplier', 'reignXpSocialBonusMultiplier', 'reignXpPetitionMultiplier'];
@@ -101,7 +101,7 @@ async function main() {
           if (mode === 'hold') await new Promise(resolve => { pending = resolve; });
           if (mode === 'error') return route.fulfill({ status: 400, json: { ok: false, error: 'Simulated save failure' } });
           saved = { ...saved, ...payload };
-          return route.fulfill({ json: { ok: true } });
+          return route.fulfill({ json: { ...saved, settingsRevision: 'fixture-revision', ok: true } });
         }
         if (request.method() === 'POST' && url.pathname === '/npc-lives/editor-list')
           return route.fulfill({ json: { ok: true, definitions: fixture.definitions } });
@@ -110,6 +110,8 @@ async function main() {
           assert.equal(definition.Version, p.expectedVersion + 1);
           return route.fulfill({ json: { ok: true, version: definition.Version, note: 'Saved for future stories; active instances retain their version.' } });
         }
+        if (request.method() === 'GET' && url.pathname === '/api/settings')
+          return route.fulfill({ json: { ...saved, settingsRevision: 'fixture-revision' } });
         if (request.method() === 'GET' && url.pathname === '/api/gameplay-options') return route.fulfill({ json: saved });
         return route.fulfill({ status: 404, body: '' });
       });
@@ -173,8 +175,13 @@ async function main() {
       mode = 'ok';
       await page.locator('#reignXpMultiplier').focus();
       await page.keyboard.press('Home');
+      await page.locator('#siegeUpkeepOptions summary').click();
+      await page.locator('#economySiegeGoldMultiplier').fill('4.2');
+      await page.locator('#economySiegeFoodMultiplier').fill('0');
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
       await page.locator('#status').filter({ hasText: 'Changes saved' }).waitFor();
+      assert.equal(posts[2].economySiegeGoldMultiplier, 4.2);
+      assert.equal(posts[2].economySiegeFoodMultiplier, 0);
       assert.equal(posts[2].reignXpEnabled, true);
       assert.equal(posts[2].reignXpMultiplier, .25);
       for (let i = 0; i < categoryIds.length; i++) assert.equal(posts[2][categoryIds[i]], i === 3 ? 3 : categoryValues[i], 'Global save uses numeric categories');
@@ -304,7 +311,7 @@ async function main() {
       await page.evaluate(() => loadCorrespondenceOptions({correspondenceFrequencyMultiplier:'2',correspondenceTravelTimeMultiplier:0}));
       for (const id of mailIds) assert.equal(await page.locator('#' + id).inputValue(), '1', 'Malformed stored option uses baseline');
       checks.push({ width, ok: true, scenarios: ['correspondence_defaults','frequency_chances_off_and_cap','courier_live_examples','correspondence_keyboard_bounds','correspondence_partial_save_pending_and_reload','correspondence_failure_retains_saved_values','correspondence_numeric_global_save_and_reload','correspondence_invalid_stored_fallback'], productionSettingsWrites: 0 });
-      checks.push({ width, ok: true, scenarios: ['production_field_initialization_order', 'navigation', 'default', 'keyboard_minimum', 'keyboard_maximum', 'disabled_retains_value', 'partial_save', 'pending', 'reload', 'failed_save', 'global_save', 'approach_legacy_defaults', 'approach_master_retains_children', 'approach_partial_save', 'approach_save_pending', 'approach_save_failure', 'six_independent_global_saves_and_reloads', 'approach_keyboard', 'category_legacy_defaults', 'category_combined_rewards', 'category_disabled_retention', 'category_failed_save_preserves_values', 'four_category_keyboard_bounds', 'four_independent_partial_saves_and_reloads', 'four_independent_global_saves_and_reloads'], productionSettingsWrites: 0 });
+      checks.push({ width, ok: true, scenarios: ['production_field_initialization_order', 'navigation', 'default', 'keyboard_minimum', 'keyboard_maximum', 'disabled_retains_value', 'partial_save', 'pending', 'reload', 'failed_save', 'global_save', 'siege_global_save', 'approach_legacy_defaults', 'approach_master_retains_children', 'approach_partial_save', 'approach_save_pending', 'approach_save_failure', 'six_independent_global_saves_and_reloads', 'approach_keyboard', 'category_legacy_defaults', 'category_combined_rewards', 'category_disabled_retention', 'category_failed_save_preserves_values', 'four_category_keyboard_bounds', 'four_independent_partial_saves_and_reloads', 'four_independent_global_saves_and_reloads'], productionSettingsWrites: 0 });
       const lifeIds = await page.evaluate(() => npcLivesSwitchIds.slice());
       const initialApproach = page.getByLabel('NPC speaks first when approached', { exact: true });
       assert.ok(await initialApproach.isVisible());

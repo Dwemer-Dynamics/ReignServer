@@ -12,6 +12,27 @@ namespace Reign.Core.Contracts.Economy
         public const int Version = 1;
         public const string Prefix = "economy";
         public const string NpcTradePrefix = "economyNpcTrade";
+        public const string SiegeGoldMultiplierKey = "economySiegeGoldMultiplier";
+        public const string SiegeFoodMultiplierKey = "economySiegeFoodMultiplier";
+        public const string SiegeUpkeepEnvelopeKey = "siegeUpkeep";
+        public const string CampaignLogisticsEnvelopeKey = "campaignLogistics";
+        public const int LongSiegeDays = 7;
+        public const double LongSiegeGoldFactor = 1.25;
+        public const double SiegeCampFoodSurcharge = .20;
+        public const double LongSiegeFoodSurcharge = .40;
+
+        public static bool IsSiegeMultiplier(string key) => key == SiegeGoldMultiplierKey || key == SiegeFoodMultiplierKey;
+        public static bool IsArmyUpkeepOption(string key) => key.StartsWith("economyArmy", StringComparison.Ordinal);
+        public static bool IsWorkshopOption(string key) => key.StartsWith("economyWorkshop", StringComparison.Ordinal);
+        public static bool IsFrontierRaidOption(string key) =>
+            key.StartsWith("economyRaidOffensive", StringComparison.Ordinal)
+            || key.StartsWith("economyRaidFallback", StringComparison.Ordinal)
+            || key.StartsWith("economyRaidShortTrip", StringComparison.Ordinal)
+            || key.StartsWith("economyRaidFrontier", StringComparison.Ordinal)
+            || key.StartsWith("economyRaidRepeat", StringComparison.Ordinal)
+            || key.StartsWith("economyRaidSameTown", StringComparison.Ordinal);
+        public static bool IsCampaignLogisticsOption(string key) => IsArmyUpkeepOption(key)
+            || IsWorkshopOption(key) || IsFrontierRaidOption(key) || key == "economySiegeReadinessEnabled";
         public sealed class NumberOption
         {
             public string Label { get; }
@@ -30,6 +51,11 @@ namespace Reign.Core.Contracts.Economy
             ["economyGarrisonFoodEnabled"] = "Garrison food savings",
             ["economyReservesEnabled"] = "Automatic military spending reserves",
             ["economyRaidFoodEnabled"] = "Raid food disruption",
+            ["economySiegeReadinessEnabled"] = "Require NPC siege funding and supplies",
+            ["economyWorkshopUnlimitedOwnership"] = "Remove the player workshop ownership cap",
+            ["economyRaidOffensiveFallbackEnabled"] = "Encourage raids when a siege is unaffordable",
+            ["economyRaidShortTripEnabled"] = "Allow adequately supplied short raids",
+            ["economyRaidFrontierDispatchEnabled"] = "Allow NPC kingdoms to assign frontier raids",
             ["economyNpcTradeCaravansEnabled"] = "Enable NPC clan caravans",
             ["economyNpcTradeConvoysEnabled"] = "Enable NPC clan convoys"
         });
@@ -58,6 +84,19 @@ namespace Reign.Core.Contracts.Economy
             result["economyRaidPartialDays"] = new NumberOption("Partial raid recovery (functioning days)", 40, 1, 365, 1);
             result["economyRaidFullDays"] = new NumberOption("Full looting recovery (functioning days)", 60, 1, 730, 1);
             result["economyRaidStressSpeed"] = new NumberOption("Stressed recovery speed (fraction)", .5, .05, 1, .05);
+            result[SiegeGoldMultiplierKey] = new NumberOption("Siege gold multiplier (×)", 5, 0, 10, .1);
+            result[SiegeFoodMultiplierKey] = new NumberOption("Siege food surcharge multiplier (×)", 1, 0, 3, .05);
+            result["economyArmyGoldPerSoldierDay"] = new NumberOption("Army cost per soldier per day (denars)", 10, 0, int.MaxValue, 1);
+            result["economyArmyFoodExtraPercent"] = new NumberOption("Army extra food use (%)", 10, 0, 1000, 1);
+            result["economyWorkshopPurchaseMultiplier"] = new NumberOption("Workshop purchase price multiplier (×)", 1.5, .1, 10, .05);
+            result["economyRaidFallbackScoreMultiplier"] = new NumberOption("Raid preference after a blocked siege (×)", 2, 1, 10, .1);
+            result["economyRaidFallbackDays"] = new NumberOption("Blocked-siege raid preference (days)", 5, 1, 30, 1);
+            result["economyRaidShortTripMinimumFoodDays"] = new NumberOption("Minimum food for short raids (days)", 4, 1, 8, 1);
+            result["economyRaidShortTripFoodBufferDays"] = new NumberOption("Short-raid food buffer (days)", 2, 0, 8, 1);
+            result["economyRaidFrontierDispatchIntervalDays"] = new NumberOption("Minimum days between assignments per front", 6, 1, 60, 1);
+            result["economyRaidRepeatPenaltyDays"] = new NumberOption("Recent raid penalty (days)", 20, 0, 120, 1);
+            result["economyRaidRepeatScoreMultiplier"] = new NumberOption("Recent raid target preference (×)", .35, 0, 1, .05);
+            result["economyRaidSameTownSupplyPenaltyThresholdPercent"] = new NumberOption("Damaged feeder villages before penalty (%)", 50, 1, 100, 1);
             result["economyNpcTradeCaravanPrice"] = new NumberOption("Caravan formation price (denars)", 15000, 1, 250000, 1);
             result["economyNpcTradeConvoyPrice"] = new NumberOption("Convoy formation price (denars)", 30000, 1, 250000, 1);
             result["economyNpcTradeCashPercent"] = new NumberOption("Maximum share of clan cash (%)", 50, 1, 100, 1);
@@ -128,6 +167,8 @@ namespace Reign.Core.Contracts.Economy
         public int NpcTradeCashPercent => (int)Number("economyNpcTradeCashPercent");
         public int NpcTradeDailyBasisPoints => (int)Math.Round(Number("economyNpcTradeDailyChance") * 100);
         public int ReserveDays(bool upgrade) => Enabled("economyReservesEnabled") ? (int)Number(upgrade ? "economyUpgradeReserveDays" : "economyRecruitReserveDays") : 0;
+        public double SiegeGoldMultiplier => Number(SiegeGoldMultiplierKey);
+        public double SiegeFoodMultiplier => Number(SiegeFoodMultiplierKey);
         public double GarrisonWageFactor => Enabled("economyGarrisonWagesEnabled") ? Number("economyGarrisonWageFactor") : 1;
         public int GarrisonMenPerFood => Enabled("economyGarrisonFoodEnabled") ? (int)Number("economyGarrisonMenPerFood") : 20;
         public double HealthyFood(double hearth, double nativeFood)
