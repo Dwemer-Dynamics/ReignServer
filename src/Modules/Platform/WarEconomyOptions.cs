@@ -35,7 +35,17 @@ namespace ReignBetaServer
             return "";
         }
         private static Dictionary<string, object> WarEconomyOptionsForClient(Dictionary<string, object> settings)
-            => TestDict("version", EconomyOptions.Version, "revision", ReadString(settings, "settingsRevision", ""), "values", ReadWarEconomyOptions(settings).Values());
+        {
+            var values = ReadWarEconomyOptions(settings).Values();
+            var siegeUpkeep = values.Where(pair => EconomyOptions.IsSiegeMultiplier(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            var campaignLogistics = values.Where(pair => EconomyOptions.IsCampaignLogisticsOption(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            foreach (string key in siegeUpkeep.Keys.Concat(campaignLogistics.Keys)) values.Remove(key);
+            return TestDict("version", EconomyOptions.Version, "revision", ReadString(settings, "settingsRevision", ""),
+                "values", values, EconomyOptions.SiegeUpkeepEnvelopeKey, siegeUpkeep,
+                EconomyOptions.CampaignLogisticsEnvelopeKey, campaignLogistics);
+        }
         private static string WarEconomyOptionsHtml()
         {
             var html = new StringBuilder(@"<div class='xpOptions' id='warEconomyOptions'><h3>War economy</h3>
@@ -75,10 +85,36 @@ namespace ReignBetaServer
             Group("Troop wages", "economyTroopWagesEnabled", "Wage schedule for regular troops in player, lord, patrol and garrison parties. Garrisons keep their existing quartering and other reductions. Mercenaries retain their native 50% premium; negotiated hero salaries and civilian parties keep their existing treatment. In-game quotes include the paying party’s modifiers. Off: native base wages for military troops.", k => k.StartsWith("economyTroopWageTier", StringComparison.Ordinal));
             Group("Recruitment and upgrades", "economyRecruitPricesEnabled", "Multipliers on the native discounted recruitment quote. Native upgrade prices derive from these recruitment prices once. Ransom prices are excluded. Off: native recruitment and upgrade quotes. Higher tiers must not have lower multipliers.", k => k.StartsWith("economyRecruitTier", StringComparison.Ordinal));
             Group("Village output", "economyVillageCurveEnabled", "The scale and hearth anchors affect bound food, village goods and supplementary food together. Output continues above 1,200 hearths at the final slope. Raid recovery still applies once; non-functioning villages produce nothing. Off: native hearth bands, with existing recovery and other modifiers retained.", k => k.StartsWith("economyVillage", StringComparison.Ordinal));
-            Group("Raid food disruption", "economyRaidFoodEnabled", "Actual raid damage disrupts food only, including fishing boats, nets and shore capacity. No extra hearth loss. Recovery accrues during functioning days; negative bound food change or security below 50 slows it once. Full looting recovers more slowly. At zero fishing capacity, existing voyages may finish and unload before boats wait ashore. Switching off retains damage and restores native fishing movement and catches.", k => k.StartsWith("economyRaid", StringComparison.Ordinal));
+            Group("Raid food disruption", "economyRaidFoodEnabled", "Actual raid damage disrupts food only, including fishing boats, nets and shore capacity. No extra hearth loss. Recovery accrues during functioning days; negative bound food change or security below 50 slows it once. Full looting recovers more slowly. At zero fishing capacity, existing voyages may finish and unload before boats wait ashore. Switching off retains damage and restores native fishing movement and catches.", k => k.StartsWith("economyRaid", StringComparison.Ordinal) && !EconomyOptions.IsFrontierRaidOption(k));
             Group("Garrison wages", "economyGarrisonWagesEnabled", "Multiply the regular garrison stack wage from the troop schedule, retaining native perks and Clan Accord reductions. Full garrison strength is preserved. Off: remove this quartering discount; the chosen troop wage schedule still applies.", k => k == "economyGarrisonWageFactor");
             Group("Garrison food", "economyGarrisonFoodEnabled", "More soldiers per food means lower garrison consumption. Native siege, building and governor effects still apply. Off: the native baseline of 20 soldiers per food.", k => k == "economyGarrisonMenPerFood");
             Group("Automatic spending reserves", "economyReservesEnabled", "Days of clan military wages retained before automatic recruitment or upgrades. Off: no precautionary reserve. Actual payer cash, outstanding recruitment liabilities, native budgets, food and capacity remain required. Manual player purchases never require this buffer.", k => k.EndsWith("ReserveDays", StringComparison.Ordinal));
+            html.Append("<details id='siegeUpkeepOptions'><summary>Army and siege upkeep</summary>");
+            Help("Attackers pay for active siege camps. At 1× gold, a camp costs 100 denars plus 1 per soldier per day, rising by 25% after seven days. At 1× food, besiegers need 20% extra food for the first seven days and 40% afterward. Set either multiplier to 0 to remove that surcharge.");
+            Fields("", EconomyOptions.IsSiegeMultiplier);
+            Help("Kingdom treasuries pay daily upkeep for troops in formed armies. Each member party uses extra food at the rate below. Set either value to 0 to disable that charge.");
+            Fields("", EconomyOptions.IsArmyUpkeepOption);
+            Toggle("economySiegeReadinessEnabled");
+            Help("NPC kingdoms check that they have enough treasury gold and provisions for the march and camp before starting an offensive siege.");
+            html.Append("</details>");
+            const string raidFallback = "economyRaidOffensiveFallbackEnabled";
+            const string raidShortTrip = "economyRaidShortTripEnabled";
+            const string raidDispatch = "economyRaidFrontierDispatchEnabled";
+            html.Append("<details id='frontierRaidOptions'><summary>NPC frontier raids</summary>");
+            Toggle(raidFallback);
+            Fields(raidFallback, k => k.StartsWith("economyRaidFallback", StringComparison.Ordinal));
+            Toggle(raidShortTrip);
+            Fields(raidShortTrip, k => k.StartsWith("economyRaidShortTrip", StringComparison.Ordinal));
+            Toggle(raidDispatch);
+            Fields(raidDispatch, k => k == "economyRaidFrontierDispatchIntervalDays");
+            Fields(raidFallback + " " + raidDispatch, k => k.StartsWith("economyRaidRepeat", StringComparison.Ordinal)
+                || k == "economyRaidSameTownSupplyPenaltyThresholdPercent");
+            html.Append("</details>");
+            html.Append("<details id='workshopEconomyOptions'><summary>Workshops</summary>");
+            Toggle("economyWorkshopUnlimitedOwnership");
+            Fields("", EconomyOptions.IsWorkshopOption);
+            Help("The price multiplier applies when the player buys a workshop. Towns keep their existing workshop slots.");
+            html.Append("</details>");
             const string caravans = "economyNpcTradeCaravansEnabled", convoys = "economyNpcTradeConvoysEnabled";
             html.Append("<details id='npcClanTradeOptions'><summary>NPC Clan Trade</summary>");
             Help("Clans pay one formation fee to the town, with native cultural discounts. The game supplies the same trading cash as it does for the player's standard caravan or convoy. Merchant crews run these parties without a noble captain. Convoys require War Sails and a suitable port.");
@@ -86,7 +122,7 @@ namespace ReignBetaServer
             Fields(caravans, k => k == "economyNpcTradeCaravanPrice" || k == "economyNpcTradeCaravanLimit");
             Toggle(convoys);
             Fields(convoys, k => k == "economyNpcTradeConvoyPrice" || k == "economyNpcTradeConvoyLimit");
-            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. Reign allows up to eight active sponsored trade parties worldwide. Disabling a mode or lowering its limit only affects future launches.");
+            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. Active parties count toward their clan’s land or sea limit. Disabling a mode or lowering its limit only affects future launches.");
             Fields(caravans + " " + convoys, k => k == "economyNpcTradeCashPercent" || k == "economyNpcTradeDailyChance");
             html.Append("</details>");
             return html.Append("<p id='warEconomyPreview' class='economyPreview xpHelp' aria-live='polite'></p><button type='button' onclick='resetWarEconomyOptions()'>Reset economy defaults</button> <button type='button' id='saveWarEconomyOptions' disabled onclick='saveWarEconomyOptions()'>Save economy options</button><div id='warEconomyOptionsStatus' role='status' aria-live='polite'></div></div>").ToString();
@@ -99,7 +135,7 @@ function economySaveButtons(){const economy=document.getElementById('saveWarEcon
 function beginWarEconomySave(){if(warEconomySaving)return false;warEconomySaving=true;economySaveButtons();return true;}
 function endWarEconomySave(){warEconomySaving=false;economySaveButtons();}
 function renderWarEconomyOptions(){
-  document.querySelectorAll('#warEconomyOptions fieldset').forEach(f=>f.disabled=!f.dataset.economyToggle.split(' ').some(key=>document.getElementById(key).checked));
+  document.querySelectorAll('#warEconomyOptions fieldset').forEach(f=>f.disabled=Boolean(f.dataset.economyToggle)&&!f.dataset.economyToggle.split(' ').some(key=>document.getElementById(key).checked));
   document.getElementById('economyVillageOutputScaleValue').textContent=document.getElementById('economyVillageOutputScale').value+'×';
   const wages=Array.from({length:8},(_,i)=>document.getElementById('economyTroopWageTier'+i).value);
   const stress=Number(document.getElementById('economyRaidStressSpeed').value),partial=Number(document.getElementById('economyRaidPartialDays').value),full=Number(document.getElementById('economyRaidFullDays').value);
