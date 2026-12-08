@@ -61,6 +61,11 @@ try {
     }
     assert.ok((await page.locator('#warEconomyPreview').innerText()).includes('3 / 6 / 12 / 18 / 24 / 40 / 68 / 92'));
     await capture('expanded-defaults');
+    const manningGroup = page.locator('#militaryManningOptions');
+    const fieldTarget = manningGroup.getByLabel('Player kingdom automatic peace party target (%)');
+    assert.equal(await page.locator('#economyPeaceGarrisonTargetPercent, #economyGarrisonWageFactor, #economyGarrisonWagesEnabled').count(),0);
+    assert.equal(await fieldTarget.inputValue(),'45');
+    await fieldTarget.fill('55');
     const siegeGroup = page.locator('#siegeUpkeepOptions');
     const siegeGold = siegeGroup.locator('#economySiegeGoldMultiplier');
     const siegeFood = siegeGroup.locator('#economySiegeFoodMultiplier');
@@ -91,6 +96,8 @@ try {
     await share.fill('45');await chance.fill('6.5');
     await page.locator('#saveWarEconomyOptions').click();
     await page.locator('#warEconomyOptionsStatus').filter({hasText:'Saved.'}).waitFor();
+    assert.equal(saved.economyPeaceFieldTargetPercent,55);
+    assert.equal(Object.hasOwn(saved,'economyPeaceGarrisonTargetPercent'),false);
     assert.equal(saved.economySiegeGoldMultiplier,0);
     assert.equal(saved.economySiegeFoodMultiplier,1.25);
     assert.equal(saved.economyArmyGoldPerSoldierDay,17);
@@ -105,6 +112,7 @@ try {
     assert.equal(await sea.isChecked(),true);assert.equal(await land.isChecked(),false);
     assert.equal(await seaPrice.inputValue(),'35000');assert.equal(await chance.inputValue(),'6.5');
     assert.equal(await siegeGold.inputValue(),'0');assert.equal(await siegeFood.inputValue(),'1.25');
+    assert.equal(await fieldTarget.inputValue(),'55');
     assert.equal(await armyGold.inputValue(),'17'); assert.equal(await armyFood.inputValue(),'15');
     assert.equal(await workshopPrice.inputValue(),'1.75'); assert.equal(await dispatchDays.inputValue(),'9');
     await land.check();
@@ -112,7 +120,7 @@ try {
     for(const key of fixture.switches)await page.locator('#'+key).uncheck();
     assert.equal(await page.locator('#economyTroopWageTier5').inputValue(),'45');
     for(const key of fixture.numbers) {
-      const alwaysAvailable = ['economySiege','economyArmy','economyWorkshop'].some(prefix=>key.startsWith(prefix));
+      const alwaysAvailable = ['economySiege','economyArmy','economyWorkshop','economyPeace'].some(prefix=>key.startsWith(prefix));
       assert.equal(await page.locator('#'+key).isDisabled(),!alwaysAvailable);
     }
     await capture('disabled-values-retained');
@@ -138,6 +146,7 @@ try {
     await page.locator('#saveWarEconomyOptions').click();
     await page.locator('#warEconomyOptionsStatus').filter({hasText:'Full looting recovery'}).waitFor();assert.equal(posts.length,before);
     await page.getByRole('button',{name:'Reset economy defaults',exact:true}).click();
+    assert.equal(await fieldTarget.inputValue(),'45');
     assert.equal(Number(await siegeGold.inputValue()),fixture.defaults.economySiegeGoldMultiplier);
     assert.equal(Number(await siegeFood.inputValue()),fixture.defaults.economySiegeFoodMultiplier);
     assert.equal(await page.locator('#economyTroopWageTier5').inputValue(),'40');
@@ -154,7 +163,7 @@ try {
     assert.ok(await page.locator('#saveWarEconomyOptions').isDisabled());
     await page.getByRole('button',{name:'Reset economy defaults',exact:true}).click();
     assert.ok(await page.locator('#saveWarEconomyOptions').isDisabled());await page.evaluate(()=>saveWarEconomyOptions());assert.equal(posts.length,attempts);await capture('load-error');
-    report.checks.push({width,defaults:true,collapsed:true,independentToggles:true,retainedValues:true,roundtrip:true,patchScope:true,staleRevision:true,strictNumbers:true,mergedCurves:true,raidRecoveryBounds:true,npcTradeRoundtrip:true,siegeRoundtrip:true,reset:true,saving:true,loadFailureGuard:true,saveFailure:true,noOverflow:true});
+    report.checks.push({width,defaults:true,collapsed:true,independentToggles:true,retainedValues:true,roundtrip:true,patchScope:true,staleRevision:true,strictNumbers:true,mergedCurves:true,raidRecoveryBounds:true,npcTradeRoundtrip:true,siegeRoundtrip:true,manningRoundtrip:true,reset:true,saving:true,loadFailureGuard:true,saveFailure:true,noOverflow:true});
     await context.close();
   }
   assert.deepEqual(report.errors,[]);report.ok=true;
