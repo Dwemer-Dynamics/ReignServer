@@ -18,8 +18,9 @@ namespace ReignBetaServer
             var originalFields = ReadDictionary(projection, "values");
             var siegeFields = ReadDictionary(projection, EconomyOptions.SiegeUpkeepEnvelopeKey);
             var logisticsFields = ReadDictionary(projection, EconomyOptions.CampaignLogisticsEnvelopeKey);
+            var manningFields = ReadDictionary(projection, EconomyOptions.MilitaryManningEnvelopeKey);
             Check("defaults_and_public_projection", ReadWarEconomyOptions(settings).TroopWage(5, false, 0) == 40
-                && originalFields.Count + siegeFields.Count + logisticsFields.Count == EconomyOptions.DefaultValues().Count
+                && originalFields.Count + siegeFields.Count + logisticsFields.Count + manningFields.Count == EconomyOptions.DefaultValues().Count
                 && !originalFields.ContainsKey("private_fixture"));
             Check("siege_defaults_and_legacy_envelope", siegeFields.Count == 2
                 && !originalFields.Keys.Any(EconomyOptions.IsSiegeMultiplier)
@@ -32,6 +33,11 @@ namespace ReignBetaServer
                 && ReadDouble(logisticsFields, "economyArmyFoodExtraPercent", -1) == 10
                 && ReadDouble(logisticsFields, "economyWorkshopPurchaseMultiplier", -1) == 1.5
                 && ReadDouble(logisticsFields, "economyRaidFrontierDispatchIntervalDays", -1) == 6);
+            Check("manning_defaults_and_legacy_envelope",
+                !originalFields.Keys.Any(EconomyOptions.IsMilitaryManningOption)
+                && !logisticsFields.Keys.Any(EconomyOptions.IsMilitaryManningOption)
+                && manningFields.Count == 1
+                && ReadDouble(manningFields, EconomyOptions.PeaceFieldTargetKey, -1) == 45);
             foreach (var pair in EconomyOptions.Switches)
             {
                 Check(pair.Key + ".strict", ValidateWarEconomyPatch(settings, TestDict(pair.Key, false)) == ""
@@ -101,6 +107,20 @@ namespace ReignBetaServer
                 && reloaded.Number("economyWorkshopPurchaseMultiplier") == 1.75
                 && reloaded.Number("economyRaidFrontierDispatchIntervalDays") == 9
                 && reloaded.SiegeFoodMultiplier == EconomyOptions.Defaults.SiegeFoodMultiplier);
+            var manningPatch = TestDict("expectedSettingsRevision", "current",
+                EconomyOptions.PeaceFieldTargetKey, 55, "economyPeaceGarrisonTargetPercent", 80);
+            var manningSettings = new Dictionary<string, object>(adjustedLogistics, StringComparer.Ordinal);
+            string manningError = ValidateWarEconomyPatch(manningSettings, manningPatch, requireRevision: true);
+            LlmProviderService.MergeProviderSettings(manningSettings, manningPatch);
+            var reloadedManning = ReadWarEconomyOptions(Json.Deserialize<Dictionary<string, object>>(Json.Serialize(manningSettings)));
+            Check("manning_independent_save_and_reload", manningError == ""
+                && reloadedManning.PeaceFieldTargetPercent == 55
+                && !reloadedManning.Values().Keys.Any(EconomyOptions.IsRetiredGarrisonOption)
+                && reloadedManning.Number("economyArmyGoldPerSoldierDay") == 0);
+            Check("manning_rejects_invalid_targets",
+                ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.PeaceFieldTargetKey, 9)) != ""
+                && ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.PeaceFieldTargetKey, 101)) != ""
+                && ValidateWarEconomyPatch(restored, TestDict(EconomyOptions.PeaceFieldTargetKey, 70.5)) != "");
             Check("production_registered", ReignXpOptionsHtml().Contains("id='warEconomyOptions'")
                 && ReignXpOptionsScript().Contains("warEconomySettingsForSave")
                 && ReignXpOptionsForClient(restored).ContainsKey("warEconomy"));

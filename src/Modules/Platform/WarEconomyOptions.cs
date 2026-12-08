@@ -24,6 +24,7 @@ namespace ReignBetaServer
             var merged = ReadWarEconomyOptions(settings).Values();
             foreach (var pair in incoming.Where(p => p.Key.StartsWith(EconomyOptions.Prefix, StringComparison.OrdinalIgnoreCase)))
             {
+                if (EconomyOptions.IsRetiredGarrisonOption(pair.Key)) continue;
                 if (!merged.ContainsKey(pair.Key)) return "Unknown War Economy option: " + pair.Key;
                 merged[pair.Key] = pair.Value;
             }
@@ -41,10 +42,12 @@ namespace ReignBetaServer
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
             var campaignLogistics = values.Where(pair => EconomyOptions.IsCampaignLogisticsOption(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            foreach (string key in siegeUpkeep.Keys.Concat(campaignLogistics.Keys)) values.Remove(key);
+            var militaryManning = values.Where(pair => EconomyOptions.IsMilitaryManningOption(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            foreach (string key in siegeUpkeep.Keys.Concat(campaignLogistics.Keys).Concat(militaryManning.Keys)) values.Remove(key);
             return TestDict("version", EconomyOptions.Version, "revision", ReadString(settings, "settingsRevision", ""),
                 "values", values, EconomyOptions.SiegeUpkeepEnvelopeKey, siegeUpkeep,
-                EconomyOptions.CampaignLogisticsEnvelopeKey, campaignLogistics);
+                EconomyOptions.CampaignLogisticsEnvelopeKey, campaignLogistics, EconomyOptions.MilitaryManningEnvelopeKey, militaryManning);
         }
         private static string WarEconomyOptionsHtml()
         {
@@ -82,13 +85,18 @@ namespace ReignBetaServer
                 Fields(toggle, numberFilter);
                 html.Append("</details>");
             }
-            Group("Troop wages", "economyTroopWagesEnabled", "Wage schedule for regular troops in player, lord, patrol and garrison parties. Garrisons keep their existing quartering and other reductions. Mercenaries retain their native 50% premium; negotiated hero salaries and civilian parties keep their existing treatment. In-game quotes include the paying party’s modifiers. Off: native base wages for military troops.", k => k.StartsWith("economyTroopWageTier", StringComparison.Ordinal));
+            Group("Troop wages", "economyTroopWagesEnabled", "Wage schedule for regular troops in player, lord, patrol and garrison parties. Mercenaries retain their native 50% premium. Negotiated hero salaries and civilian parties keep their existing treatment. In-game quotes include the paying party’s modifiers. Switching off restores native base wages for military troops.", k => k.StartsWith("economyTroopWageTier", StringComparison.Ordinal));
             Group("Recruitment and upgrades", "economyRecruitPricesEnabled", "Multipliers on the native discounted recruitment quote. Native upgrade prices derive from these recruitment prices once. Ransom prices are excluded. Off: native recruitment and upgrade quotes. Higher tiers must not have lower multipliers.", k => k.StartsWith("economyRecruitTier", StringComparison.Ordinal));
             Group("Village output", "economyVillageCurveEnabled", "The scale and hearth anchors affect bound food, village goods and supplementary food together. Output continues above 1,200 hearths at the final slope. Raid recovery still applies once; non-functioning villages produce nothing. Off: native hearth bands, with existing recovery and other modifiers retained.", k => k.StartsWith("economyVillage", StringComparison.Ordinal));
             Group("Raid food disruption", "economyRaidFoodEnabled", "Actual raid damage disrupts food only, including fishing boats, nets and shore capacity. No extra hearth loss. Recovery accrues during functioning days; negative bound food change or security below 50 slows it once. Full looting recovers more slowly. At zero fishing capacity, existing voyages may finish and unload before boats wait ashore. Switching off retains damage and restores native fishing movement and catches.", k => k.StartsWith("economyRaid", StringComparison.Ordinal) && !EconomyOptions.IsFrontierRaidOption(k));
-            Group("Garrison wages", "economyGarrisonWagesEnabled", "Multiply the regular garrison stack wage from the troop schedule, retaining native perks and Clan Accord reductions. Full garrison strength is preserved. Off: remove this quartering discount; the chosen troop wage schedule still applies.", k => k == "economyGarrisonWageFactor");
             Group("Garrison food", "economyGarrisonFoodEnabled", "More soldiers per food means lower garrison consumption. Native siege, building and governor effects still apply. Off: the native baseline of 20 soldiers per food.", k => k == "economyGarrisonMenPerFood");
             Group("Automatic spending reserves", "economyReservesEnabled", "Days of clan military wages retained before automatic recruitment or upgrades. Off: no precautionary reserve. Actual payer cash, outstanding recruitment liabilities, native budgets, food and capacity remain required. Manual player purchases never require this buffer.", k => k.EndsWith("ReserveDays", StringComparison.Ordinal));
+            html.Append("<details id='militaryManningOptions'><summary>Military manning</summary>");
+            Help("In AI kingdoms at peace, each landed clan can field one party at up to 50% of its native capacity. During war, the normal party limits apply. For a player-led kingdom, the automatic peace target below is the base before diplomatic pressure and sovereign orders.");
+            Help("When war begins, AI clans mobilize available commanders through the native party system. For 15 days, functioning towns and villages on both sides refill volunteer slots each campaign hour. Parties still recruit and pay for those volunteers normally.");
+            Help("In reserve mode, a garrison fields one quarter of its troops and pays one quarter of its full wage bill. The others return in daily installments over five campaign days. A siege keeps outside reserves from entering until it lifts. Use Garrison reserves in your own town or castle menu to stand troops down or call them up.");
+            Fields("", EconomyOptions.IsMilitaryManningOption);
+            html.Append("</details>");
             html.Append("<details id='siegeUpkeepOptions'><summary>Army and siege upkeep</summary>");
             Help("Attackers pay for active siege camps. At 1× gold, a camp costs 100 denars plus 1 per soldier per day, rising by 25% after seven days. At 1× food, besiegers need 20% extra food for the first seven days and 40% afterward. Set either multiplier to 0 to remove that surcharge.");
             Fields("", EconomyOptions.IsSiegeMultiplier);
