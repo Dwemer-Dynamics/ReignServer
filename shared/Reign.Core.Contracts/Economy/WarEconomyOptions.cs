@@ -16,6 +16,8 @@ namespace Reign.Core.Contracts.Economy
         public const string SiegeFoodMultiplierKey = "economySiegeFoodMultiplier";
         public const string SiegeUpkeepEnvelopeKey = "siegeUpkeep";
         public const string CampaignLogisticsEnvelopeKey = "campaignLogistics";
+        public const string MilitaryManningEnvelopeKey = "militaryManning";
+        public const string PeaceFieldTargetKey = "economyPeaceFieldTargetPercent";
         public const int LongSiegeDays = 7;
         public const double LongSiegeGoldFactor = 1.25;
         public const double SiegeCampFoodSurcharge = .20;
@@ -33,6 +35,9 @@ namespace Reign.Core.Contracts.Economy
             || key.StartsWith("economyRaidSameTown", StringComparison.Ordinal);
         public static bool IsCampaignLogisticsOption(string key) => IsArmyUpkeepOption(key)
             || IsWorkshopOption(key) || IsFrontierRaidOption(key) || key == "economySiegeReadinessEnabled";
+        public static bool IsMilitaryManningOption(string key) => key == PeaceFieldTargetKey;
+        public static bool IsRetiredGarrisonOption(string key)
+            => key == "economyPeaceGarrisonTargetPercent" || key == "economyGarrisonWagesEnabled" || key == "economyGarrisonWageFactor";
         public sealed class NumberOption
         {
             public string Label { get; }
@@ -47,7 +52,6 @@ namespace Reign.Core.Contracts.Economy
             ["economyTroopWagesEnabled"] = "Custom troop wages",
             ["economyRecruitPricesEnabled"] = "Recruitment and upgrade premiums",
             ["economyVillageCurveEnabled"] = "Continuous village output",
-            ["economyGarrisonWagesEnabled"] = "Garrison wage savings",
             ["economyGarrisonFoodEnabled"] = "Garrison food savings",
             ["economyReservesEnabled"] = "Automatic military spending reserves",
             ["economyRaidFoodEnabled"] = "Raid food disruption",
@@ -76,7 +80,7 @@ namespace Reign.Core.Contracts.Economy
             result["economyVillageFood300"] = new NumberOption("Output at 300 hearths", 11, .1, 100, .1);
             result["economyVillageFood600"] = new NumberOption("Output at 600 hearths", 16.5, .1, 150, .1);
             result["economyVillageFood1200"] = new NumberOption("Output at 1,200 hearths", 22, .1, 200, .1);
-            result["economyGarrisonWageFactor"] = new NumberOption("Garrison wage factor", .75, .1, 1, .05);
+            result[PeaceFieldTargetKey] = new NumberOption("Player kingdom automatic peace party target (%)", 45, 10, 100, 1);
             result["economyGarrisonMenPerFood"] = new NumberOption("Garrison soldiers per food", 25, 20, 100, 1);
             result["economyRecruitReserveDays"] = new NumberOption("Recruitment wage reserve (days)", 7, 0, 30, 1);
             result["economyUpgradeReserveDays"] = new NumberOption("Upgrade wage reserve (days)", 14, 0, 60, 1);
@@ -124,7 +128,7 @@ namespace Reign.Core.Contracts.Economy
             if (input == null) { error = "War Economy options are missing."; return false; }
             var values = DefaultValues();
             foreach (string key in input.Keys.Where(key => key.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)))
-                if (!values.ContainsKey(key)) { error = "Unknown War Economy option: " + key; return false; }
+                if (!values.ContainsKey(key) && !IsRetiredGarrisonOption(key)) { error = "Unknown War Economy option: " + key; return false; }
             foreach (string key in Switches.Keys)
             {
                 if (!input.TryGetValue(key, out var value)) { if (requireComplete) { error = "Missing " + key; return false; } continue; }
@@ -169,7 +173,7 @@ namespace Reign.Core.Contracts.Economy
         public int ReserveDays(bool upgrade) => Enabled("economyReservesEnabled") ? (int)Number(upgrade ? "economyUpgradeReserveDays" : "economyRecruitReserveDays") : 0;
         public double SiegeGoldMultiplier => Number(SiegeGoldMultiplierKey);
         public double SiegeFoodMultiplier => Number(SiegeFoodMultiplierKey);
-        public double GarrisonWageFactor => Enabled("economyGarrisonWagesEnabled") ? Number("economyGarrisonWageFactor") : 1;
+        public int PeaceFieldTargetPercent => (int)Number(PeaceFieldTargetKey);
         public int GarrisonMenPerFood => Enabled("economyGarrisonFoodEnabled") ? (int)Number("economyGarrisonMenPerFood") : 20;
         public double HealthyFood(double hearth, double nativeFood)
         {
