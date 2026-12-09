@@ -345,7 +345,8 @@
     "visitingFieldPartyDiscount": false,
     "heroOrGuestSalaryDiscount": false,
     "automaticRecruitmentOnly": true,
-    "manualPlayerAndExplicitPlayerForceOrder": "ordinary resource gates, no peace ceiling",
+    "mainPartyRecruitment": "ordinary resource gates and native party capacity",
+    "playerKingdomFieldCap": "Peace Standing enforces the chosen or Automatic ceiling on subordinate lord parties; War Standing restores native capacity; campaign recruitment orders respect the ceiling",
     "legacyOversizedParties": "eligible field parties release the healthy surplus proportionally by tier across five campaign days; original per-generation deadline and fractional carry persist; unsafe parties catch up when safe",
     "nativeAcceptance": "pending",
     "drawdown": {

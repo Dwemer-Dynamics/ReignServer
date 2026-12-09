@@ -12,6 +12,19 @@ namespace Reign.Core.Contracts.Economy
         public const int Version = 1;
         public const string Prefix = "economy";
         public const string NpcTradePrefix = "economyNpcTrade";
+        public const string QuietTradePrefix = NpcTradePrefix + "Quiet";
+        public const string QuietTradeEnvelopeKey = "quietTownTrade";
+        public static bool IsQuietTradeOption(string key) => key.StartsWith(QuietTradePrefix, StringComparison.Ordinal);
+        public const string QuietTradeEnabledKey = QuietTradePrefix + "Enabled";
+        public const string QuietTradeWartimeKey = QuietTradePrefix + "WartimeEnabled";
+        private const string QuietBuyKey = QuietTradePrefix + "BuyPercent", QuietSellKey = QuietTradePrefix + "SellPercent",
+            QuietGapKey = QuietTradePrefix + "GapDays", QuietWindowKey = QuietTradePrefix + "WindowDays",
+            QuietMeaningfulKey = QuietTradePrefix + "MeaningfulPercent", QuietRecoveryKey = QuietTradePrefix + "RecoveryDays",
+            QuietTravelRankKey = QuietTradePrefix + "LongHaulRankPercent", QuietFreightRateKey = QuietTradePrefix + "LongHaulRebatePercent",
+            QuietTravelStartKey = QuietTradePrefix + "LongHaulStartDays", QuietTravelFullKey = QuietTradePrefix + "LongHaulFullDays",
+            QuietFreightCapKey = QuietTradePrefix + "LongHaulTownDailyCap";
+        public const int QuietTradeMaxHistoryDays = 56;
+        public const int QuietTradeMaxBonusPercent = 20;
         public const string SiegeGoldMultiplierKey = "economySiegeGoldMultiplier";
         public const string SiegeFoodMultiplierKey = "economySiegeFoodMultiplier";
         public const string SiegeUpkeepEnvelopeKey = "siegeUpkeep";
@@ -61,7 +74,9 @@ namespace Reign.Core.Contracts.Economy
             ["economyRaidShortTripEnabled"] = "Allow adequately supplied short raids",
             ["economyRaidFrontierDispatchEnabled"] = "Allow NPC kingdoms to assign frontier raids",
             ["economyNpcTradeCaravansEnabled"] = "Enable NPC clan caravans",
-            ["economyNpcTradeConvoysEnabled"] = "Enable NPC clan convoys"
+            ["economyNpcTradeConvoysEnabled"] = "Enable NPC clan convoys",
+            [QuietTradeEnabledKey] = "Quiet-town trade bonuses",
+            [QuietTradeWartimeKey] = "Allow bonuses on non-hostile wartime trade routes"
         });
         public static IReadOnlyDictionary<string, NumberOption> Numbers { get; } = CreateNumbers();
         private static IReadOnlyDictionary<string, NumberOption> CreateNumbers()
@@ -107,6 +122,17 @@ namespace Reign.Core.Contracts.Economy
             result["economyNpcTradeDailyChance"] = new NumberOption("Daily launch chance per eligible clan (%)", 4, 0, 100, .1);
             result["economyNpcTradeCaravanLimit"] = new NumberOption("Active caravans per clan", 1, 1, 8, 1);
             result["economyNpcTradeConvoyLimit"] = new NumberOption("Active convoys per clan", 1, 1, 8, 1);
+            result[QuietBuyKey] = new NumberOption("Buying bonus (%)", 12, 0, QuietTradeMaxBonusPercent, 1);
+            result[QuietSellKey] = new NumberOption("Selling bonus (%)", 16, 0, QuietTradeMaxBonusPercent, 1);
+            result[QuietGapKey] = new NumberOption("Days without a meaningful trade for the full bonus", 7, 1, QuietTradeMaxHistoryDays, 1);
+            result[QuietWindowKey] = new NumberOption("Recent trade lookback (days)", 14, 1, QuietTradeMaxHistoryDays, 1);
+            result[QuietMeaningfulKey] = new NumberOption("Meaningful trade size (% of median stay)", 25, 1, 100, 1);
+            result[QuietRecoveryKey] = new NumberOption("Distinct trade days to remove the bonus", 3, 1, QuietTradeMaxHistoryDays, 1);
+            result[QuietTravelRankKey] = new NumberOption("Extra long-haul route score (%)", 25, 0, 30, 1);
+            result[QuietFreightRateKey] = new NumberOption("Maximum scarce-goods freight rebate (%)", 6, 0, 10, .5);
+            result[QuietTravelStartKey] = new NumberOption("Journey length where long-haul bonuses begin (days)", 1, .25, 10, .25);
+            result[QuietTravelFullKey] = new NumberOption("Journey length for the full long-haul bonus (days)", 4, .5, 14, .25);
+            result[QuietFreightCapKey] = new NumberOption("Maximum freight funding per town per day (denars)", 250, 0, 1000, 1);
             return new ReadOnlyDictionary<string, NumberOption>(result);
         }
         private readonly IReadOnlyDictionary<string, object> _values;
@@ -115,6 +141,7 @@ namespace Reign.Core.Contracts.Economy
         public static Dictionary<string, object> DefaultValues()
         {
             var values = Switches.Keys.ToDictionary(key => key, key => (object)!key.StartsWith(NpcTradePrefix, StringComparison.Ordinal), StringComparer.Ordinal);
+            values[QuietTradeWartimeKey] = true;
             foreach (var pair in Numbers) values[pair.Key] = pair.Value.Default;
             return values;
         }
@@ -159,6 +186,10 @@ namespace Reign.Core.Contracts.Economy
             double a = N("economyVillageFood10"), b = N("economyVillageFood300"), c = N("economyVillageFood600"), d = N("economyVillageFood1200");
             if (a >= b || b > c || c > d || (d - c) / 600 > (c - b) / 300 + .000001)
             { error = "Village output must rise from 10 to 300 hearths, never decrease, and grow no faster above 600 hearths."; return false; }
+            if (N(QuietGapKey) > N(QuietWindowKey) || N(QuietRecoveryKey) > N(QuietWindowKey))
+            { error = "Quiet-town gap and recovery days must fit within the recent trade lookback."; return false; }
+            if (N(QuietTravelFullKey) <= N(QuietTravelStartKey))
+            { error = "The full long-haul bonus must require a longer journey than the starting threshold."; return false; }
             options = new WarEconomyOptions(values);
             return true;
         }
@@ -166,6 +197,18 @@ namespace Reign.Core.Contracts.Economy
             => !Enabled("economyTroopWagesEnabled") ? nativeWage : (int)(Number("economyTroopWageTier" + Math.Max(0, Math.Min(7, tier))) * (mercenary ? 1.5 : 1));
         public double RecruitMultiplier(int tier) => Enabled("economyRecruitPricesEnabled") ? Number("economyRecruitTier" + Math.Max(0, Math.Min(7, tier))) : 1;
         public bool NpcTradeEnabled(bool convoy) => Enabled(convoy ? "economyNpcTradeConvoysEnabled" : "economyNpcTradeCaravansEnabled");
+        public bool QuietTradeEnabled => Enabled(QuietTradeEnabledKey);
+        public double QuietTradeRate(bool caravanBuying) => Number(caravanBuying ? QuietBuyKey : QuietSellKey) / 100;
+        public int QuietTradeGapDays => (int)Number(QuietGapKey);
+        public int QuietTradeWindowDays => (int)Number(QuietWindowKey);
+        public double QuietTradeMeaningfulFraction => Number(QuietMeaningfulKey) / 100;
+        public int QuietTradeRecoveryDays => (int)Number(QuietRecoveryKey);
+        public bool QuietTradeWartimeEnabled => Enabled(QuietTradeWartimeKey);
+        public double QuietTravelRankRate => Number(QuietTravelRankKey) / 100;
+        public double QuietFreightRebateRate => Number(QuietFreightRateKey) / 100;
+        public double QuietTravelStartDays => Number(QuietTravelStartKey);
+        public double QuietTravelFullDays => Number(QuietTravelFullKey);
+        public int QuietFreightTownDailyCap => (int)Number(QuietFreightCapKey);
         public int NpcTradePrice(bool convoy) => (int)Number(convoy ? "economyNpcTradeConvoyPrice" : "economyNpcTradeCaravanPrice");
         public int NpcTradeLimit(bool convoy) => (int)Number(convoy ? "economyNpcTradeConvoyLimit" : "economyNpcTradeCaravanLimit");
         public int NpcTradeCashPercent => (int)Number("economyNpcTradeCashPercent");
