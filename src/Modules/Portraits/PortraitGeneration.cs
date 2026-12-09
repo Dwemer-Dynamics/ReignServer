@@ -318,6 +318,10 @@ namespace ReignBetaServer
                     phase.Stop();
                     timing["productValidationMs"] = phase.ElapsedMilliseconds;
                 }
+                else
+                {
+                    call.ImageBytes = CompactGeneratedImage(call.ImageBytes);
+                }
 
                 var generationStages = new List<Dictionary<string, object>>
                 {

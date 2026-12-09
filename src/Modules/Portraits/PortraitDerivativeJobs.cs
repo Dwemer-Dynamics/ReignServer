@@ -185,13 +185,14 @@ namespace ReignBetaServer
             }
             PortraitFaceFocus focus = DetectPortraitFaceFocus(rgba, sourceWidth, sourceHeight);
 
-            PortraitDerivativeBuild build = PortraitDerivativeCore.BuildV2(
+            PortraitDerivativeBuild build = PortraitDerivativeCore.BuildV2WithZoomEncoder(
                 rgba,
                 sourceWidth,
                 sourceHeight,
                 sourceInfo,
                 PngEncoder.EncodeRgba,
-                focus);
+                focus,
+                PngEncoder.EncodeCompactRgba);
             byte[] manifestBytes = Encoding.UTF8.GetBytes(Json.Serialize(build.Manifest));
             if (!PortraitDerivativeCore.CommitV2(sourcePath, outputDirectory, build, manifestBytes, out string error))
             {
@@ -431,6 +432,31 @@ namespace ReignBetaServer
                 AddPortraitDerivativeTest(rows, "face_focused_neck_crop", focusX == 37 && focusY == 4 && focusWidth == 26 && focusHeight == 32,
                     "Expected x=37,y=4,w=26,h=32; received x=" + focusX + ",y=" + focusY + ",w=" + focusWidth + ",h=" + focusHeight + ".");
 
+                const int compactWidth = 256, compactHeight = 32;
+                byte[] gradient = new byte[compactWidth * compactHeight * 4];
+                for (int row = 0; row < compactHeight; row++)
+                {
+                    for (int column = 0; column < compactWidth; column++)
+                    {
+                        int i = (row * compactWidth + column) * 4;
+                        gradient[i] = (byte)column;
+                        gradient[i + 1] = (byte)(255 - column);
+                        gradient[i + 2] = (byte)((column + row) % 256);
+                        gradient[i + 3] = (byte)((column + row * 3) % 256);
+                    }
+                }
+                byte[] compactPng = PngEncoder.EncodeCompactRgba(gradient, compactWidth, compactHeight);
+                byte[] compactPixels = PngReencode.DecodeToRgba(compactPng, out int decodedWidth, out int decodedHeight);
+                bool withinColorLimit = compactPixels != null && compactPixels.Length == gradient.Length
+                    && gradient.Select((value, index) => Math.Abs(value - compactPixels[index]) <= (index % 4 == 3 ? 0 : 2)).All(value => value);
+                AddPortraitDerivativeTest(rows, "compact_png_preserves_layout_alpha_and_color_bound",
+                    decodedWidth == compactWidth && decodedHeight == compactHeight && withinColorLimit,
+                    "Compact PNG must keep dimensions and alpha and change each RGB value by at most two steps.");
+                AddPortraitDerivativeTest(rows, "compact_png_is_smaller_and_idempotent", compactPixels != null
+                    && compactPng.Length < PngEncoder.EncodeRgba(gradient, compactWidth, compactHeight).Length
+                    && compactPng.SequenceEqual(PngEncoder.EncodeCompactRgba(compactPixels, compactWidth, compactHeight)),
+                    "Repacking the saved portrait should reproduce the same compact PNG without additional color loss.");
+
                 string output = Path.Combine(tempRoot, "cache", "campaign", "hero");
                 Directory.CreateDirectory(output);
                 int sourceWidth = 100;
@@ -453,7 +479,8 @@ namespace ReignBetaServer
                 File.WriteAllBytes(sourcePath, sourcePng);
                 byte[] masterBefore = File.ReadAllBytes(sourcePath);
                 FileInfo sourceInfo = new FileInfo(sourcePath);
-                PortraitDerivativeBuild build = PortraitDerivativeCore.BuildV2(rgba, sourceWidth, sourceHeight, sourceInfo, PngEncoder.EncodeRgba, testFocus);
+                PortraitDerivativeBuild build = PortraitDerivativeCore.BuildV2WithZoomEncoder(rgba, sourceWidth, sourceHeight, sourceInfo,
+                    PngEncoder.EncodeRgba, testFocus, PngEncoder.EncodeCompactRgba);
                 byte[] manifestBytes = Encoding.UTF8.GetBytes(Json.Serialize(build.Manifest));
                 bool committed = PortraitDerivativeCore.CommitV2(sourcePath, output, build, manifestBytes, out string commitError);
                 AddPortraitDerivativeTest(rows, "atomic_v2_commit", committed, commitError ?? "The complete v2 set committed successfully.");

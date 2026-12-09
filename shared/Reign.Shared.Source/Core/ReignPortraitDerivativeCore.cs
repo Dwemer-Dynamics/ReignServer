@@ -101,8 +101,18 @@ namespace ReignPortraits
             FileInfo sourceInfo,
             Func<byte[], int, int, byte[]> encodeRgba,
             PortraitFaceFocus focus = null)
+            => BuildV2WithZoomEncoder(sourceRgba, sourceWidth, sourceHeight, sourceInfo, encodeRgba, focus, encodeRgba);
+
+        public static PortraitDerivativeBuild BuildV2WithZoomEncoder(
+            byte[] sourceRgba,
+            int sourceWidth,
+            int sourceHeight,
+            FileInfo sourceInfo,
+            Func<byte[], int, int, byte[]> encodeRgba,
+            PortraitFaceFocus focus,
+            Func<byte[], int, int, byte[]> encodeZoomRgba)
         {
-            if (sourceRgba == null || sourceInfo == null || encodeRgba == null
+            if (sourceRgba == null || sourceInfo == null || encodeRgba == null || encodeZoomRgba == null
                 || sourceWidth <= 0 || sourceHeight <= 0
                 || sourceRgba.Length < sourceWidth * sourceHeight * 4)
             {
@@ -143,7 +153,7 @@ namespace ReignPortraits
             byte[] thumbnailPng = encodeRgba(ResizeBilinear(cropRgba, cropWidth, cropHeight, thumbnailWidth, thumbnailHeight), thumbnailWidth, thumbnailHeight);
             byte[] partyThumbnailPng = encodeRgba(ResizeBilinear(wideCropRgba, wideCropWidth, wideCropHeight, partyThumbnailWidth, partyThumbnailHeight), partyThumbnailWidth, partyThumbnailHeight);
             byte[] portraitPng = encodeRgba(ResizeBilinear(cropRgba, cropWidth, cropHeight, portraitWidth, portraitHeight), portraitWidth, portraitHeight);
-            byte[] zoomPng = encodeRgba(ResizeBilinear(sourceRgba, sourceWidth, sourceHeight, zoomWidth, zoomHeight), zoomWidth, zoomHeight);
+            byte[] zoomPng = encodeZoomRgba(ResizeBilinear(sourceRgba, sourceWidth, sourceHeight, zoomWidth, zoomHeight), zoomWidth, zoomHeight);
             if (thumbnailPng == null || thumbnailPng.Length == 0
                 || partyThumbnailPng == null || partyThumbnailPng.Length == 0
                 || portraitPng == null || portraitPng.Length == 0
@@ -208,6 +218,16 @@ namespace ReignPortraits
             FileInfo sourceInfo,
             Func<byte[], int, int, byte[]> encodeRgba,
             PortraitFaceFocus focus)
+            => BuildRequiredFocusedV2WithZoomEncoder(sourceRgba, sourceWidth, sourceHeight, sourceInfo, encodeRgba, focus, encodeRgba);
+
+        public static PortraitDerivativeBuild BuildRequiredFocusedV2WithZoomEncoder(
+            byte[] sourceRgba,
+            int sourceWidth,
+            int sourceHeight,
+            FileInfo sourceInfo,
+            Func<byte[], int, int, byte[]> encodeRgba,
+            PortraitFaceFocus focus,
+            Func<byte[], int, int, byte[]> encodeZoomRgba)
         {
             if (!IsValidFocus(focus) || focus.CandidateCount != 1)
             {
@@ -215,7 +235,7 @@ namespace ReignPortraits
                     "A generated AI portrait requires exactly one server-validated face focus; legacy fallback cropping is not allowed.");
             }
 
-            return BuildV2(sourceRgba, sourceWidth, sourceHeight, sourceInfo, encodeRgba, focus);
+            return BuildV2WithZoomEncoder(sourceRgba, sourceWidth, sourceHeight, sourceInfo, encodeRgba, focus, encodeZoomRgba);
         }
 
         public static void CalculateFocusedCrop(int sourceWidth, int sourceHeight, PortraitFaceFocus focus, double aspect,

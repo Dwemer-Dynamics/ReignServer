@@ -156,7 +156,15 @@ namespace ReignBetaServer
                 WriteSharedPortraitAtomic(target + ".original.png", raw);
                 SaveChatViewJob(c, job);
                 var restored = ChatViewResponse(campaign, job, true);
-                Check("publication_recovers_without_providers", ReadString(restored, "status", "") == "ready" && ReadString(restored, "imageSha256", "") == Sha256Hex(raw));
+                byte[] published = File.Exists(target) ? File.ReadAllBytes(target) : null;
+                byte[] publishedPixels = PngReencode.DecodeToRgba(published, out int publishedWidth, out int publishedHeight);
+                byte[] originalPixels = PngReencode.DecodeToRgba(raw, out _, out _);
+                Check("publication_recovers_without_providers", ReadString(restored, "status", "") == "ready"
+                    && publishedPixels != null && publishedWidth == 384 && publishedHeight == 256
+                    && publishedPixels.Length == originalPixels.Length && published.Length <= raw.Length
+                    && originalPixels.Select((value, index) => Math.Abs(value - publishedPixels[index]) <= (index % 4 == 3 ? 0 : 2)).All(value => value)
+                    && ReadString(restored, "imageSha256", "") == Sha256Hex(published)
+                    && File.ReadAllBytes(target + ".original.png").SequenceEqual(raw));
                 PortraitsSelfTestStore.InsertChatViewRequests(c, TestDict("request", new string('b', 32), "job", ReadString(job, "jobId", "")));
                 request["requestId"] = new string('b', 32); request["worldDay"] = 5d;
                 Check("transport_retry_uses_admitted_job", ReadString(ChatViewApi(request, "start"), "jobId", "") == ReadString(job, "jobId", ""));
