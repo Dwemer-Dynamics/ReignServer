@@ -1,7 +1,7 @@
 {
   "schema": "reign-release-v1",
-  "version": "0.1.1",
-  "releaseSequence": 2,
+  "version": "1.0.0",
+  "releaseSequence": 3,
   "protocolVersion": 1,
   "contentVersion": "2026.09.14",
   "runtimeVersion": "2026.09.14",

@@ -129,10 +129,10 @@ namespace Reign.Core.Contracts.Economy
             result[QuietMeaningfulKey] = new NumberOption("Meaningful trade size (% of median stay)", 25, 1, 100, 1);
             result[QuietRecoveryKey] = new NumberOption("Distinct trade days to remove the bonus", 3, 1, QuietTradeMaxHistoryDays, 1);
             result[QuietTravelRankKey] = new NumberOption("Extra long-haul route score (%)", 25, 0, 30, 1);
-            result[QuietFreightRateKey] = new NumberOption("Maximum scarce-goods freight rebate (%)", 6, 0, 10, .5);
+            result[QuietFreightRateKey] = new NumberOption("Full-distance rebate on caravan sales (%)", 6, 0, 10, .5);
             result[QuietTravelStartKey] = new NumberOption("Journey length where long-haul bonuses begin (days)", 1, .25, 10, .25);
             result[QuietTravelFullKey] = new NumberOption("Journey length for the full long-haul bonus (days)", 4, .5, 14, .25);
-            result[QuietFreightCapKey] = new NumberOption("Maximum freight funding per town per day (denars)", 250, 0, 1000, 1);
+            result[QuietFreightCapKey] = new NumberOption("Maximum local tariff contribution per town per day (denars)", 250, 0, 1000, 1);
             return new ReadOnlyDictionary<string, NumberOption>(result);
         }
         private readonly IReadOnlyDictionary<string, object> _values;

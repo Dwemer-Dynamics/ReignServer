@@ -137,7 +137,7 @@ namespace ReignBetaServer
             Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. A landed clan can field up to three caravans and convoys combined, subject to its limits below. Disabling launches or lowering a limit leaves current merchants on their routes.");
             Fields(caravans + " " + convoys, k => k == "economyNpcTradeCashPercent" || k == "economyNpcTradeDailyChance");
             Toggle(EconomyOptions.QuietTradeEnabledKey);
-            Help("Favor underserved markets for NPC clan merchants. Buying and selling are measured independently. A longer trip must cover its travel costs and match the best nearby profit per day with an allowance for risk. Towns reserve a limited share of trade taxes to close an eligible gap and pay after scarce goods are delivered.");
+            Help("Favor underserved markets for NPC clan merchants. Buying and selling are measured independently. Caravans earn a distance-based rebate when they sell goods they brought from another town. Town tariffs contribute up to the configured limit and a campaign subsidy covers the rest. The route comparison includes the expected rebate and travel costs.");
             Toggle(EconomyOptions.QuietTradeWartimeKey);
             Help("Wartime bonuses require a non-hostile destination free of siege and fighting. Enemy lords can still attack these merchants. Set either long-haul rate to 0 to disable that part.");
             Fields(EconomyOptions.QuietTradeEnabledKey, EconomyOptions.IsQuietTradeOption);
