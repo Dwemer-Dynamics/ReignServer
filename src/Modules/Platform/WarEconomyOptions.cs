@@ -44,10 +44,14 @@ namespace ReignBetaServer
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
             var militaryManning = values.Where(pair => EconomyOptions.IsMilitaryManningOption(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            foreach (string key in siegeUpkeep.Keys.Concat(campaignLogistics.Keys).Concat(militaryManning.Keys)) values.Remove(key);
+            var quietTrade = values.Where(pair => EconomyOptions.IsQuietTradeOption(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            foreach (string key in siegeUpkeep.Keys.Concat(campaignLogistics.Keys).Concat(militaryManning.Keys).Concat(quietTrade.Keys))
+                values.Remove(key);
             return TestDict("version", EconomyOptions.Version, "revision", ReadString(settings, "settingsRevision", ""),
                 "values", values, EconomyOptions.SiegeUpkeepEnvelopeKey, siegeUpkeep,
-                EconomyOptions.CampaignLogisticsEnvelopeKey, campaignLogistics, EconomyOptions.MilitaryManningEnvelopeKey, militaryManning);
+                EconomyOptions.CampaignLogisticsEnvelopeKey, campaignLogistics, EconomyOptions.MilitaryManningEnvelopeKey, militaryManning,
+                EconomyOptions.QuietTradeEnvelopeKey, quietTrade);
         }
         private static string WarEconomyOptionsHtml()
         {
@@ -130,8 +134,13 @@ namespace ReignBetaServer
             Fields(caravans, k => k == "economyNpcTradeCaravanPrice" || k == "economyNpcTradeCaravanLimit");
             Toggle(convoys);
             Fields(convoys, k => k == "economyNpcTradeConvoyPrice" || k == "economyNpcTradeConvoyLimit");
-            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. Active parties count toward their clan’s land or sea limit. Disabling a mode or lowering its limit only affects future launches.");
+            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. A landed clan can field up to three caravans and convoys combined, subject to its limits below. Disabling launches or lowering a limit leaves current merchants on their routes.");
             Fields(caravans + " " + convoys, k => k == "economyNpcTradeCashPercent" || k == "economyNpcTradeDailyChance");
+            Toggle(EconomyOptions.QuietTradeEnabledKey);
+            Help("Favor underserved markets for NPC clan merchants. Buying and selling are measured independently. A longer trip must cover its travel costs and match the best nearby profit per day with an allowance for risk. Towns reserve a limited share of trade taxes to close an eligible gap and pay after scarce goods are delivered.");
+            Toggle(EconomyOptions.QuietTradeWartimeKey);
+            Help("Wartime bonuses require a non-hostile destination free of siege and fighting. Enemy lords can still attack these merchants. Set either long-haul rate to 0 to disable that part.");
+            Fields(EconomyOptions.QuietTradeEnabledKey, EconomyOptions.IsQuietTradeOption);
             html.Append("</details>");
             return html.Append("<p id='warEconomyPreview' class='economyPreview xpHelp' aria-live='polite'></p><button type='button' onclick='resetWarEconomyOptions()'>Reset economy defaults</button> <button type='button' id='saveWarEconomyOptions' disabled onclick='saveWarEconomyOptions()'>Save economy options</button><div id='warEconomyOptionsStatus' role='status' aria-live='polite'></div></div>").ToString();
         }
