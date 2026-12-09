@@ -266,7 +266,7 @@ namespace ReignBetaServer
             string target = ChatViewImagePath(campaign, ReadString(job, "timelineId", ""), ReadString(job, "jobId", ""));
             byte[] original = File.ReadAllBytes(target + ".original.png");
             if (Sha256Hex(original) != ReadString(job, "originalSha256", "")) throw new InvalidDataException("The retained image result failed its integrity check.");
-            byte[] image = NormalizeChatViewImage(original, ReadDictionary(ReadDictionary(job, "identity"), "capability"), out int sw, out int sh);
+            byte[] image = CompactGeneratedImage(NormalizeChatViewImage(original, ReadDictionary(ReadDictionary(job, "identity"), "capability"), out int sw, out int sh));
             WriteSharedPortraitAtomic(target, image);
             PngReencode.DecodeToRgba(image, out int width, out int height);
             job["width"] = width; job["height"] = height; job["sourceWidth"] = sw; job["sourceHeight"] = sh;

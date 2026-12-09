@@ -169,7 +169,7 @@ namespace ReignBetaServer
             string error = PortraitCompositionError(focus);
             if (error != null) throw new InvalidDataException(error);
             // Re-encode only. Never crop, pad, stretch or reframe an age-only edit.
-            normalized = PngEncoder.EncodeRgba(pixels, width, height);
+            normalized = PngEncoder.EncodeCompactRgba(pixels, width, height);
             return new PortraitProductValidation { Width = width, Height = height, Focus = focus, Normalized = false };
         }
     }
