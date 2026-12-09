@@ -344,8 +344,7 @@ namespace ReignBetaServer
             byte[] imageBytes,
             out byte[] normalizedImage)
         {
-            byte[] canonical = PngReencode.ToPngEncoderFormat(imageBytes);
-            byte[] rgba = PngReencode.DecodeToRgba(canonical, out int width, out int height);
+            byte[] rgba = PngReencode.DecodeToRgba(imageBytes, out int width, out int height);
             if (rgba == null || width < 768 || height < 1024 || width >= height)
             {
                 throw new InvalidDataException("Generated portrait master must be a decodable portrait-oriented PNG of at least 768x1024.");
@@ -366,7 +365,6 @@ namespace ReignBetaServer
                     (int)Math.Round(originalFocus.Y * height) - desiredFaceTop));
                 rgba = CropPortraitRgba(rgba, width, height, 0, cropY, width, targetHeight);
                 height = targetHeight;
-                canonical = PngEncoder.EncodeRgba(rgba, width, height);
                 aspect = (double)width / height;
                 normalized = true;
             }
@@ -378,7 +376,7 @@ namespace ReignBetaServer
             PortraitFaceFocus focus = DetectPortraitFaceFocus(rgba, width, height);
             string compositionError = PortraitCompositionError(focus);
             if (compositionError != null) throw new InvalidDataException(compositionError);
-            normalizedImage = canonical;
+            normalizedImage = PngEncoder.EncodeCompactRgba(rgba, width, height);
             return new PortraitProductValidation
             {
                 Width = width,

@@ -532,14 +532,12 @@ namespace ReignBetaServer
                 throw new InvalidDataException(error);
             }
 
-            byte[] canonicalPng = PngReencode.ToPngEncoderFormat(imageBytes);
-            if (canonicalPng == null || canonicalPng.Length == 0)
+            byte[] decoded = PngReencode.DecodeToRgba(imageBytes, out int width, out int height);
+            if (decoded == null)
             {
                 throw new InvalidDataException("The image provider did not return a supported PNG portrait.");
             }
-            byte[] decoded = PngReencode.DecodeToRgba(canonicalPng, out int width, out int height);
-            if (decoded == null
-                || width < PngReencode.ImageEditMinimumDimension
+            if (width < PngReencode.ImageEditMinimumDimension
                 || height < PngReencode.ImageEditMinimumDimension
                 || width > PngReencode.ImageEditMaximumDimension
                 || height > PngReencode.ImageEditMaximumDimension)
@@ -548,6 +546,7 @@ namespace ReignBetaServer
                     "The generated portrait dimensions must be between 384 and 5000 pixels.");
             }
 
+            byte[] canonicalPng = PngEncoder.EncodeCompactRgba(decoded, width, height);
             WriteSharedPortraitAtomic(entry.PortraitPath, canonicalPng);
             var resolvedSource = ReadDictionary(ReadDictionary(productReceipt, "source"), "provenance");
             var nativePhysique = ReadDictionary(resolvedSource, "physique");

@@ -213,6 +213,17 @@ namespace ReignBetaServer
             }
         }
 
+        private static byte[] CompactGeneratedImage(byte[] imageBytes)
+        {
+            byte[] pixels = PngReencode.DecodeToRgba(imageBytes, out int width, out int height);
+            bool alreadyPng = pixels != null;
+            if (pixels == null)
+                pixels = PngReencode.DecodeToRgba(LinuxImageCodec.Normalize(imageBytes), out width, out height);
+            byte[] compact = PngEncoder.EncodeCompactRgba(pixels, width, height)
+                ?? throw new InvalidDataException("The generated image could not be saved as a compact PNG.");
+            return alreadyPng && imageBytes.Length <= compact.Length ? imageBytes : compact;
+        }
+
         private static byte[] NormalizeAtlasOutputToPng(byte[] imageBytes)
         {
             if (imageBytes == null || imageBytes.Length == 0)
