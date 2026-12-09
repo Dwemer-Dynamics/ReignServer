@@ -7,15 +7,23 @@ namespace AIPortraits;
 
 public static class PngEncoder
 {
-	private static uint[] _crcTable;
+	private static readonly uint[] CrcTable = BuildCrcTable();
+	private static readonly byte[] CompactColor = BuildCompactColorTable();
 
 	public static byte[] EncodeRgba(byte[] rgba, int width, int height)
+		=> EncodeRgba(rgba, width, height, compact: false);
+
+	// Keep the exact canvas and alpha. Rounding each color to 64 levels changes it by at most two steps.
+	public static byte[] EncodeCompactRgba(byte[] rgba, int width, int height)
+		=> EncodeRgba(rgba, width, height, compact: true);
+
+	private static byte[] EncodeRgba(byte[] rgba, int width, int height, bool compact)
 	{
 		if (rgba == null || width <= 0 || height <= 0)
 		{
 			return null;
 		}
-		if (rgba.Length < width * height * 4)
+		if ((long)width * height > rgba.Length / 4 || (width * 4L + 1) * height > int.MaxValue)
 		{
 			return null;
 		}
@@ -34,15 +42,87 @@ public static class PngEncoder
 		}
 		int num = width * 4;
 		byte[] array = new byte[(num + 1) * height];
-		for (int i = 0; i < height; i++)
+		if (compact)
 		{
-			array[i * (num + 1)] = 0;
-			Buffer.BlockCopy(rgba, i * num, array, i * (num + 1) + 1, num);
+			FilterCompactScanlines(rgba, array, num, height);
+		}
+		else
+		{
+			for (int i = 0; i < height; i++)
+				Buffer.BlockCopy(rgba, i * num, array, i * (num + 1) + 1, num);
 		}
 		byte[] data = ZlibCompress(array);
 		WriteChunk(memoryStream, "IDAT", data);
 		WriteChunk(memoryStream, "IEND", new byte[0]);
 		return memoryStream.ToArray();
+	}
+
+	private static byte[] BuildCompactColorTable()
+	{
+		var table = new byte[256];
+		for (int value = 0; value < table.Length; value++)
+		{
+			int level = (value * 63 + 127) / 255;
+			table[value] = (byte)((level * 255 + 31) / 63);
+		}
+		return table;
+	}
+
+	private static void FilterCompactScanlines(byte[] pixels, byte[] output, int stride, int height)
+	{
+		var previous = new byte[stride];
+		var current = new byte[stride];
+		var candidate = new byte[stride];
+		for (int y = 0; y < height; y++)
+		{
+			int row = y * stride;
+			for (int i = 0; i < stride; i += 4)
+			{
+				current[i] = CompactColor[pixels[row + i]];
+				current[i + 1] = CompactColor[pixels[row + i + 1]];
+				current[i + 2] = CompactColor[pixels[row + i + 2]];
+				current[i + 3] = pixels[row + i + 3];
+			}
+			int offset = y * (stride + 1);
+			long bestScore = long.MaxValue;
+			for (int filter = 0; filter <= 4; filter++)
+			{
+				long score = 0;
+				for (int i = 0; i < stride; i++)
+				{
+					int left = i >= 4 ? current[i - 4] : 0;
+					int above = previous[i];
+					int predictor = filter switch
+					{
+						1 => left,
+						2 => above,
+						3 => (left + above) / 2,
+						4 => Paeth(left, above, i >= 4 ? previous[i - 4] : 0),
+						_ => 0
+					};
+					byte residual = unchecked((byte)(current[i] - predictor));
+					candidate[i] = residual;
+					score += Math.Min(residual, 256 - residual);
+				}
+				if (score >= bestScore) continue;
+				bestScore = score;
+				output[offset] = (byte)filter;
+				Buffer.BlockCopy(candidate, 0, output, offset + 1, stride);
+			}
+			byte[] swap = previous;
+			previous = current;
+			current = swap;
+		}
+	}
+
+	private static int Paeth(int left, int above, int diagonal)
+	{
+		int estimate = left + above - diagonal;
+		int leftDistance = Math.Abs(estimate - left);
+		int aboveDistance = Math.Abs(estimate - above);
+		int diagonalDistance = Math.Abs(estimate - diagonal);
+		return leftDistance <= aboveDistance && leftDistance <= diagonalDistance ? left
+			: aboveDistance <= diagonalDistance ? above : diagonal;
 	}
 
 	public static byte[] EncodeRgb(byte[] rgb, int width, int height)
@@ -133,25 +213,27 @@ public static class PngEncoder
 		s.WriteByte((byte)(value & 0xFF));
 	}
 
+	private static uint[] BuildCrcTable()
+	{
+		var table = new uint[256];
+		for (uint value = 0; value < table.Length; value++)
+		{
+			uint crc = value;
+			for (int bit = 0; bit < 8; bit++)
+			{
+				crc = ((crc & 1) != 0 ? 0xEDB88320u : 0u) ^ (crc >> 1);
+			}
+			table[value] = crc;
+		}
+		return table;
+	}
+
 	private static uint Crc32(byte[] data)
 	{
-		if (_crcTable == null)
-		{
-			_crcTable = new uint[256];
-			for (uint num = 0u; num < 256; num++)
-			{
-				uint num2 = num;
-				for (int i = 0; i < 8; i++)
-				{
-					num2 = (((num2 & 1) != 0) ? (0xEDB88320u ^ (num2 >> 1)) : (num2 >> 1));
-				}
-				_crcTable[num] = num2;
-			}
-		}
 		uint num3 = uint.MaxValue;
 		foreach (byte b in data)
 		{
-			num3 = _crcTable[(num3 ^ b) & 0xFF] ^ (num3 >> 8);
+			num3 = CrcTable[(num3 ^ b) & 0xFF] ^ (num3 >> 8);
 		}
 		return num3 ^ 0xFFFFFFFFu;
 	}

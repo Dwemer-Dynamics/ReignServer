@@ -211,7 +211,7 @@ namespace ReignBetaServer
             int side = Math.Min(width, height), x = (width - side) / 2, y = (height - side) / 2;
             var crop = new byte[side * side * 4];
             for (int row = 0; row < side; row++) Buffer.BlockCopy(rgba, ((y + row) * width + x) * 4, crop, row * side * 4, side * 4);
-            return PngEncoder.EncodeRgba(PortraitDerivativeCore.ResizeBilinear(crop, side, side, 1024, 1024), 1024, 1024);
+            return PngEncoder.EncodeCompactRgba(PortraitDerivativeCore.ResizeBilinear(crop, side, side, 1024, 1024), 1024, 1024);
         }
     }
 }
