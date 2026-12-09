@@ -19,8 +19,10 @@ namespace ReignBetaServer
             var siegeFields = ReadDictionary(projection, EconomyOptions.SiegeUpkeepEnvelopeKey);
             var logisticsFields = ReadDictionary(projection, EconomyOptions.CampaignLogisticsEnvelopeKey);
             var manningFields = ReadDictionary(projection, EconomyOptions.MilitaryManningEnvelopeKey);
+            var quietFields = ReadDictionary(projection, EconomyOptions.QuietTradeEnvelopeKey);
             Check("defaults_and_public_projection", ReadWarEconomyOptions(settings).TroopWage(5, false, 0) == 40
-                && originalFields.Count + siegeFields.Count + logisticsFields.Count + manningFields.Count == EconomyOptions.DefaultValues().Count
+                && originalFields.Count + siegeFields.Count + logisticsFields.Count + manningFields.Count + quietFields.Count
+                    == EconomyOptions.DefaultValues().Count
                 && !originalFields.ContainsKey("private_fixture"));
             Check("siege_defaults_and_legacy_envelope", siegeFields.Count == 2
                 && !originalFields.Keys.Any(EconomyOptions.IsSiegeMultiplier)
@@ -38,6 +40,12 @@ namespace ReignBetaServer
                 && !logisticsFields.Keys.Any(EconomyOptions.IsMilitaryManningOption)
                 && manningFields.Count == 1
                 && ReadDouble(manningFields, EconomyOptions.PeaceFieldTargetKey, -1) == 45);
+            Check("quiet_trade_additive_envelope", quietFields.Count == 13 && quietFields.Keys.All(EconomyOptions.IsQuietTradeOption)
+                && !originalFields.Keys.Any(EconomyOptions.IsQuietTradeOption)
+                && !EconomyOptions.Defaults.QuietTradeEnabled
+                && EconomyOptions.Defaults.QuietTradeRate(true) == .12 && EconomyOptions.Defaults.QuietTradeRate(false) == .16
+                && EconomyOptions.Defaults.QuietTradeWartimeEnabled && EconomyOptions.Defaults.QuietTravelRankRate == .15
+                && EconomyOptions.Defaults.QuietFreightRebateRate == .03 && EconomyOptions.Defaults.QuietFreightTownDailyCap == 250);
             foreach (var pair in EconomyOptions.Switches)
             {
                 Check(pair.Key + ".strict", ValidateWarEconomyPatch(settings, TestDict(pair.Key, false)) == ""
@@ -62,6 +70,24 @@ namespace ReignBetaServer
             Check("matched_revision", ValidateWarEconomyPatch(restored, TestDict("expectedSettingsRevision", "current", "economyRaidFoodEnabled", true)) == "");
             Check("old_client_cannot_overwrite_prices", ValidateWarEconomyPatch(restored, TestDict("economyRecruitTier7",11.5),requireRevision:true)!=""
                 && ValidateWarEconomyPatch(restored, TestDict("economyRecruitTier7",ReadWarEconomyOptions(restored).Number("economyRecruitTier7")),requireRevision:true)=="");
+            var quietPatch = TestDict("expectedSettingsRevision", "current", EconomyOptions.QuietTradeEnabledKey, true,
+                EconomyOptions.QuietTradePrefix + "BuyPercent", 8, EconomyOptions.QuietTradePrefix + "SellPercent", 10,
+                EconomyOptions.QuietTradePrefix + "WindowDays", 10, EconomyOptions.QuietTradePrefix + "GapDays", 5,
+                EconomyOptions.QuietTradeWartimeKey, false, EconomyOptions.QuietTradePrefix + "LongHaulRankPercent", 20,
+                EconomyOptions.QuietTradePrefix + "LongHaulRebatePercent", 2.5);
+            var quietSettings = new Dictionary<string, object>(restored, StringComparer.Ordinal);
+            string quietError = ValidateWarEconomyPatch(quietSettings, quietPatch, requireRevision: true);
+            LlmProviderService.MergeProviderSettings(quietSettings, quietPatch);
+            var persistedQuiet = ReadWarEconomyOptions(Json.Deserialize<Dictionary<string, object>>(Json.Serialize(quietSettings)));
+            Check("quiet_trade_saved_independently", quietError == "" && persistedQuiet.QuietTradeEnabled
+                && !persistedQuiet.NpcTradeEnabled(false) && !persistedQuiet.NpcTradeEnabled(true)
+                && persistedQuiet.QuietTradeRate(true) == .08 && persistedQuiet.QuietTradeRate(false) == .10
+                && persistedQuiet.QuietTradeWindowDays == 10 && persistedQuiet.QuietTradeGapDays == 5
+                && !persistedQuiet.QuietTradeWartimeEnabled && persistedQuiet.QuietTravelRankRate == .2
+                && persistedQuiet.QuietFreightRebateRate == .025
+                && ValidateWarEconomyPatch(quietSettings, TestDict(EconomyOptions.QuietTradePrefix + "LongHaulFullDays", 1)) != ""
+                && ValidateWarEconomyPatch(quietSettings, TestDict(EconomyOptions.QuietTradePrefix + "GapDays", 11)) != ""
+                && ValidateWarEconomyPatch(quietSettings, TestDict(EconomyOptions.QuietTradePrefix + "BuyPercent", 21)) != "");
             var trade = ReadWarEconomyOptions(restored);
             Check("npc_trade_defaults", !trade.NpcTradeEnabled(false) && !trade.NpcTradeEnabled(true)
                 && trade.NpcTradePrice(false) == 15000 && trade.NpcTradePrice(true) == 30000

@@ -93,6 +93,22 @@ try {
     await landPrice.fill('18000');await page.locator('#economyNpcTradeCaravanLimit').fill('3');
     await sea.check();await seaPrice.fill('35000');await page.locator('#economyNpcTradeConvoyLimit').fill('2');
     await land.uncheck();assert.ok(await landPrice.isDisabled() && await seaPrice.isEnabled() && await chance.isEnabled());
+    const quiet=page.locator('#economyNpcTradeQuietEnabled');
+    const quietBuy=page.locator('#economyNpcTradeQuietBuyPercent'), quietSell=page.locator('#economyNpcTradeQuietSellPercent');
+    const quietGap=page.locator('#economyNpcTradeQuietGapDays'), quietWindow=page.locator('#economyNpcTradeQuietWindowDays');
+    const quietSize=page.locator('#economyNpcTradeQuietMeaningfulPercent'), quietRecovery=page.locator('#economyNpcTradeQuietRecoveryDays');
+    const quietWartime=page.locator('#economyNpcTradeQuietWartimeEnabled');
+    const rankRate=page.locator('#economyNpcTradeQuietLongHaulRankPercent'), rebate=page.locator('#economyNpcTradeQuietLongHaulRebatePercent');
+    const travelStart=page.locator('#economyNpcTradeQuietLongHaulStartDays'), travelFull=page.locator('#economyNpcTradeQuietLongHaulFullDays');
+    const dailyCap=page.locator('#economyNpcTradeQuietLongHaulTownDailyCap');
+    assert.ok(await quietBuy.isDisabled() && await quietSell.isDisabled());
+    await quiet.check();
+    assert.ok(await quietBuy.isEnabled() && await quietSell.isEnabled() && await landPrice.isDisabled());
+    await quietBuy.fill('8');await quietSell.fill('10');
+    await quietGap.fill('5');await quietWindow.fill('12');
+    await quietSize.fill('35');await quietRecovery.fill('4');
+    await quietWartime.uncheck();await rankRate.fill('20');await rebate.fill('2.5');
+    await travelStart.fill('1.5');await travelFull.fill('4.5');await dailyCap.fill('300');
     await share.fill('45');await chance.fill('6.5');
     await page.locator('#saveWarEconomyOptions').click();
     await page.locator('#warEconomyOptionsStatus').filter({hasText:'Saved.'}).waitFor();
@@ -111,6 +127,15 @@ try {
     await open();await ready();await expand();
     assert.equal(await sea.isChecked(),true);assert.equal(await land.isChecked(),false);
     assert.equal(await seaPrice.inputValue(),'35000');assert.equal(await chance.inputValue(),'6.5');
+    assert.ok(await quiet.isChecked());
+    assert.equal(await quietWartime.isChecked(),false);
+    for (const [input, value] of [[quietBuy,'8'],[quietSell,'10'],[quietGap,'5'],[quietWindow,'12'],[quietSize,'35'],[quietRecovery,'4'],
+      [rankRate,'20'],[rebate,'2.5'],[travelStart,'1.5'],[travelFull,'4.5'],[dailyCap,'300']]) {
+      assert.equal(await input.inputValue(),value);
+    }
+    await quiet.uncheck();
+    assert.ok(await quietBuy.isDisabled() && await seaPrice.isEnabled());
+    await quiet.check();
     assert.equal(await siegeGold.inputValue(),'0');assert.equal(await siegeFood.inputValue(),'1.25');
     assert.equal(await fieldTarget.inputValue(),'55');
     assert.equal(await armyGold.inputValue(),'17'); assert.equal(await armyFood.inputValue(),'15');
