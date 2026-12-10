@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {
@@ -21,7 +21,7 @@ namespace ReignBetaServer
                 ["ReignCourtPetitionScreenVM"] = "ReignRulerPetitionSceneClient.Create(",
                 ["ReignCourtNobleMatterScreenVM"] = "ReignRulerPetitionSceneClient.Create(",
                 ["ReignCourtLifeScreenVM"] = "ReignRulerPetitionSceneClient.Create(",
-                ["ReignBetaDebugActions"] = "RequestPortrait(hero)",
+                ["ReignDebugActions"] = "RequestPortrait(hero)",
                 ["DiagnosticsRunner"] = "RequestPortrait(Hero.MainHero)"
             };
             var failures = new List<string>();

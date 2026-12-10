@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

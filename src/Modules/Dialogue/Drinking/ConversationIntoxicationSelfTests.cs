@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using ReignBeta.Dialogue;
+using Reign.Client.Dialogue;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

@@ -11,7 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class VerificationService
     {
@@ -566,7 +566,7 @@ namespace ReignBetaServer
             }
 
             List<string> behaviors = new List<string>();
-            string subModuleText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBeta.SubModule");
+            string subModuleText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "Reign.Client.SubModule");
             if (subModuleText.Length > 0) behaviors = Regex.Matches(subModuleText, "new\\s+([A-Za-z0-9_]+CampaignBehavior)\\s*\\(").Cast<Match>().Select(x => x.Groups[1].Value).Where(x => !IsExcludedCourtVerificationArtifact(x)).Distinct().OrderBy(x => x).ToList();
             List<string> routes = new List<string>();
             // Exact routes come from the registered route table (RouteTable.cs), not from the router's source text.
@@ -936,14 +936,14 @@ namespace ReignBetaServer
 
         private static List<string> DiscoverSettings(string clientRoot)
         {
-            string settingsText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBetaSettings");
+            string settingsText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignSettings");
             if (settingsText.Length == 0) return new List<string>();
             return Regex.Matches(settingsText, "public\\s+[A-Za-z0-9_<>?]+\\s+([A-Za-z0-9_]+)\\s*\\{").Cast<Match>().Select(x => x.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
         }
 
         private static List<string> DiscoverSaveTypes(string clientRoot)
         {
-            string saveDefinerText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBetaSaveDefiner");
+            string saveDefinerText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignSaveDefiner");
             if (saveDefinerText.Length == 0) return new List<string>();
             return Regex.Matches(saveDefinerText, "typeof\\(([A-Za-z0-9_]+)\\)").Cast<Match>().Select(x => x.Groups[1].Value).Distinct().OrderBy(x => x).ToList();
         }

@@ -70,7 +70,7 @@ function Assert-ReignPackage([string]$Root) {
         }
     }
     foreach ($required in @('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
-        'Reign/bin/Win64_Shipping_Client/ReignBeta.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
+        'Reign/bin/Win64_Shipping_Client/Reign.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
         'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
         'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')) {
         if (@($manifest.files | Where-Object {$_.path -ceq $required}).Count -ne 1) { throw "Required payload missing: $required" }
@@ -134,7 +134,7 @@ function Assert-ReignGame([string]$Root, [string]$Package) {
         if (($dependency.id -in @('Native','SandBoxCore','Sandbox') -and $actual -ne $minimum) -or $actual -lt $minimum) { throw "Incompatible module version: $($dependency.id)." }
     }
     if (@($modules | Where-Object { $_.id -eq 'ArenaOverhaul' }).Count) { throw 'Remove/disable the separate Arena Overhaul installation before using the bundled Reign version. No module was moved.' }
-    if (@($modules | Where-Object { $_.id -eq 'ReignBeta' -and $_.path -ne "$Root\Modules\Reign\SubModule.xml" }).Count) { throw 'A second ReignBeta module was found.' }
+    if (@($modules | Where-Object { $_.id -eq 'Reign' -and $_.path -ne "$Root\Modules\Reign\SubModule.xml" }).Count) { throw 'A second Reign module was found.' }
     return $Root
 }
 function Copy-ReignPayload([string]$Package,[string]$Prefix,[string]$Destination,$Manifest) {

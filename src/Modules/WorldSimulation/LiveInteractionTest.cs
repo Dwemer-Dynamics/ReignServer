@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {
@@ -27,7 +27,7 @@ namespace ReignBetaServer
         private const int LiveTestRetainedObservationLeases = 16;
         private static readonly string[] LiveTestObservedClientModules =
         {
-            "ReignBeta", "TaleWorlds.CampaignSystem", "TaleWorlds.Core", "TaleWorlds.MountAndBlade",
+            "Reign", "TaleWorlds.CampaignSystem", "TaleWorlds.Core", "TaleWorlds.MountAndBlade",
             "TaleWorlds.CampaignSystem.ViewModelCollection"
         };
         private static readonly HashSet<string> LiveTestModes = new HashSet<string>(
@@ -739,7 +739,7 @@ namespace ReignBetaServer
                 if (Guid.TryParse(ReadString(reported, name, ""), out Guid id) && id != Guid.Empty)
                     modules[name] = id.ToString("D");
             }
-            if (!modules.ContainsKey("ReignBeta")) return null;
+            if (!modules.ContainsKey("Reign")) return null;
 
             return new Dictionary<string, object>
             {

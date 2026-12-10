@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

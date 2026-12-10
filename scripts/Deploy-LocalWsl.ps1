@@ -90,7 +90,7 @@ def session(pid):
     try: return os.getsid(pid)
     except OSError: return -1
 def runtime_process(pid):
-    try: return any(os.path.isfile(current + '/' + name) and os.path.samefile('/proc/%d/exe' % pid, current + '/' + name) for name in ('ReignServer', 'ReignBetaServer'))
+    try: return any(os.path.isfile(current + '/' + name) and os.path.samefile('/proc/%d/exe' % pid, current + '/' + name) for name in ('ReignServer',))
     except OSError: return False
 if open('/proc/1/comm').read().strip() != 'systemd':
     print(json.dumps({'problems': ['The selected distro is not running systemd.']})); sys.exit()
@@ -437,7 +437,7 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $game 'bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll'))) { throw 'Bannerlord installation is incomplete.' }
         $module = Join-Path $game 'Modules\Reign'
         $legacyArena = Join-Path $game 'Modules\ArenaOverhaul'
-        if ((Test-Path -LiteralPath $module) -and (-not $previousRecord -or $previousRecord.moduleRoot -ne $module)) { throw 'Existing ReignBeta is not owned by this deployment; it was preserved.' }
+        if ((Test-Path -LiteralPath $module) -and (-not $previousRecord -or $previousRecord.moduleRoot -ne $module)) { throw 'Existing Reign is not owned by this deployment; it was preserved.' }
         if ($previousRecord -and $previousRecord.moduleRoot -and -not (Test-ReignSamePath $previousRecord.moduleRoot $module)) {
             throw 'The existing installation record selects another Bannerlord module; it was preserved.'
         }
@@ -445,7 +445,7 @@ try {
         if ($runId -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid validation run ID.' }
         $client = Join-Path $report.ArtifactRoot 'client\out'
         $native = Join-Path $report.ArtifactRoot 'client\out\native-portrait-generator'
-        $dll = Join-Path $client 'ReignBeta.dll'
+        $dll = Join-Path $client 'Reign.dll'
         $arenaDll = Join-Path $client 'ArenaOverhaul.1.4.6.dll'
         if ([Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileVersion -ne "$($release.version).0") { throw 'Client version does not match the release manifest.' }
         if (-not (Test-Path -LiteralPath $arenaDll -PathType Leaf)) { throw 'Validated client is missing the bundled Arena Overhaul assembly.' }

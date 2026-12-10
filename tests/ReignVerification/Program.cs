@@ -26,7 +26,7 @@ namespace ReignVerification
             string server = FindServerExecutable();
             if (string.IsNullOrWhiteSpace(server))
             {
-                Console.Error.WriteLine("ReignServer.dll could not be found. Set REIGN_SERVER_DLL or build ReignBetaServer first.");
+                Console.Error.WriteLine("ReignServer.dll could not be found. Set REIGN_SERVER_DLL or build ReignServer first.");
                 return 2;
             }
 
@@ -67,7 +67,7 @@ namespace ReignVerification
                 string[] candidates =
                 {
                     Path.Combine(cursor.FullName, "Reign", "server", "app", "ReignServer.dll"),
-                    Path.Combine(cursor.FullName, "ReignBetaServer", "bin", "Release", "ReignServer.dll"),
+                    Path.Combine(cursor.FullName, "ReignServer", "bin", "Release", "ReignServer.dll"),
                     Path.Combine(cursor.FullName, "ReignServer.dll")
                 };
                 string match = candidates.FirstOrDefault(File.Exists);

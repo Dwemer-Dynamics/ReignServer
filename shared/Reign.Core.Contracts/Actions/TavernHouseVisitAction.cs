@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using ReignBeta.Shared.Characters;
+using Reign.Shared.Characters;
 
 namespace Reign.Core.Contracts.Actions
 {

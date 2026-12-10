@@ -6,7 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

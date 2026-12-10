@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {
@@ -553,7 +553,7 @@ namespace ReignBetaServer
         {
             var result = ReadDictionary(action, "result") ?? ReadDictionary(ReadDictionary(action, "record"), "result");
             double end = ReadDouble(result, "scheduledEndDay", -1);
-            return ReignBeta.Shared.Rulers.ReignRulerPolicy.Finite(end) && end > 0 ? end : -1;
+            return Reign.Shared.Rulers.ReignRulerPolicy.Finite(end) && end > 0 ? end : -1;
         }
 
         private static bool WorldTestActionOverdue(Dictionary<string, object> action, double day)

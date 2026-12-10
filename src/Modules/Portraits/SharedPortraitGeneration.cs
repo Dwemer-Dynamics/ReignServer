@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using AIPortraits;
 using ReignPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

@@ -5,7 +5,7 @@ using System.Text.Json;
 using Reign.Core.Contracts.Actions;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {

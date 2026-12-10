@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CampaignFileService
     {
@@ -296,7 +296,7 @@ namespace ReignBetaServer
             return new Dictionary<string, object>
             {
                 ["version"] = 1,
-                ["source"] = "reignbeta_default",
+                ["source"] = "reign_default",
                 ["personality"] = "",
                 ["speechStyle"] = "",
                 ["ambitions"] = new ArrayList(),

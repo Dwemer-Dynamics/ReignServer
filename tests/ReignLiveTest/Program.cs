@@ -767,8 +767,8 @@ namespace ReignLiveTest
                 if (!string.IsNullOrWhiteSpace(id) && string.Equals(isSelected, "true", StringComparison.OrdinalIgnoreCase))
                     selected.Add(id);
             }
-            if (!selected.Contains("ReignBeta", StringComparer.OrdinalIgnoreCase))
-                throw new InvalidOperationException("ReignBeta is not enabled in Bannerlord LauncherData.xml.");
+            if (!selected.Contains("Reign", StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Reign is not enabled in Bannerlord LauncherData.xml.");
             return "_MODULES_*" + string.Join("*", selected) + "*_MODULES_";
         }
 
@@ -907,7 +907,7 @@ namespace ReignLiveTest
                 ["running"] = running,
                 ["serverUrl"] = BaseUrl,
                 ["health"] = health ?? new Dictionary<string, object>(),
-                ["serverProcessIds"] = ProcessIds("ReignBetaServer"),
+                ["serverProcessIds"] = ProcessIds("ReignServer"),
                 ["vectorWorkerProcessIds"] = ProcessIds("ReignVectorWorker"),
                 ["launcherPath"] = FindServerLauncher(new string[0])
             };
@@ -927,7 +927,7 @@ namespace ReignLiveTest
                 };
             }
 
-            int[] existingProcessIds = ProcessIds("ReignBetaServer");
+            int[] existingProcessIds = ProcessIds("ReignServer");
             if (existingProcessIds.Length > 0)
             {
                 return new Dictionary<string, object>
@@ -964,7 +964,7 @@ namespace ReignLiveTest
                     ["running"] = false,
                     ["serverUrl"] = BaseUrl,
                     ["launcherPath"] = launcher,
-                    ["serverProcessIds"] = ProcessIds("ReignBetaServer"),
+                    ["serverProcessIds"] = ProcessIds("ReignServer"),
                     ["error"] = "The visible Reign launcher was started, but the server did not become healthy within " + waitSeconds + " seconds."
                 };
             }
@@ -984,7 +984,7 @@ namespace ReignLiveTest
         {
             if (!TryGetServerHealth(out Dictionary<string, object> before))
             {
-                int[] processIds = ProcessIds("ReignBetaServer");
+                int[] processIds = ProcessIds("ReignServer");
                 if (processIds.Length > 0)
                 {
                     return new Dictionary<string, object>
@@ -1022,10 +1022,10 @@ namespace ReignLiveTest
 
             DateTime processDeadline = DateTime.UtcNow.AddSeconds(Math.Min(10, waitSeconds));
             while (DateTime.UtcNow < processDeadline
-                   && (ProcessIds("ReignBetaServer").Length > 0 || ProcessIds("ReignVectorWorker").Length > 0))
+                   && (ProcessIds("ReignServer").Length > 0 || ProcessIds("ReignVectorWorker").Length > 0))
                 Thread.Sleep(200);
 
-            int[] serverProcesses = ProcessIds("ReignBetaServer");
+            int[] serverProcesses = ProcessIds("ReignServer");
             int[] vectorProcesses = ProcessIds("ReignVectorWorker");
             bool lifetimeStopped = serverProcesses.Length == 0 && vectorProcesses.Length == 0;
             return new Dictionary<string, object>
@@ -1098,9 +1098,9 @@ namespace ReignLiveTest
             string appDirectory = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string serverDirectory = Directory.GetParent(appDirectory)?.FullName ?? appDirectory;
             string moduleDirectory = Directory.GetParent(serverDirectory)?.FullName ?? serverDirectory;
-            string unifiedLauncher = Path.Combine(moduleDirectory, "Start ReignBeta Server.cmd");
+            string unifiedLauncher = Path.Combine(moduleDirectory, "Start Reign Server.cmd");
             if (File.Exists(unifiedLauncher)) return unifiedLauncher;
-            return Path.Combine(serverDirectory, "Start ReignBeta Server.cmd");
+            return Path.Combine(serverDirectory, "Start Reign Server.cmd");
         }
 
         private static void EnsureLoopbackLifecycleUrl()

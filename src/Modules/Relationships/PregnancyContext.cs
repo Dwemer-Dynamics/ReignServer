@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Reign.Core.Contracts.Family;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

@@ -1,6 +1,6 @@
 using System;
 
-namespace ReignBeta.Shared.WarCouncil
+namespace Reign.Shared.WarCouncil
 {
     public enum ReignWarPartyComposition
     {

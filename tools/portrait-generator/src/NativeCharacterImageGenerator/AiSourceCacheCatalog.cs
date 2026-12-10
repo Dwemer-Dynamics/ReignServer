@@ -587,7 +587,7 @@ internal static class CanonicalCharacterCatalog
 
     private static IReadOnlyDictionary<string, string> BuildModuleVersions(string gameRoot)
     {
-        string[] moduleIds = ["Native", "SandBoxCore", "SandBox", "StoryMode", "NavalDLC", "ReignBeta"];
+        string[] moduleIds = ["Native", "SandBoxCore", "SandBox", "StoryMode", "NavalDLC", "Reign"];
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var moduleId in moduleIds)
         {
@@ -740,7 +740,7 @@ internal static class CanonicalCharacterCatalog
     {
         public static IReadOnlyDictionary<string, HeroClanFact> Load(string gameRoot)
         {
-            var moduleRoots = new[] { "SandBox", "StoryMode", "NavalDLC", "ReignBeta" }
+            var moduleRoots = new[] { "SandBox", "StoryMode", "NavalDLC", "Reign" }
                 .Select(module => Path.Combine(gameRoot, "Modules", module, "ModuleData"))
                 .Where(Directory.Exists)
                 .ToArray();

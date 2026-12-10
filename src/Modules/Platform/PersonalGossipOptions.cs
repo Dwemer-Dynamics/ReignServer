@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

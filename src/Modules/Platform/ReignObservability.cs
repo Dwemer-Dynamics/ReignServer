@@ -7,7 +7,7 @@ using System.Threading;
 using OpenTelemetry;
 using OpenTelemetry.Trace;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class OperationsService
     {

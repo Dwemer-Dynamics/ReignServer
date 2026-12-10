@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {

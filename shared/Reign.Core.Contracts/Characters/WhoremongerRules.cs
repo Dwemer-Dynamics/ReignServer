@@ -1,6 +1,6 @@
 using System;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     /// <summary>Provider-free rules. A streak ends after inactivity, not at a rolling calendar boundary.</summary>
     public static class WhoremongerRules

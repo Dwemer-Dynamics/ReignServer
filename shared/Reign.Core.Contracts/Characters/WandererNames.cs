@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     /// <summary>Fresh personal names, separate from Native's small name pool and occupational epithets.</summary>
     public static class WandererNames

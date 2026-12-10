@@ -1,6 +1,6 @@
 using System;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     // A finite pending cohort can drain without advancing the simulation clock.
     // Completion stops application-tick polling; gameplay can request another pass.

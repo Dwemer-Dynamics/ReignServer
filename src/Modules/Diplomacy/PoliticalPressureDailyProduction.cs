@@ -7,7 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DiplomacyService
     {

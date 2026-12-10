@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -22,7 +22,7 @@ namespace ReignBetaServer
                 });
 
             Type catalogType = typeof(Program).Assembly.GetType(
-                "ReignBetaServer.FinalConversationGauntletCatalog",
+                "ReignServer.FinalConversationGauntletCatalog",
                 false);
             MethodInfo build = catalogType?.GetMethod(
                 "BuildApprovedCatalog",

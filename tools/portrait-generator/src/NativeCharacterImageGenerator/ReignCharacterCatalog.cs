@@ -142,7 +142,7 @@ internal static partial class ReignCharacterCatalog
             true,
             Text(row, "characterCode"),
             native?.FaceTemplateId ?? string.Empty,
-            native?.SourceModule ?? "ReignBeta")
+            native?.SourceModule ?? "Reign")
         {
             WeightSource = TryProperty(row, "bodyWeight", out _) || TryProperty(row, "weight", out _) ? (legacyPercentUnits ? "legacy_profile_percent_converted" : "saved_roster") : native?.WeightSource ?? "generator_default_0.5",
             BuildSource = TryProperty(row, "bodyBuild", out _) || TryProperty(row, "build", out _) ? (legacyPercentUnits ? "legacy_profile_percent_converted" : "saved_roster") : native?.BuildSource ?? "generator_default_0.5"

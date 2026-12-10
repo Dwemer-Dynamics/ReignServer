@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {

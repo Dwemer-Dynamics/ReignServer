@@ -22,7 +22,7 @@ try {
         $dir = Join-Path $root $name
         New-Item -ItemType Directory -Path (Join-Path $dir 'bin\Win64_Shipping_Client') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $dir 'SubModule.xml') -Value '<Id value="Reign" />'
-        Set-Content -LiteralPath (Join-Path $dir 'bin\Win64_Shipping_Client\ReignBeta.dll') -Value 'test'
+        Set-Content -LiteralPath (Join-Path $dir 'bin\Win64_Shipping_Client\Reign.dll') -Value 'test'
         Write-ReignStorageMarker -Root $root -Kind before -DeploymentId $id
         Start-Sleep -Milliseconds 25
     }

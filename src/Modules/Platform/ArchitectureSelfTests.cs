@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using Reign.Shared;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class VerificationService
     {
@@ -2051,8 +2051,8 @@ namespace ReignBetaServer
                 string economyTelemetryText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);
                 string kingdomEventBehaviorPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignKingdomEventsCampaignBehavior.cs");
                 string kingdomEventRecordPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignKingdomEventRecord.cs");
-                string kingdomEventSavePath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignBetaSaveDefiner.cs");
-                string kingdomEventSettingsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignBetaSettings.cs");
+                string kingdomEventSavePath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignSaveDefiner.cs");
+                string kingdomEventSettingsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignSettings.cs");
                 string kingdomEventBehaviorText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);
                 string kingdomEventBehaviorTextScoped = VerificationSourceLocator.ReadClientTypeSourceText(qualificationClientRoot, "ReignKingdomEventsCampaignBehavior");
                 string kingdomEventRecordText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);

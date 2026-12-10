@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>
     /// Builds the Codex outputSchema payload from Reign's actual built-in
@@ -353,7 +353,7 @@ namespace ReignBetaServer
                 && payload.TryGetValue("authoritativeApproachBrief", out object patrolRawBrief) && patrolRawBrief is Dictionary<string, object> patrolBrief)
             {
                 string reason = patrolBrief.TryGetValue("reason", out object savedReason) ? Convert.ToString(savedReason) : "";
-                if (reason == ReignBeta.Shared.PlayerApproachPolicy.PatrolRoutineCheck || reason == ReignBeta.Shared.PlayerApproachPolicy.PatrolCourtesy)
+                if (reason == Reign.Shared.PlayerApproachPolicy.PatrolRoutineCheck || reason == Reign.Shared.PlayerApproachPolicy.PatrolCourtesy)
                     properties["approachOpeningEvidence"] = Object(new Dictionary<string, object> { ["reason"] = String(new[] { reason }) }, null, false);
             }
             if (payload.TryGetValue("rescueOpening", out object rescueOpening) && ToBool(rescueOpening))

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal sealed class FinalGauntletDiscovery
     {

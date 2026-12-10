@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class ActionPipelineService
     {
@@ -476,7 +476,7 @@ namespace ReignBetaServer
                 return false;
             }
 
-            return ReignBeta.Shared.Dialogue.PlayerActionRules.IsAcceptedCommitment(commitment);
+            return Reign.Shared.Dialogue.PlayerActionRules.IsAcceptedCommitment(commitment);
         }
     }
 }

@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using Reign.Core.Contracts.Government;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class GovernmentService
     {
@@ -535,11 +535,11 @@ namespace ReignBetaServer
             string clientRoot = Path.Combine(root, "Reign");
             string governmentText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
             // Influence changes are legitimate elsewhere in the client (court, debug tools); Government code itself
-            // must never apply them. This absence check covers the union of files declaring a ReignBeta.Government
+            // must never apply them. This absence check covers the union of files declaring a Reign.Client.Government
             // namespace (wherever they live) and files under the Government module folder, and fails closed when the
             // union is empty.
             string governmentModuleText = string.Join("\n\n", VerificationSourceLocator.ReadClientSourceFiles(clientRoot)
-                .Where(file => VerificationSourceLocator.SourceDeclaresNamespace(file.Value, "ReignBeta.Government")
+                .Where(file => VerificationSourceLocator.SourceDeclaresNamespace(file.Value, "Reign.Client.Government")
                     || file.Key.StartsWith("Modules/Government/", StringComparison.Ordinal))
                 .Select(file => file.Value));
             string liveHostPath = VerificationSourceLocator.DescribeClientSourcePath(clientRoot, "ReignLiveInteractionTestHost.cs");

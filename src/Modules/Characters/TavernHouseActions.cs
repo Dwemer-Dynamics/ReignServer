@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Reign.Core.Contracts.Actions;
-using ReignBeta.Shared.Characters;
+using Reign.Shared.Characters;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {

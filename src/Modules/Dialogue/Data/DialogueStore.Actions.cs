@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>The Dialogue module's SQL statements; every statement runs through <see cref="ReignDatabase"/>.</summary>
     internal static partial class DialogueStore

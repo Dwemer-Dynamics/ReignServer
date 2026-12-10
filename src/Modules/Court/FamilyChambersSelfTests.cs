@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class FamilyChambersSelfTests
     {

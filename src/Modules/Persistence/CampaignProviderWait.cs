@@ -3,7 +3,7 @@ using System.Threading;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PersistenceService
     {

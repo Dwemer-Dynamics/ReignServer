@@ -52,7 +52,7 @@ internal static class Program
                 completeCatalog.ModuleVersions);
             var courtAppearances = completeCatalog.Characters
                 .Where(record => record.Character.SourceModule.Equals(
-                    "ReignBeta",
+                    "Reign",
                     StringComparison.OrdinalIgnoreCase))
                 .Select(record => record.Character)
                 .ToArray();

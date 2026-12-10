@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -525,7 +525,7 @@ The pending commitments below are your own private dispatch ledger. Mention a pa
             if (!WorldSimulationService.TableExists(c, "character_npc_lives_state")) return;
             var old = DialogueStore.SelectCharacterNpcLivesState(c, args).FirstOrDefault();
             if (old == null) return;
-            var state = Json.Deserialize<ReignBeta.Shared.Characters.NpcLivesState>(ReadString(old, "value_json", "{}"));
+            var state = Json.Deserialize<Reign.Shared.Characters.NpcLivesState>(ReadString(old, "value_json", "{}"));
             if (state.TimelineId != requested) throw new InvalidOperationException("The restored meeting ledger has a different timeline.");
             state.TimelineId = recovered;
             DialogueStore.InsertOrIgnoreCharacterNpcLivesState(c, TestDict("timeline", recovered, "json", Json.Serialize(state)));

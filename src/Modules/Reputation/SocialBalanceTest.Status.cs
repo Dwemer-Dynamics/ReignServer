@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class ReputationService
     {
@@ -753,18 +753,18 @@ namespace ReignBetaServer
         {
             Dictionary<string, string[]> sources = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
             {
-                ["social_core"] = new[] { "ReignBetaServer/SocialReputation.cs", "ReignBetaServer/ExpandedSocialReputation.cs" },
-                ["domestic"] = new[] { "ReignBetaServer/RelationshipLifecycle.cs", "ReignBetaServer/RelationshipDirector.cs" },
+                ["social_core"] = new[] { "ReignServer/SocialReputation.cs", "ReignServer/ExpandedSocialReputation.cs" },
+                ["domestic"] = new[] { "ReignServer/RelationshipLifecycle.cs", "ReignServer/RelationshipDirector.cs" },
                 ["combat"] = new[] { "Reign/src/Campaign/ReignCombatReputationCampaignBehavior.cs" },
                 ["governance"] = new[] { "Reign/src/Campaign/ReignRulerReputationCampaignBehavior.cs" },
-                ["court_personality"] = new[] { "ReignBetaServer/CourtSocialReputation.cs", "ReignBetaServer/CategorizedMemory.cs", "Reign/src/Campaign/ReignCourtPersonalityReputationCampaignBehavior.cs", "Reign/src/Campaign/ReignFamilyCampaignBehavior.cs" },
-                ["dialogue"] = new[] { "ReignBetaServer/Program.cs", "ReignBetaServer/CategorizedMemory.cs" },
-                ["relationship_projection"] = new[] { "ReignBetaServer/SocialReputation.cs", "Reign/src/Campaign/ReignRelationshipCampaignBehavior.cs" },
-                ["identity"] = new[] { "ReignBetaServer/IdentitySystem.cs" },
-                ["rebellion"] = new[] { "Reign/src/Campaign/ReignRebellionCampaignBehavior.cs", "ReignBetaServer/RebellionDirector.cs" },
-                ["profile_reason"] = new[] { "ReignBetaServer/CharacterSocialProfile.cs" },
-                ["save_sync"] = new[] { "ReignBetaServer/SaveSync.cs", "Reign/src/Campaign/ReignSaveSyncCampaignBehavior.cs" },
-                ["longitudinal"] = new[] { "ReignBetaServer/WorldTest.cs" },
+                ["court_personality"] = new[] { "ReignServer/CourtSocialReputation.cs", "ReignServer/CategorizedMemory.cs", "Reign/src/Campaign/ReignCourtPersonalityReputationCampaignBehavior.cs", "Reign/src/Campaign/ReignFamilyCampaignBehavior.cs" },
+                ["dialogue"] = new[] { "ReignServer/Program.cs", "ReignServer/CategorizedMemory.cs" },
+                ["relationship_projection"] = new[] { "ReignServer/SocialReputation.cs", "Reign/src/Campaign/ReignRelationshipCampaignBehavior.cs" },
+                ["identity"] = new[] { "ReignServer/IdentitySystem.cs" },
+                ["rebellion"] = new[] { "Reign/src/Campaign/ReignRebellionCampaignBehavior.cs", "ReignServer/RebellionDirector.cs" },
+                ["profile_reason"] = new[] { "ReignServer/CharacterSocialProfile.cs" },
+                ["save_sync"] = new[] { "ReignServer/SaveSync.cs", "Reign/src/Campaign/ReignSaveSyncCampaignBehavior.cs" },
+                ["longitudinal"] = new[] { "ReignServer/WorldTest.cs" },
                 ["player_favoring_dialogue"] = new[]
                 {
                     "ReignServer/src/Modules/Reputation/SocialBalanceTest.cs",

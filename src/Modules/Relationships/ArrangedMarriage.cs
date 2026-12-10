@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Reign.Core.Contracts.Actions;
 using Reign.Relationships;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

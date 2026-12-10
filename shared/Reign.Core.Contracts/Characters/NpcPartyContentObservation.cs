@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     public sealed class NpcPartyRosterEntry
     {

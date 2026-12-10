@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {
@@ -88,7 +88,7 @@ namespace ReignBetaServer
                 string turn = FirstNonEmpty(ReadFirstString(payload, "sceneTurnId", "turnId", "requestId"), OperationsService.EnsureCorrelationId(payload));
                 terms["paymentDependencies"] = DialogueService.CurrentPlayerTransfers(payload).Select((i, slot) => new { i, slot })
                     .Where(x => x.i.Error.Length == 0 && x.i.Command == "transfer_gold" && x.i.Purpose == "recruitment_advance")
-                    .Select(x => ReignBeta.Shared.Dialogue.PlayerActionRules.ActionId(ReadString(payload, "campaignId", "default"), DialogueService.ContinuityTimeline(payload), turn, x.slot)).ToList();
+                    .Select(x => Reign.Shared.Dialogue.PlayerActionRules.ActionId(ReadString(payload, "campaignId", "default"), DialogueService.ContinuityTimeline(payload), turn, x.slot)).ToList();
             }
             if (!ResidentHasUnconditionalConsent(reply)) errors.Add("The current visible reply does not unconditionally agree to join.");
             terms["consentConfirmed"] = errors.Count == 0;

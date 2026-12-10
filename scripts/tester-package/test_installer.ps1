@@ -17,7 +17,7 @@ Assert-ReignWindowsAccount 'fixture-user' @('fixture-user');Require $true 'same 
 Refuse {Assert-ReignWindowsAccount 'other-admin' @('fixture-user')} 'different administrator refused'
 $package=Join-Path $root 'package';New-Item -ItemType Directory -Path $package | Out-Null
 $names=@('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
-    'Reign/bin/Win64_Shipping_Client/ReignBeta.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
+    'Reign/bin/Win64_Shipping_Client/Reign.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
     'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
     'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')
 $entries=@()
@@ -39,7 +39,7 @@ $manifest.files+=@{path='install.HTML';bytes=$original.Length;sha256=(Get-ReignS
 Refuse {Assert-ReignPackage $package} 'case duplicate refused';$manifest.files=$entries;Write-ReignJson $manifestPath $manifest
 $stage=Join-Path $root 'stage';Copy-ReignPayload $package 'Reign/' $stage $manifest
 Assert-ReignCopiedPayload 'Reign/' $stage $manifest;Require $true 'copy and verify'
-$stageDll=Join-Path $stage 'bin\Win64_Shipping_Client\ReignBeta.dll'
+$stageDll=Join-Path $stage 'bin\Win64_Shipping_Client\Reign.dll'
 Set-Content -LiteralPath $stageDll -Stream Zone.Identifier -Value '[ZoneTransfer]'
 Copy-ReignPayload $package 'Reign/' $stage $manifest
 Require (-not (Get-Item -LiteralPath $stageDll -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'verified binary unblocked'

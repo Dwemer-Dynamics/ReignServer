@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.CastleChat
+namespace Reign.Client.CastleChat
 {
     public enum CastleTimeBlock { Morning = 0, Afternoon = 1, Evening = 2, Night = 3 }
 

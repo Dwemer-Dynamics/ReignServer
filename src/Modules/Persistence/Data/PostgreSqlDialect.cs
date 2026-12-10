@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class ReignPostgreSqlDialect
     {

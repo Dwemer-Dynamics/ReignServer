@@ -2,7 +2,7 @@
 
 ReignServer is the local Linux server for the Bannerlord mod Reign. It is one C# net10 executable (`ReignServer`,
 `ReignServer.csproj`, linux-x64 only) backed by PostgreSQL, with a managed Python vector worker beside it. The
-Bannerlord client (`ReignBeta`, sibling `Reign` repository) talks to it over loopback HTTP; the Control Center UI in
+Bannerlord client (`Reign`, sibling `Reign` repository) talks to it over loopback HTTP; the Control Center UI in
 `ui/` is served by the same process. This document describes how the server is composed today, verified against the
 code on 2026-11-17, and points at the direction of the current restructuring programme. The client side is described in
 the Reign repository's `docs/agent/ARCHITECTURE.md` (in a paired checkout, `../../Reign/docs/agent/ARCHITECTURE.md`).
@@ -12,7 +12,7 @@ the Reign repository's `docs/agent/ARCHITECTURE.md` (in a paired checkout, `../.
 ```mermaid
 flowchart LR
     subgraph Server["ReignServer (this repository)"]
-        RS["ReignServer.csproj<br/>net10 linux-x64 exe, namespace ReignBetaServer"]
+        RS["ReignServer.csproj<br/>net10 linux-x64 exe, namespace ReignServer"]
         CC["shared/Reign.Core.Contracts<br/>netstandard2.0 DTOs and policies"]
         RK["shared/Reign.Relationships<br/>netstandard2.0 relationship kernel"]
         SS["shared/Reign.Shared.Source<br/>source compiled into both sides"]
@@ -20,7 +20,7 @@ flowchart LR
         LT["tests/ReignLiveTest, tests/ReignVerification<br/>CLI controllers"]
     end
     subgraph Client["Reign (sibling checkout)"]
-        RB["ReignBeta.dll<br/>Bannerlord mod"]
+        RB["Reign.dll<br/>Bannerlord mod"]
         MCP["ReignMcp<br/>canonical validator"]
     end
     RS --> CC
@@ -58,7 +58,7 @@ flowchart LR
 
 ## Process composition
 
-`internal static partial class Program` (namespace `ReignBetaServer`) is now only the host: `Platform/Program.cs`
+`internal static partial class Program` (namespace `ReignServer`) is now only the host: `Platform/Program.cs`
 (the core fields, `Main`, `RunServer`, the startup helpers, `HandleClient`, the campaign request gate,
 `RunInteractiveRequest`, `ControlCenterHtml` and `HttpRequest`), `Platform/Program.HttpIngress.cs` (ingress limits,
 `ReadRequest`, response writers), the router (`Platform/RouteTable.cs`, `Platform/Program.PlatformRoutes.cs`) and the

@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Provider keys stored in DwemerDistro's global API keys. Reign keeps only {keyId, provider, origin} references and
     // resolves the current secret at each outbound call through Core's root-owned consumer socket; nothing is cached.

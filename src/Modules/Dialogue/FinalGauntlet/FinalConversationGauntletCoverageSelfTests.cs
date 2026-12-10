@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -21,7 +21,7 @@ namespace ReignBetaServer
                 });
 
             Type type = Type.GetType(
-                "ReignBetaServer.FinalConversationGauntletCoverage");
+                "ReignServer.FinalConversationGauntletCoverage");
             MethodInfo classify = type?.GetMethod(
                 "ClassifyCatalog",
                 BindingFlags.Static | BindingFlags.Public);

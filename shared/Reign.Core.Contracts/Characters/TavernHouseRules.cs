@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     // Indexes ledger identities, never mutable eligibility or Native Hero state.
     // Native-thread owners supply their backing append-only list and a pure key

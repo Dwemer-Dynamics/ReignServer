@@ -103,13 +103,13 @@ namespace Reign.Core.Contracts.Platform
             ModuleRoot = AbsoluteDirectory(ModuleRoot, "moduleRoot");
             if (PostgresPort < 1024 || PostgresPort > 65535)
                 throw new InvalidDataException("PostgreSQL port must be between 1024 and 65535.");
-            if (!string.Equals(ModuleRoot, Path.Combine(BannerlordRoot, "Modules", "ReignBeta"), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The ReignBeta module must belong to the selected Bannerlord installation.");
+            if (!string.Equals(ModuleRoot, Path.Combine(BannerlordRoot, "Modules", "Reign"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The Reign module must belong to the selected Bannerlord installation.");
             if (IsWithin(ServerRoot, DataRoot) || IsWithin(ModuleRoot, DataRoot))
                 throw new InvalidDataException("Writable Reign data must be outside the installed program and module directories.");
             if (!string.Equals(ContentRoot, ModuleRoot, StringComparison.OrdinalIgnoreCase)
                 && !(ServerMode == "dwemerdistro-wsl" && string.Equals(ContentRoot, DataRoot, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("Shared portrait content must be inside the directly distributable ReignBeta module.");
+                throw new InvalidDataException("Shared portrait content must be inside the directly distributable Reign module.");
         }
 
         private static string AbsoluteDirectory(string value, string name)

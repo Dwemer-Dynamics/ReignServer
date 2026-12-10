@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class GovernmentService
     {

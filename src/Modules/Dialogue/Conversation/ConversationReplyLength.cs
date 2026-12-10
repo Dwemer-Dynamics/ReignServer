@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
