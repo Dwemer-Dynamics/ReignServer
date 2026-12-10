@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {

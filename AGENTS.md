@@ -8,7 +8,7 @@ Stage explicit reviewed paths only. Validate and audit both repositories before 
 
 Every publication of a completed build targeting unstable must retain the same qualified complete tester build as one local ZIP under `E:\CodexStorage\Projects\Reign`. Include the Linux server and installation system, full Reign mod with shared portraits, required Windows helper and latest HTML instructions with their local assets. Follow ../Reign/docs/agent/testing/RELEASE_PACKAGING.md and scripts/tester-package. Retain the paired commits, original validation reports and fingerprints, package inventory and verified ZIP SHA-256. Keep player state and credentials out of the package. Distribute it externally only to a destination the user separately authorizes.
 
-Approved first-party shared portraits belong in the Reign client module at ReignBeta/PortraitCache/_shared, with the tracked ReignBeta/PortraitCache/shared-portrait-inventory.json. Deploy and package the verified module inventory; do not rely on a separate or machine-local first-party portrait payload.
+Approved first-party shared portraits belong in the Reign client module at Reign/PortraitCache/_shared, with the tracked Reign/PortraitCache/shared-portrait-inventory.json. Deploy and package the verified module inventory; do not rely on a separate or machine-local first-party portrait payload.
 
 ## ReignServer WSL operations
 

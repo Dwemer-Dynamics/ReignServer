@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using Reign.Shared;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class VerificationService
     {
@@ -2041,7 +2041,7 @@ namespace ReignBetaServer
                 string qualificationSourceRoot = FindVerificationSourceRoot();
                 string qualificationClientRoot = string.IsNullOrWhiteSpace(qualificationSourceRoot)
                     ? ""
-                    : Path.Combine(qualificationSourceRoot, "ReignBeta");
+                    : Path.Combine(qualificationSourceRoot, "Reign");
                 string economyBehaviorPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignEconomyCampaignBehavior.cs");
                 string economyModelsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignEconomyModels.cs");
                 string economyTelemetryPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignWorldTestClient.cs");
@@ -2051,8 +2051,8 @@ namespace ReignBetaServer
                 string economyTelemetryText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);
                 string kingdomEventBehaviorPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignKingdomEventsCampaignBehavior.cs");
                 string kingdomEventRecordPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignKingdomEventRecord.cs");
-                string kingdomEventSavePath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignBetaSaveDefiner.cs");
-                string kingdomEventSettingsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignBetaSettings.cs");
+                string kingdomEventSavePath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignSaveDefiner.cs");
+                string kingdomEventSettingsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignSettings.cs");
                 string kingdomEventBehaviorText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);
                 string kingdomEventBehaviorTextScoped = VerificationSourceLocator.ReadClientTypeSourceText(qualificationClientRoot, "ReignKingdomEventsCampaignBehavior");
                 string kingdomEventRecordText = VerificationSourceLocator.ReadClientSourceText(qualificationClientRoot);

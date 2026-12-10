@@ -3,7 +3,7 @@ using System.Data.Common;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class ReignDatabaseParameterExtensions
     {

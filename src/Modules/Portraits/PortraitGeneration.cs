@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {
@@ -228,7 +228,7 @@ namespace ReignBetaServer
                         adultClothingEdit = false;
                         // Even custom negative prompts must not silently strip the encountered outfit.
                         imageProfile.AtlasWanNegativePrompt = "text, watermark, captions, border, cartoon, plastic skin, distorted anatomy";
-                        sourceProvenance["clothingPolicy"] = ReignBeta.Shared.Characters.EncounteredResidentRules.EquippedOutfitPolicy;
+                        sourceProvenance["clothingPolicy"] = Reign.Shared.Characters.EncounteredResidentRules.EquippedOutfitPolicy;
                     }
                     if (sharedRebuild) {
                         adultClothingEdit = false; // Preserve the existing outfit; no second clothing redesign.

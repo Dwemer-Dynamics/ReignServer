@@ -21,8 +21,8 @@ try {
         $name = "before-$id"
         $dir = Join-Path $root $name
         New-Item -ItemType Directory -Path (Join-Path $dir 'bin\Win64_Shipping_Client') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $dir 'SubModule.xml') -Value '<Id value="ReignBeta" />'
-        Set-Content -LiteralPath (Join-Path $dir 'bin\Win64_Shipping_Client\ReignBeta.dll') -Value 'test'
+        Set-Content -LiteralPath (Join-Path $dir 'SubModule.xml') -Value '<Id value="Reign" />'
+        Set-Content -LiteralPath (Join-Path $dir 'bin\Win64_Shipping_Client\Reign.dll') -Value 'test'
         Write-ReignStorageMarker -Root $root -Kind before -DeploymentId $id
         Start-Sleep -Milliseconds 25
     }
@@ -58,7 +58,7 @@ try {
     Assert (Test-Path -LiteralPath $recent) 'Recent stage was deleted.'
 
     $activationRoot = Join-Path $root 'activation'
-    $module = Join-Path $activationRoot 'ReignBeta'
+    $module = Join-Path $activationRoot 'Reign'
     $arena = Join-Path $activationRoot 'ArenaOverhaul'
     $candidate = Join-Path $activationRoot 'stage-activation-00000009'
     $backup = Join-Path $activationRoot 'before-activation-00000009'

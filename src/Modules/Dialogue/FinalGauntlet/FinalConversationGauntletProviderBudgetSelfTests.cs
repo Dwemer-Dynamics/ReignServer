@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -21,7 +21,7 @@ namespace ReignBetaServer
                 });
 
             Type type = Type.GetType(
-                "ReignBetaServer.FinalConversationGauntletProviderBudget");
+                "ReignServer.FinalConversationGauntletProviderBudget");
             MethodInfo register = type?.GetMethod(
                 "RegisterCorrelation",
                 BindingFlags.Static | BindingFlags.Public);

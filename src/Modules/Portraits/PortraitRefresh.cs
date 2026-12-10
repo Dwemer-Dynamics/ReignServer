@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

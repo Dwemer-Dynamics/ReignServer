@@ -1,7 +1,7 @@
 using System.Collections.Generic;
-using ReignBeta.Shared;
+using Reign.Shared;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

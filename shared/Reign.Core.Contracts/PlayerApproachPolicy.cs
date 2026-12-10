@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared
+namespace Reign.Shared
 {
     /// <summary>Saved preferences remain independent of the master switch.</summary>
     public sealed class PlayerApproachOptions

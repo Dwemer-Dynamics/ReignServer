@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PersistenceService
     {

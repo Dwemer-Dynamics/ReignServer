@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared.Dialogue
+namespace Reign.Shared.Dialogue
 {
     public sealed class GoldPaymentReceipt
     {

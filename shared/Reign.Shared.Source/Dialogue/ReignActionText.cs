@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace ReignBeta.Dialogue
+namespace Reign.Client.Dialogue
 {
     // Shared by the native renderer and server contracts. Only our generated span
     // tags are executable markup; model supplied tags can never become UI controls.

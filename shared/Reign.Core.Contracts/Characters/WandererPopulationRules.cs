@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     public readonly struct PopulationFaceSchemaKey : IEquatable<PopulationFaceSchemaKey>
     {

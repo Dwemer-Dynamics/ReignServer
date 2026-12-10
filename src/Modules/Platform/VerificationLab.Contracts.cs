@@ -11,7 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class ConversationResponseService
     {
@@ -312,7 +312,7 @@ namespace ReignBetaServer
             AddVerificationCheck(checks, "contracts.source_root", "contracts", sourceFound, sourceFound ? "Workspace source root discovered." : "Workspace source root could not be discovered.", new Dictionary<string, object> { ["sourceRoot"] = root });
             if (!sourceFound) return;
 
-            string clientRoot = Path.Combine(root, "ReignBeta");
+            string clientRoot = Path.Combine(root, "Reign");
             string serverRoot = Path.Combine(root, "ReignServer");
             string controlCenterMarkup = File.ReadAllText(Path.Combine(serverRoot, "ui", "index.html"));
             string notableMbtiPath = VerificationSourceLocator.ResolveUnique(serverRoot, "NotableMbtiProfiles.cs", "src");
@@ -549,7 +549,7 @@ namespace ReignBetaServer
             string warCouncilTextureFactoryPath = VerificationSourceLocator.DescribeClientSourcePath(clientRoot, "TextureFactory.cs");
             string warCouncilTextureFactory = VerificationSourceLocator.ReadClientSourceText(clientRoot);
             string warCouncilBehavior = VerificationSourceLocator.ReadClientSourceText(clientRoot);
-            string warCouncilArt = Path.Combine(guiRoot, "SpriteParts", "ui_reignbeta_war_council");
+            string warCouncilArt = Path.Combine(guiRoot, "SpriteParts", "ui_reign_war_council");
             byte[] warCouncilChannelProbe = AIPortraits.PngEncoder.EncodeRgba(new byte[] { 201, 37, 11, 255 }, 1, 1);
             byte[] warCouncilSwappedProbe = AIPortraits.PngReencode.SwapRedBlueToPngEncoderFormat(warCouncilChannelProbe);
             byte[] warCouncilSwappedRgba = AIPortraits.PngReencode.DecodeToRgba(warCouncilSwappedProbe, out int warCouncilProbeWidth, out int warCouncilProbeHeight);
@@ -620,7 +620,7 @@ namespace ReignBetaServer
                 "//*[@Id='WarCouncilLordList']/ItemTemplate/ButtonWidget") as XmlElement;
             bool warCouncilMapInputPixelFree = warCouncilMapInputElement != null
                 && string.Equals(warCouncilMapInputElement.Name, "ReignWarCouncilMapInputWidget", StringComparison.Ordinal)
-                && VerificationXmlAttributeEquals(warCouncilMapInputElement, "Type", "ReignBeta.UI.ReignWarCouncilMapInputWidget")
+                && VerificationXmlAttributeEquals(warCouncilMapInputElement, "Type", "Reign.Client.UI.ReignWarCouncilMapInputWidget")
                 && VerificationXmlAttributeEquals(warCouncilMapInputElement, "SuggestedWidth", "820")
                 && VerificationXmlAttributeEquals(warCouncilMapInputElement, "SuggestedHeight", "820")
                 && VerificationXmlAttributeEquals(warCouncilMapInputElement, "MarginLeft", "72")
@@ -632,7 +632,7 @@ namespace ReignBetaServer
                 && !warCouncilMapInputElement.HasAttribute("AlphaFactor")
                 && (warCouncilMapInputElement.SelectNodes("./*")?.Count ?? 0) == 0;
             bool warCouncilWholeRowScrollContract = warCouncilLordViewportElement != null
-                && VerificationXmlAttributeEquals(warCouncilLordViewportElement, "Type", "ReignBeta.UI.ReignWarCouncilLordScrollPanel")
+                && VerificationXmlAttributeEquals(warCouncilLordViewportElement, "Type", "Reign.Client.UI.ReignWarCouncilLordScrollPanel")
                 && VerificationXmlAttributeEquals(warCouncilLordViewportElement, "SuggestedHeight", "640")
                 && VerificationXmlAttributeEquals(warCouncilLordViewportElement, "SelectedIndex", "@SelectedLordIndex")
                 && VerificationXmlAttributeEquals(warCouncilLordViewportElement, "ItemCount", "@LordCount")
@@ -666,14 +666,14 @@ namespace ReignBetaServer
                 && warCouncilXml.Contains("Id=\"WarCouncilOuterFrame\"", StringComparison.Ordinal)
                 && warCouncilXml.Contains("Id=\"WarCouncilMapViewport\"", StringComparison.Ordinal)
                 && warCouncilXml.Contains("Id=\"WarCouncilMapInput\"", StringComparison.Ordinal)
-                && warCouncilXml.Contains("Type=\"ReignBeta.UI.ReignWarCouncilMapInputWidget\"", StringComparison.Ordinal)
+                && warCouncilXml.Contains("Type=\"Reign.Client.UI.ReignWarCouncilMapInputWidget\"", StringComparison.Ordinal)
                 && warCouncilMapInputPixelFree
                 && warCouncilXml.Contains("Id=\"WarCouncilStrengthScrollbar\"", StringComparison.Ordinal)
                 && warCouncilXml.Contains("Id=\"WarCouncilReportScrollbar\"", StringComparison.Ordinal)
                 && warCouncilXml.Contains("Id=\"WarCouncilLordScrollbar\"", StringComparison.Ordinal)
-                && warCouncilXml.Contains("Id=\"WarCouncilStrengthViewport\" Type=\"ReignBeta.UI.ReignWarCouncilWheelScrollPanel\"", StringComparison.Ordinal)
-                && warCouncilXml.Contains("Id=\"WarCouncilReportViewport\" Type=\"ReignBeta.UI.ReignWarCouncilWheelScrollPanel\"", StringComparison.Ordinal)
-                && warCouncilXml.Contains("Id=\"WarCouncilLordViewport\" Type=\"ReignBeta.UI.ReignWarCouncilLordScrollPanel\"", StringComparison.Ordinal)
+                && warCouncilXml.Contains("Id=\"WarCouncilStrengthViewport\" Type=\"Reign.Client.UI.ReignWarCouncilWheelScrollPanel\"", StringComparison.Ordinal)
+                && warCouncilXml.Contains("Id=\"WarCouncilReportViewport\" Type=\"Reign.Client.UI.ReignWarCouncilWheelScrollPanel\"", StringComparison.Ordinal)
+                && warCouncilXml.Contains("Id=\"WarCouncilLordViewport\" Type=\"Reign.Client.UI.ReignWarCouncilLordScrollPanel\"", StringComparison.Ordinal)
                 && warCouncilWholeRowScrollContract
                 && warCouncilXml.Contains("MouseScrollAxis=\"Vertical\"", StringComparison.Ordinal)
                 && warCouncilXml.Contains("SuggestedWidth=\"@MapWidth\"", StringComparison.Ordinal)
@@ -803,7 +803,7 @@ namespace ReignBetaServer
                 && !castleChatXml.Contains("Sprite=\"reign_castle_chat_scene_overlay\"", StringComparison.Ordinal)
                 && !castleChatXml.Contains("Id=\"CastleTranscriptFrame\"", StringComparison.Ordinal);
             bool castleTranscriptGeometryValid = castleTranscriptElement != null
-                && VerificationXmlAttributeEquals(castleTranscriptElement, "Type", "ReignBeta.UI.Widgets.ReignAutoScrollPanel")
+                && VerificationXmlAttributeEquals(castleTranscriptElement, "Type", "Reign.Client.UI.Widgets.ReignAutoScrollPanel")
                 && VerificationXmlAttributeEquals(castleTranscriptElement, "SuggestedWidth", "1114")
                 && VerificationXmlAttributeEquals(castleTranscriptElement, "SuggestedHeight", "190")
                 && VerificationXmlAttributeEquals(castleTranscriptElement, "MarginLeft", "468")
@@ -1173,7 +1173,7 @@ namespace ReignBetaServer
             string familyPrefab = Path.Combine(guiRoot, "Prefabs", "ReignFamilyChambersScreen.xml");
             string familyXml = File.Exists(familyPrefab) ? File.ReadAllText(familyPrefab) : "";
             string familyDomainText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
-            string spriteDataPath = Path.Combine(guiRoot, "ReignBetaSpriteData.xml");
+            string spriteDataPath = Path.Combine(guiRoot, "ReignSpriteData.xml");
             string spriteDataText = File.Exists(spriteDataPath) ? File.ReadAllText(spriteDataPath) : "";
             XmlDocument courtDocument = TryParseVerificationXml(courtXml);
             XmlDocument economicDocument = TryParseVerificationXml(economicXml);
@@ -1254,7 +1254,7 @@ namespace ReignBetaServer
                 && VerificationXmlAttributeEquals(ambassadorRailViewportElement, "SuggestedHeight", "638")
                 && VerificationXmlAttributeEquals(ambassadorRailViewportElement, "MarginLeft", "520")
                 && string.Equals(ambassadorRailViewportElement.Name, "ReignAmbassadorSnapScrollPanel", StringComparison.Ordinal)
-                && VerificationXmlAttributeEquals(ambassadorRailViewportElement, "Type", "ReignBeta.UI.ReignAmbassadorSnapScrollPanel")
+                && VerificationXmlAttributeEquals(ambassadorRailViewportElement, "Type", "Reign.Client.UI.ReignAmbassadorSnapScrollPanel")
                 && VerificationXmlAttributeEquals(ambassadorRailViewportElement, "ItemCount", "@AmbassadorCount");
             bool familyModernLayoutValid = familyShellElement != null
                 && VerificationXmlAttributeEquals(familyShellElement, "Sprite", "reign_family_chambers_modern_shell")
@@ -1798,31 +1798,31 @@ namespace ReignBetaServer
 				&& conversationZoomGeometryMethod.Contains("ZoomFrameHeight = num2 + 36f;", StringComparison.Ordinal);
 			var portraitAperturePlateContracts = new[]
 			{
-				(RelativePath: Path.Combine("ui_reignbeta_shared", "reign_modern_portrait_circle_overlay.png"), Width: 512, Height: 512),
-				(RelativePath: Path.Combine("ui_reignbeta_shared", "reign_modern_portrait_oval_overlay.png"), Width: 512, Height: 768),
-				(RelativePath: Path.Combine("ui_reignbeta_shared", "reign_modern_portrait_oval_thin_frame.png"), Width: 512, Height: 832),
-				(RelativePath: Path.Combine("ui_reignbeta_shared", "reign_modern_portrait_rectangle_overlay.png"), Width: 512, Height: 768),
-				(RelativePath: Path.Combine("ui_reignbeta_family_chambers", "reign_family_chambers_portrait_mask.png"), Width: 108, Height: 108),
-				(RelativePath: Path.Combine("ui_reignbeta_correspondence", "reign_correspondence_contact_portrait_mask.png"), Width: 79, Height: 79),
-				(RelativePath: Path.Combine("ui_reignbeta_diplomacy", "reign_diplomacy_actor_portrait_mask.png"), Width: 162, Height: 263),
-				(RelativePath: Path.Combine("ui_reignbeta_diplomacy", "reign_diplomacy_target_portrait_mask.png"), Width: 162, Height: 263),
-				(RelativePath: Path.Combine("ui_reignbeta_individual", "reign_individual_chat_player_portrait_mask.png"), Width: 230, Height: 330),
-				(RelativePath: Path.Combine("ui_reignbeta_individual", "reign_individual_chat_npc_portrait_mask.png"), Width: 230, Height: 330),
-				(RelativePath: Path.Combine("ui_reignbeta_individual", "reign_individual_chat_zoom_oval_mask.png"), Width: 512, Height: 768),
-				(RelativePath: Path.Combine("ui_reignbeta_party_chat", "reign_party_chat_portrait_mask_active.png"), Width: 130, Height: 132),
-				(RelativePath: Path.Combine("ui_reignbeta_party_chat", "reign_party_chat_portrait_mask_inactive.png"), Width: 130, Height: 132),
-				(RelativePath: Path.Combine("ui_reignbeta_party_chat", "reign_party_chat_preview_oval_mask.png"), Width: 512, Height: 768),
-				(RelativePath: Path.Combine("ui_reignbeta_social_event", "reign_social_event_active_portrait_mask.png"), Width: 112, Height: 112),
-				(RelativePath: Path.Combine("ui_reignbeta_social_event", "reign_social_event_available_portrait_mask.png"), Width: 112, Height: 112),
-				(RelativePath: Path.Combine("ui_reignbeta_social_event", "reign_social_event_preview_oval_mask.png"), Width: 512, Height: 768),
-				(RelativePath: Path.Combine("ui_reignbeta_war_council", "reign_war_council_lord_portrait_mask.png"), Width: 113, Height: 127),
-				(RelativePath: Path.Combine("ui_reignbeta_war_council", "reign_war_council_lord_portrait_mask_active.png"), Width: 113, Height: 127),
-				(RelativePath: Path.Combine("ui_reignbeta_war_council", "reign_war_council_assigned_portrait_mask.png"), Width: 122, Height: 207),
-				(RelativePath: Path.Combine("ui_reignbeta_war_council", "reign_war_council_candidate_portrait_mask.png"), Width: 54, Height: 54),
-				(RelativePath: Path.Combine("ui_reignbeta_royal_council", "reign_royal_council_war_portrait_mask.png"), Width: 258, Height: 320),
-				(RelativePath: Path.Combine("ui_reignbeta_royal_council", "reign_royal_council_spymaster_portrait_mask.png"), Width: 257, Height: 307),
-				(RelativePath: Path.Combine("ui_reignbeta_royal_council", "reign_royal_council_economic_portrait_mask.png"), Width: 256, Height: 318),
-				(RelativePath: Path.Combine("ui_reignbeta_royal_council", "reign_royal_council_foreign_portrait_mask.png"), Width: 255, Height: 305)
+				(RelativePath: Path.Combine("ui_reign_shared", "reign_modern_portrait_circle_overlay.png"), Width: 512, Height: 512),
+				(RelativePath: Path.Combine("ui_reign_shared", "reign_modern_portrait_oval_overlay.png"), Width: 512, Height: 768),
+				(RelativePath: Path.Combine("ui_reign_shared", "reign_modern_portrait_oval_thin_frame.png"), Width: 512, Height: 832),
+				(RelativePath: Path.Combine("ui_reign_shared", "reign_modern_portrait_rectangle_overlay.png"), Width: 512, Height: 768),
+				(RelativePath: Path.Combine("ui_reign_family_chambers", "reign_family_chambers_portrait_mask.png"), Width: 108, Height: 108),
+				(RelativePath: Path.Combine("ui_reign_correspondence", "reign_correspondence_contact_portrait_mask.png"), Width: 79, Height: 79),
+				(RelativePath: Path.Combine("ui_reign_diplomacy", "reign_diplomacy_actor_portrait_mask.png"), Width: 162, Height: 263),
+				(RelativePath: Path.Combine("ui_reign_diplomacy", "reign_diplomacy_target_portrait_mask.png"), Width: 162, Height: 263),
+				(RelativePath: Path.Combine("ui_reign_individual", "reign_individual_chat_player_portrait_mask.png"), Width: 230, Height: 330),
+				(RelativePath: Path.Combine("ui_reign_individual", "reign_individual_chat_npc_portrait_mask.png"), Width: 230, Height: 330),
+				(RelativePath: Path.Combine("ui_reign_individual", "reign_individual_chat_zoom_oval_mask.png"), Width: 512, Height: 768),
+				(RelativePath: Path.Combine("ui_reign_party_chat", "reign_party_chat_portrait_mask_active.png"), Width: 130, Height: 132),
+				(RelativePath: Path.Combine("ui_reign_party_chat", "reign_party_chat_portrait_mask_inactive.png"), Width: 130, Height: 132),
+				(RelativePath: Path.Combine("ui_reign_party_chat", "reign_party_chat_preview_oval_mask.png"), Width: 512, Height: 768),
+				(RelativePath: Path.Combine("ui_reign_social_event", "reign_social_event_active_portrait_mask.png"), Width: 112, Height: 112),
+				(RelativePath: Path.Combine("ui_reign_social_event", "reign_social_event_available_portrait_mask.png"), Width: 112, Height: 112),
+				(RelativePath: Path.Combine("ui_reign_social_event", "reign_social_event_preview_oval_mask.png"), Width: 512, Height: 768),
+				(RelativePath: Path.Combine("ui_reign_war_council", "reign_war_council_lord_portrait_mask.png"), Width: 113, Height: 127),
+				(RelativePath: Path.Combine("ui_reign_war_council", "reign_war_council_lord_portrait_mask_active.png"), Width: 113, Height: 127),
+				(RelativePath: Path.Combine("ui_reign_war_council", "reign_war_council_assigned_portrait_mask.png"), Width: 122, Height: 207),
+				(RelativePath: Path.Combine("ui_reign_war_council", "reign_war_council_candidate_portrait_mask.png"), Width: 54, Height: 54),
+				(RelativePath: Path.Combine("ui_reign_royal_council", "reign_royal_council_war_portrait_mask.png"), Width: 258, Height: 320),
+				(RelativePath: Path.Combine("ui_reign_royal_council", "reign_royal_council_spymaster_portrait_mask.png"), Width: 257, Height: 307),
+				(RelativePath: Path.Combine("ui_reign_royal_council", "reign_royal_council_economic_portrait_mask.png"), Width: 256, Height: 318),
+				(RelativePath: Path.Combine("ui_reign_royal_council", "reign_royal_council_foreign_portrait_mask.png"), Width: 255, Height: 305)
 			};
 			string portraitSpritePartsRoot = Path.Combine(clientRoot, "GUI", "SpriteParts");
 			List<string> invalidPortraitAperturePlates = new List<string>();
@@ -1903,7 +1903,7 @@ namespace ReignBetaServer
 					&& VerificationXmlIntAttribute(generatedPortrait, "SuggestedWidth", 0) >= contract.ApertureWidth
 					&& VerificationXmlIntAttribute(generatedPortrait, "SuggestedHeight", 0) >= contract.ApertureHeight
 					&& VerificationXmlIntAttribute(generatedPortrait, "SuggestedWidth", 0) == VerificationXmlIntAttribute(generatedPortrait, "SuggestedHeight", -1)
-					&& VerificationXmlAttributeEquals(generatedPortrait, "Type", "ReignBeta.UI.Widgets.ReignPortraitWidget")
+					&& VerificationXmlAttributeEquals(generatedPortrait, "Type", "Reign.Client.UI.Widgets.ReignPortraitWidget")
 					&& VerificationXmlAttributeEquals(generatedPortrait, "UseFullBody", "false")
 					&& !nativePortrait.HasAttribute("Sprite")
 					&& !nativePortrait.HasAttribute("Color")
@@ -2089,7 +2089,7 @@ namespace ReignBetaServer
 					["framedPortraitNegativeCases"] = framedPortraitNegativeCases,
 					["failures"] = compactSquarePortraitFailures
 				});
-			string rectangleOverlayPath = Path.Combine(clientRoot, "GUI", "SpriteParts", "ui_reignbeta_shared", "reign_modern_portrait_rectangle_overlay.png");
+			string rectangleOverlayPath = Path.Combine(clientRoot, "GUI", "SpriteParts", "ui_reign_shared", "reign_modern_portrait_rectangle_overlay.png");
 			bool opaqueRectangleAperturePlateValid = VerificationOpaquePortraitAperturePlateValid(
 				rectangleOverlayPath, 512, 768,
 				out int rectangleOverlayTransparentPixels,
@@ -2099,7 +2099,7 @@ namespace ReignBetaServer
 			bool gameMenuPartyRectangularPlateValid = gameMenuPartyPatchMarkup.Contains("Id=\"ReignGameMenuPartyPortraitLayer\"", StringComparison.Ordinal)
 				&& gameMenuPartyPatchMarkup.Contains("Id=\"ReignGameMenuPartyPortrait\"", StringComparison.Ordinal)
 				&& gameMenuPartyPatchMarkup.Contains("ClipContents=\"true\" DoNotAcceptEvents=\"true\"", StringComparison.Ordinal)
-				&& gameMenuPartyPatchMarkup.Contains("Type=\"ReignBeta.UI.Widgets.ReignPortraitWidget\"", StringComparison.Ordinal)
+				&& gameMenuPartyPatchMarkup.Contains("Type=\"Reign.Client.UI.Widgets.ReignPortraitWidget\"", StringComparison.Ordinal)
 				&& gameMenuPartyPatchMarkup.Contains("TargetAspect=\"1.3764706\" UsePartyThumbnail=\"true\"", StringComparison.Ordinal)
 				&& !gameMenuPartyPatchMarkup.Contains("SuggestedWidth=\"91\" SuggestedHeight=\"91\"", StringComparison.Ordinal)
 				&& gameMenuPartyPatchMarkup.Contains("Id=\"ReignGameMenuPartyPortraitAperturePlate\"", StringComparison.Ordinal)
@@ -2165,7 +2165,7 @@ namespace ReignBetaServer
 			XmlElement individualZoomFrame = individualZoomFrameChildren?.ParentNode as XmlElement;
 			XmlElement individualZoomPlate = individualZoomFrameChildren?.SelectSingleNode(
 				"./ImageWidget[@Sprite='reign_modern_portrait_rectangle_overlay']") as XmlElement;
-			string individualChatShellPath = Path.Combine(clientRoot, "GUI", "SpriteParts", "ui_reignbeta_individual", "reign_individual_chat_modern_shell.png");
+			string individualChatShellPath = Path.Combine(clientRoot, "GUI", "SpriteParts", "ui_reign_individual", "reign_individual_chat_modern_shell.png");
 			bool individualChatShellAlphaValid = VerificationIndividualChatShellAperturesValid(
 				individualChatShellPath,
 				out int individualChatShellTransparentPixels,
@@ -2378,7 +2378,7 @@ namespace ReignBetaServer
             string nativeGeneratorCatalogText = File.Exists(nativeGeneratorCatalogPath) ? File.ReadAllText(nativeGeneratorCatalogPath) : "";
             string serverProjectContractPath = Path.Combine(serverRoot, "ReignServer.csproj");
             string serverProjectContractText = File.Exists(serverProjectContractPath) ? File.ReadAllText(serverProjectContractPath) : "";
-            string clientProjectContractPath = Path.Combine(clientRoot, "ReignBeta.csproj");
+            string clientProjectContractPath = Path.Combine(clientRoot, "Reign.csproj");
             string clientProjectContractText = File.Exists(clientProjectContractPath) ? File.ReadAllText(clientProjectContractPath) : "";
             string sharedCompositionContractPath = Path.Combine(root, "ReignServer", "shared", "Reign.Shared.Source", "Core", "ReignPortraitDerivativeCore.cs");
             string sharedCompositionContractText = File.Exists(sharedCompositionContractPath) ? File.ReadAllText(sharedCompositionContractPath) : "";
@@ -2532,7 +2532,7 @@ namespace ReignBetaServer
 			string portraitDebugText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
 			string lordScanText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
 			bool lordSourceScanValid = portraitSettingsText.Contains("Start Lord Encyclopedia Source Scan")
-				&& portraitSettingsText.Contains("ReignBetaDebugActions.StartLordEncyclopediaSourceScan")
+				&& portraitSettingsText.Contains("ReignDebugActions.StartLordEncyclopediaSourceScan")
 				&& portraitDebugText.Contains("LordSourceExportService.Start()")
 				&& lordScanText.Contains("ClanTier")
 				&& lordScanText.Contains("SocialStation")
@@ -2596,7 +2596,7 @@ namespace ReignBetaServer
 
             string canonicalClientAssembly = Environment.GetEnvironmentVariable("REIGN_VERIFICATION_CLIENT_ASSEMBLY") ?? "";
             string clientAssembly = string.IsNullOrWhiteSpace(canonicalClientAssembly)
-                ? Path.Combine(clientRoot, "bin", "Win64_Shipping_Client", "ReignBeta.dll")
+                ? Path.Combine(clientRoot, "bin", "Win64_Shipping_Client", "Reign.dll")
                 : Path.GetFullPath(canonicalClientAssembly);
             // The isolated CLI runs from <validation-run>/server/out while its
             // packaged source contract tree deliberately excludes build outputs.
@@ -2605,13 +2605,13 @@ namespace ReignBetaServer
             {
                 string exactRunRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
                 string exactRunReport = Path.Combine(exactRunRoot, "validation-report.json");
-                string exactRunClient = Path.Combine(exactRunRoot, "client", "out", "ReignBeta.dll");
+                string exactRunClient = Path.Combine(exactRunRoot, "client", "out", "Reign.dll");
                 if (File.Exists(exactRunReport) && File.Exists(exactRunClient)) clientAssembly = exactRunClient;
             }
             if (!File.Exists(clientAssembly) && string.IsNullOrWhiteSpace(canonicalClientAssembly))
             {
                 string newestCustomClientAssembly = Directory.Exists(Path.Combine(clientRoot, ".codex-build"))
-                    ? Directory.GetFiles(Path.Combine(clientRoot, ".codex-build"), "ReignBeta.dll", SearchOption.AllDirectories)
+                    ? Directory.GetFiles(Path.Combine(clientRoot, ".codex-build"), "Reign.dll", SearchOption.AllDirectories)
                         .OrderByDescending(File.GetLastWriteTimeUtc)
                         .FirstOrDefault()
                     : null;
@@ -2621,7 +2621,7 @@ namespace ReignBetaServer
             if (!File.Exists(clientAssembly) && string.IsNullOrWhiteSpace(canonicalClientAssembly))
             {
                 string installedModuleRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
-                string installedClientAssembly = Path.Combine(installedModuleRoot, "bin", "Win64_Shipping_Client", "ReignBeta.dll");
+                string installedClientAssembly = Path.Combine(installedModuleRoot, "bin", "Win64_Shipping_Client", "Reign.dll");
                 if (File.Exists(installedClientAssembly))
                     clientAssembly = installedClientAssembly;
             }
@@ -2638,7 +2638,7 @@ namespace ReignBetaServer
                     && !route.Path.StartsWith("/court/", StringComparison.OrdinalIgnoreCase));
             AddVerificationCheck(checks, "contracts.http_routes", "server_lifecycle", routeCount >= 60, "Discovered " + routeCount + " exact HTTP route handlers.", new Dictionary<string, object> { ["routeCount"] = routeCount });
 
-            string saveText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBetaSaveDefiner");
+            string saveText = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignSaveDefiner");
             int saveTypeCount = Regex.Matches(saveText, "(?:AddClassDefinition|ConstructContainerDefinition)[^\\r\\n]*")
                 .Cast<Match>()
                 .Count(match => !IsExcludedCourtVerificationArtifact(match.Value));

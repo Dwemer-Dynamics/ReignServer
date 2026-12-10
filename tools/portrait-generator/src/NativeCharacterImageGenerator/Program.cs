@@ -124,7 +124,7 @@ internal static class Program
         var warSails = catalog.Characters.Count(record =>
             record.Character.SourceModule.Equals("NavalDLC", StringComparison.OrdinalIgnoreCase));
         var reign = catalog.Characters.Count(record =>
-            record.Character.SourceModule.Equals("ReignBeta", StringComparison.OrdinalIgnoreCase));
+            record.Character.SourceModule.Equals("Reign", StringComparison.OrdinalIgnoreCase));
         Require(nativeLords == 397, $"Expected 397 Native lords; found {nativeLords}.");
         Require(nativeSpecial == 78, $"Expected 78 Native story/special characters; found {nativeSpecial}.");
         Require(warSails == 65, $"Expected 65 War Sails heroes; found {warSails}.");

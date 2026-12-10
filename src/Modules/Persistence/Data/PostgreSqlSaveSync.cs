@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PersistenceService
     {

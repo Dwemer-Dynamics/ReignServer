@@ -4,7 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ReignBeta.Family
+namespace Reign.Client.Family
 {
     // Shared by the native adapter and provider-free Verification Lab. No game APIs or RNG.
     internal sealed class StartingFamilyHero

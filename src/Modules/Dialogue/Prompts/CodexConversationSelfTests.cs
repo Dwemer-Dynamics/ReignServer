@@ -3,7 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -132,7 +132,7 @@ namespace ReignBetaServer
             bool rescueAllowed = CheckStrictSchema(rescue.Schema, out _)
                 && Json.Serialize(ReadDictionary(rescue.Schema, "properties")).Contains(Reign.Core.Contracts.Actions.ReignNegotiatedRelease.OpeningKind)
                 && ReadDictionary(rescue.Schema, "properties").ContainsKey("rescueOpeningEvidence");
-            bool patrol = new[] { ReignBeta.Shared.PlayerApproachPolicy.PatrolRoutineCheck, ReignBeta.Shared.PlayerApproachPolicy.PatrolCourtesy }.All(reason =>
+            bool patrol = new[] { Reign.Shared.PlayerApproachPolicy.PatrolRoutineCheck, Reign.Shared.PlayerApproachPolicy.PatrolCourtesy }.All(reason =>
             {
                 var selectedPatrol = CodexConversationSchemas.Select(CodexConversationContractKind.Individual, actual, defaults,
                     TestDict("authoritativeApproachOpening", true, "authoritativeApproachKind", "patrol", "authoritativeApproachBrief", TestDict("reason", reason)));

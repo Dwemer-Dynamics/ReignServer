@@ -5,7 +5,7 @@ using System.Net;
 using System.Text;
 using Reign.Core.Contracts.World;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

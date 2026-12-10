@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PromptService
     {
@@ -199,7 +199,7 @@ First separate supplied facts from rumor, inference, and unknowns. Then weigh th
 The NPC may disagree, evade, lie, refuse, demand payment, take offense, ask a hard question, change the terms, or end the conversation when that fits them.
 Return only a compact decisionBrief: at most five short facts, three short goals, four short constraints, one decision sentence, and confidence from 0 to 1. The brief summarizes factors and outcome; it is not a transcript of private reasoning.",
                 ["dialogue_live_turn_template.txt"] =
-@"REIGNBETA INDIVIDUAL CONVERSATION - LIVE TURN
+@"REIGN INDIVIDUAL CONVERSATION - LIVE TURN
 Campaign: {campaignId}
 NPC hero id: {heroId}
 NPC display name: {heroName}

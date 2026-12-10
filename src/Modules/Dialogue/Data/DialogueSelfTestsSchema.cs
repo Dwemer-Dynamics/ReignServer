@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>The Dialogue module's schema statements (tables, indexes and columns) used only by its self-tests (verification build only); every statement runs through <see cref="ReignDatabase"/>.</summary>
     internal static partial class DialogueSelfTestSchema

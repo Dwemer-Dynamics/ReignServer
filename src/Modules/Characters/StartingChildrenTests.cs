@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Web.Script.Serialization;
-using ReignBeta.Family;
+using Reign.Client.Family;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {
@@ -162,10 +162,10 @@ namespace ReignBetaServer
             test("native_initialization_and_catalog_contract", () =>
             {
                 string root = VerificationService.FindVerificationSourceRoot();
-                string clientRoot = Path.Combine(root, "ReignBeta");
+                string clientRoot = Path.Combine(root, "Reign");
                 string adapter = VerificationSourceLocator.ReadClientSourceText(clientRoot);
                 string adapterScoped = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignStartingChildrenCampaignBehavior");
-                string submodule = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBeta.SubModule");
+                string submodule = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "Reign.Client.SubModule");
                 string catalog = File.ReadAllText(Path.Combine(root, "reign.testing.json"));
                 RequireStarting(adapter.Contains("HeroCreator.CreateChild(") && adapter.Contains("if (_loadedSave || _state.Completed) return;")
                     && !adapterScoped.Contains("OnGameLoadedEvent.Add") && !adapterScoped.Contains("DailyTickEvent.Add")

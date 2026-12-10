@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {

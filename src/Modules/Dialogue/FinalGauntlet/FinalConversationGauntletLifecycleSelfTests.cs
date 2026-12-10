@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -17,7 +17,7 @@ namespace ReignBetaServer
                     ["id"] = id, ["passed"] = passed, ["message"] = message
                 });
             Type policy = Type.GetType(
-                "ReignBetaServer.FinalConversationGauntletLifecyclePolicy");
+                "ReignServer.FinalConversationGauntletLifecyclePolicy");
             add("lifecycle_policy_exists", policy != null,
                 "The gauntlet exposes an explicit save and pause policy.");
             if (policy == null) return checks;

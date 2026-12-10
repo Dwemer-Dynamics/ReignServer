@@ -6,7 +6,7 @@ using System.Text;
 using AIPortraits;
 using ReignPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CourtService
     {

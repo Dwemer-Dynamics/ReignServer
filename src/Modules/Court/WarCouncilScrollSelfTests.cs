@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using ReignBeta.Shared.WarCouncil;
+using Reign.Shared.WarCouncil;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class WarCouncilScrollSelfTests
     {

@@ -14,7 +14,7 @@ import re
 HERE = Path(__file__).resolve().parent
 ROOT = next(parent for parent in HERE.parents if (parent/'reign.modules.json').exists())
 OUT = ROOT/'.codex-build/background-rebuild-20260909/task-authored-initial'
-LIB = ROOT / 'ReignBetaServer/ProfileLibrary'
+LIB = ROOT / 'ReignServer/ProfileLibrary'
 SCHEMA = 'reign-narrative-v1'
 
 # Copy the exact runtime guard text and scale; fail if their declaration changes.

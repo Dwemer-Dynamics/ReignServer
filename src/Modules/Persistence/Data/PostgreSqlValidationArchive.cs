@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using Npgsql;
 using Reign.Core.Contracts.Platform;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class ReignPostgreSqlStorage
     {

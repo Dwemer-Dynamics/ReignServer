@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -19,7 +19,7 @@ namespace ReignBetaServer
                 });
 
             Type descriptor = typeof(Program).Assembly.GetType(
-                "ReignBetaServer.FinalGauntletCaseDescriptor",
+                "ReignServer.FinalGauntletCaseDescriptor",
                 false);
             add(
                 "case_descriptor_contract_exists",
@@ -27,7 +27,7 @@ namespace ReignBetaServer
                 "The final gauntlet exposes a stable scheduled-case descriptor contract.");
 
             Type rules = typeof(Program).Assembly.GetType(
-                "ReignBetaServer.FinalGauntletStateRules",
+                "ReignServer.FinalGauntletStateRules",
                 false);
             MethodInfo canTransition = rules?.GetMethod(
                 "CanTransition",
@@ -69,7 +69,7 @@ namespace ReignBetaServer
                 "A case accepts only delivery attempts one through three.");
 
             Type contracts = typeof(Program).Assembly.GetType(
-                "ReignBetaServer.FinalGauntletContracts",
+                "ReignServer.FinalGauntletContracts",
                 false);
             MethodInfo validateDescriptors = contracts?.GetMethod(
                 "ValidateDescriptors",
@@ -135,7 +135,7 @@ namespace ReignBetaServer
             try
             {
                 Type store = typeof(Program).Assembly.GetType(
-                    "ReignBetaServer.FinalGauntletStore",
+                    "ReignServer.FinalGauntletStore",
                     false);
                 MethodInfo ensureSchema = store?.GetMethod(
                     "EnsureSchema",

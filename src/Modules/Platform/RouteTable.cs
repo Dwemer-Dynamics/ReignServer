@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class Program
     {

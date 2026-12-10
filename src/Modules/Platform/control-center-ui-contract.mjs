@@ -10,7 +10,7 @@ const { chromium } = require(process.env.REIGN_PLAYWRIGHT_MODULE || 'playwright'
 const [fixtureDirectory, outputDirectory] = process.argv.slice(2);
 if (!fixtureDirectory || !outputDirectory) throw new Error('Provide the Lab fixture directory and evidence output directory.');
 const html = await fs.readFile(path.join(fixtureDirectory, 'control-center.html'), 'utf8');
-const palette = JSON.parse(await fs.readFile(path.resolve(process.env.REIGN_WORKSPACE || process.cwd(), 'ReignBeta/artwork/ui-modern-style-kit/palette.json'), 'utf8')).tokens;
+const palette = JSON.parse(await fs.readFile(path.resolve(process.env.REIGN_WORKSPACE || process.cwd(), 'Reign/artwork/ui-modern-style-kit/palette.json'), 'utf8')).tokens;
 const sourceHash = crypto.createHash('sha256').update(html).digest('hex');
 async function verifyMarketObservations(page) {
   const requests=[];

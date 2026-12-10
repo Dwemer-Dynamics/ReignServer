@@ -13,7 +13,7 @@ internal sealed class CharacterCatalog
         new("Modules/SandBoxCore/ModuleData/spnpccharacters.xml", "Native", false, false),
         new("Modules/NavalDLC/ModuleData/naval_lords.xml", "NavalDLC", true, false),
         new("Modules/NavalDLC/ModuleData/naval_characters.xml", "NavalDLC", true, false),
-        new("Modules/ReignBeta/ModuleData/reign_court_lords.xml", "ReignBeta", true, true)
+        new("Modules/Reign/ModuleData/reign_court_lords.xml", "Reign", true, true)
     ];
 
     private CharacterCatalog(

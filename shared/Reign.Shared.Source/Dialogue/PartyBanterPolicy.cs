@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
 
-namespace ReignBeta.Shared.Dialogue
+namespace Reign.Shared.Dialogue
 {
     // Pure rules shared by the native real-time scheduler and the isolated harness.
     public static class PartyBanterPolicy

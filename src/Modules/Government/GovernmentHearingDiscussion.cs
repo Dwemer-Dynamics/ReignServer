@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Reign.Core.Contracts.Government;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class GovernmentService
     {

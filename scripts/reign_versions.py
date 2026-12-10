@@ -53,7 +53,7 @@ def record_current():
         pid = int(pathlib.Path('/run/reignserver/server.pid').read_text())
         process_exe = pathlib.Path(f'/proc/{pid}/exe')
         if not any(candidate.is_file() and os.path.samefile(process_exe, candidate)
-                   for candidate in (current / 'ReignServer', current / 'ReignBetaServer')) or health.get('processId') != pid:
+                   for candidate in (current / 'ReignServer',)) or health.get('processId') != pid:
             return
         schema = health.get('databaseSchemaVersion')
         if not (health.get('ok') is True and health.get('service') == 'BannerlordReignServer'

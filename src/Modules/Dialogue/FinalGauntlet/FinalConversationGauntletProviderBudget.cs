@@ -5,7 +5,7 @@ using System.Linq;
 using System.Web.Script.Serialization;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal sealed class FinalGauntletProviderBudgetExceededException
         : InvalidOperationException

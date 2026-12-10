@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using Reign.Core.Contracts.Diplomacy;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DiplomacyService
     {

@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {
@@ -188,7 +188,7 @@ namespace ReignBetaServer
                 ["autoOpenBrowser"] = true
             };
             foreach (var pair in Reign.Core.Contracts.Economy.WarEconomyOptions.DefaultValues()) settings[pair.Key] = pair.Value;
-            foreach (string key in ReignBeta.Shared.Rulers.RulerOptions.Switches.Keys) settings[key] = true;
+            foreach (string key in Reign.Shared.Rulers.RulerOptions.Switches.Keys) settings[key] = true;
             foreach (string key in Reign.Core.Contracts.World.ReignNewsCategories.Switches.Keys) settings[key] = true;
             return settings;
         }

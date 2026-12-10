@@ -21,7 +21,7 @@
 <h2>First launch</h2>
 <ol><li>Open <strong>Start Reign Tester</strong> on the Desktop. Wait for the server and memory worker to finish starting. The first model load may take time.</li>
 <li>Use the Control Center at <a href="http://127.0.0.1:8089/">http://127.0.0.1:8089/</a> to configure your own dialogue provider and optional image provider. Confirm the server is healthy. The Control Center manages server start and stop.</li>
-<li>Enable ReignBeta and its required dependencies in the Bannerlord launcher. Start Bannerlord yourself. Let campaign preparation finish before interacting.</li>
+<li>Enable Reign and its required dependencies in the Bannerlord launcher. Start Bannerlord yourself. Let campaign preparation finish before interacting.</li>
 <li>Read the included <a href="Reign%20User%20Guide.html">Reign User Guide</a> for controls and play. It is the latest available illustrated manual; its source-reviewed edition is November 9, 2026. This installation page describes the current tester installer. New beta behavior may be newer than that manual.</li></ol>
 <h2>Updates and interrupted installs</h2>
 <p>For a newer tester package, close the game and use the same game/server folders with <code>-Update</code>. Only a previously owned tester installation can be updated. Its database, settings, campaigns and previous runtime are retained. Changed or unknown module files cause a refusal. Installations from older Debian 12 / PostgreSQL 15 packages need the <a href="#older-server">manual steps below</a>.</p>
@@ -42,7 +42,7 @@ New-Item -ItemType Directory "$env:USERPROFILE\ReignMigration"
 Copy-Item \\wsl.localhost\ReignServer\var\tmp\reign-pg15.dump, \\wsl.localhost\ReignServer\var\tmp\reign-data.tar "$env:USERPROFILE\ReignMigration"</pre>
 Keep <code>ReignMigration</code> private in your own profile. It contains your API keys and conversations; never put it in a shared or cloud folder.</li>
 <li>Leave the old server stopped. Run <code>wsl --terminate ReignServer</code>, then keep a whole-distro backup: <code>wsl --export ReignServer "$env:USERPROFILE\ReignMigration\ReignServer-pg15.tar"</code>. Keep the old distro registered and its server folder (default <code>%USERPROFILE%\ReignTester</code>) unchanged.</li>
-<li>Move <code>%USERPROFILE%\.reign\installation.json</code> and the game's <code>Modules\ReignBeta</code> folder to a backup folder outside <code>Modules</code>. Do not delete them. Install this package fresh with a new distro name and an empty new server folder, for example <code>-Distro ReignServer17 -InstallRoot "$env:USERPROFILE\ReignTester17"</code>. <strong>Do not start Reign yet.</strong></li>
+<li>Move <code>%USERPROFILE%\.reign\installation.json</code> and the game's <code>Modules\Reign</code> folder to a backup folder outside <code>Modules</code>. Do not delete them. Install this package fresh with a new distro name and an empty new server folder, for example <code>-Distro ReignServer17 -InstallRoot "$env:USERPROFILE\ReignTester17"</code>. <strong>Do not start Reign yet.</strong></li>
 <li>Restore only into the new, still-empty installation. Replace <code>&lt;you&gt;</code> with your Windows user folder name. The first check must print <code>0</code> and the second nothing; otherwise stop and ask for help.
 <pre>wsl -d ReignServer17 -u root -e install -o reign -g reign -m 600 /mnt/c/Users/&lt;you&gt;/ReignMigration/reign-pg15.dump /mnt/c/Users/&lt;you&gt;/ReignMigration/reign-data.tar /var/tmp/
 wsl -d ReignServer17 -u root -e systemctl start postgresql

@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class LlmProviderService
     {
@@ -504,7 +504,7 @@ namespace ReignBetaServer
             request.Accept = accept;
             request.Timeout = request.ReadWriteTimeout = Math.Clamp(ReadInt(settings, "providerRequestTimeoutMs", 120000), 15000, 600000);
             if (!string.IsNullOrWhiteSpace(key)) request.Headers["Authorization"] = "Bearer " + key;
-            string site = ReadString(settings, "siteUrl", ""), title = ReadString(settings, "appTitle", "ReignBeta");
+            string site = ReadString(settings, "siteUrl", ""), title = ReadString(settings, "appTitle", "Reign");
             if (!string.IsNullOrWhiteSpace(site)) { request.Headers["HTTP-Referer"] = site; request.Headers["Referer"] = site; }
             if (!string.IsNullOrWhiteSpace(title))
             {

@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

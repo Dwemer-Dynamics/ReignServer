@@ -7,7 +7,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class LlmProviderService
     {

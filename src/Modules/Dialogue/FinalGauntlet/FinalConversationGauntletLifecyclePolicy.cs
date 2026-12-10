@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class FinalConversationGauntletLifecyclePolicy
     {

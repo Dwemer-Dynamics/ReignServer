@@ -6,7 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {
@@ -1127,7 +1127,7 @@ WHERE command_id=$id AND status='pending';", TestDict("id", ReadString(command, 
         internal static string CharacterEditorPortraitCacheRoot()
         {
             string modulesRoot=RelationshipsService.FindRelationshipSimulationModulesRoot();
-            string installed=string.IsNullOrWhiteSpace(modulesRoot)?"":Path.Combine(modulesRoot,"ReignBeta","PortraitCache");
+            string installed=string.IsNullOrWhiteSpace(modulesRoot)?"":Path.Combine(modulesRoot,"Reign","PortraitCache");
             if(Directory.Exists(installed))return installed;
             DirectoryInfo app=new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);string module=app.Parent?.Parent?.FullName??"";string fallback=string.IsNullOrWhiteSpace(module)?"":Path.Combine(module,"PortraitCache");return Directory.Exists(fallback)?fallback:"";
         }

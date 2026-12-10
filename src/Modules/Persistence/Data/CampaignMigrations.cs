@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Per-campaign versioned schema migrations (docs/server/CampaignMigrations.md).
     // The version lives in the campaign schema's own schema_meta, so Save Sync

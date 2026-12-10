@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Reign.Core.Contracts.ClanAccords;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DiplomacyService
     {

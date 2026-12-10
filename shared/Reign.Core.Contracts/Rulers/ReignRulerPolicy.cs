@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ReignBeta.Shared.Rulers
+namespace Reign.Shared.Rulers
 {
     public enum RulerVerdict { TortureExecution, CleanExecution, Exile, Submission, Independence, RebelExecution, Reunification, Freedom, Imprisonment }
     public enum RulerJudgmentStage { AwaitingAuthority, AwaitingDecision, Sentenced, Applying, Completed, Cancelled }

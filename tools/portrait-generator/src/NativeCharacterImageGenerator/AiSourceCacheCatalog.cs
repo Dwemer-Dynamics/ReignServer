@@ -268,8 +268,8 @@ internal static class CanonicalCharacterCatalog
 {
     private static readonly string[] ProfileCatalogCandidates =
     [
-        "Modules/ReignBeta/server/app/ProfileLibrary/profile_catalog.json",
-        "Modules/ReignBeta/ProfileLibrary/profile_catalog.json"
+        "Modules/Reign/server/app/ProfileLibrary/profile_catalog.json",
+        "Modules/Reign/ProfileLibrary/profile_catalog.json"
     ];
 
     public static CanonicalCharacterCatalogResult Load(
@@ -569,8 +569,8 @@ internal static class CanonicalCharacterCatalog
             "Modules/NavalDLC/ModuleData/naval_characters.xml",
             "Modules/NavalDLC/ModuleData/heroes.xml",
             "Modules/NavalDLC/ModuleData/clans.xml",
-            "Modules/ReignBeta/ModuleData/reign_court_lords.xml",
-            "Modules/ReignBeta/ModuleData/reign_court_heroes.xml"
+            "Modules/Reign/ModuleData/reign_court_lords.xml",
+            "Modules/Reign/ModuleData/reign_court_heroes.xml"
         ];
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var relative in relativePaths)
@@ -587,7 +587,7 @@ internal static class CanonicalCharacterCatalog
 
     private static IReadOnlyDictionary<string, string> BuildModuleVersions(string gameRoot)
     {
-        string[] moduleIds = ["Native", "SandBoxCore", "SandBox", "StoryMode", "NavalDLC", "ReignBeta"];
+        string[] moduleIds = ["Native", "SandBoxCore", "SandBox", "StoryMode", "NavalDLC", "Reign"];
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var moduleId in moduleIds)
         {
@@ -740,7 +740,7 @@ internal static class CanonicalCharacterCatalog
     {
         public static IReadOnlyDictionary<string, HeroClanFact> Load(string gameRoot)
         {
-            var moduleRoots = new[] { "SandBox", "StoryMode", "NavalDLC", "ReignBeta" }
+            var moduleRoots = new[] { "SandBox", "StoryMode", "NavalDLC", "Reign" }
                 .Select(module => Path.Combine(gameRoot, "Modules", module, "ModuleData"))
                 .Where(Directory.Exists)
                 .ToArray();

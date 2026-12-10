@@ -1,7 +1,7 @@
 using System;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // All campaign schemas share one configured database endpoint. During an
     // outage they must share one recovery probe, rather than one timeout each.

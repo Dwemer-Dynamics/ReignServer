@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class VerificationSourceLocator
     {
@@ -102,7 +102,7 @@ namespace ReignBetaServer
             return files;
         }
 
-        // Client (ReignBeta) source-text contracts must not depend on which file holds the code. The client source
+        // Client (Reign) source-text contracts must not depend on which file holds the code. The client source
         // is read once into a snapshot (every src/**/*.cs, ordered by relative path) and checks either search all
         // of it or the files that declare a named type, so behaviour-neutral file moves keep the contracts valid.
         private static readonly TimeSpan ClientSnapshotLifetime = TimeSpan.FromSeconds(30);
@@ -145,7 +145,7 @@ namespace ReignBetaServer
         /// <summary>
         /// The text of every client source file that declares <paramref name="typeName"/> (all partial declarations),
         /// concatenated in ordinal relative-path order, wherever those files live. A namespace-qualified name
-        /// (<c>ReignBeta.SubModule</c>) selects declarations in that namespace. Returns an empty string when the client
+        /// (<c>Reign.Client.SubModule</c>) selects declarations in that namespace. Returns an empty string when the client
         /// root is unavailable; throws when the type is not declared or the unqualified name spans namespaces.
         /// </summary>
         public static string ReadClientTypeSourceText(string clientRoot, string typeName)
