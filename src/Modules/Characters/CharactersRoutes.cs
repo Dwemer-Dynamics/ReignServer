@@ -43,6 +43,7 @@ namespace ReignBetaServer
             routes.PostPrefix("/npc-lives/", StringComparison.Ordinal, request => CharactersService.NpcLivesApi(request.Path.Substring("/npc-lives/".Length), request.JsonBody));
             routes.Post("/tavern-house/respond", request => Program.RunInteractiveRequest(() => CharactersService.TavernHouseRespond(request.JsonBody)));
             routes.Post("/tavern-house/turn-plan", request => Program.RunInteractiveRequest(() => CharactersService.TavernHouseTurnPlanApi(request.JsonBody)));
+            routes.Post("/tavern-house/prepare-developer-visit", request => CharactersService.TavernHousePrepareDeveloperVisit(request.JsonBody));
             routes.Post("/tavern-house/confirm", request => CharactersService.TavernHouseConfirmVisit(request.JsonBody));
             routes.Post("/tavern-house/close", request => CharactersService.TavernHouseCloseVisit(request.JsonBody));
         }
