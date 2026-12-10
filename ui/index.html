@@ -296,6 +296,7 @@
     .quickInstallPreset dt { color:var(--muted); font-size:12px; margin-top:6px; }
     .quickInstallPreset dd { margin:2px 0 0; overflow-wrap:anywhere; }
     .quickInstallNote { margin:4px 0 0; }
+    .quickInstallChoice { display:inline-flex; grid-template-columns:auto auto; align-items:center; gap:8px; margin:0; } .quickInstallChoice input { width:auto; }
   </style>
 </head>
 <body>
@@ -321,7 +322,6 @@
   </header>
   <main>
     <nav id='mainNavigation' class='tabs' aria-label='Main pages'>
-      <button class='tab' data-tab='quickinstall'>Quick Install</button>
       <button class='tab active' data-tab='general'>General</button>
       <button class='tab' data-tab='options'>Options</button>
       <button class='tab' data-tab='campaigns'>Campaign Backups</button>
@@ -334,6 +334,7 @@
       <button class='tab' data-tab='prompting'>Prompting</button>
       <button class='tab' data-tab='castlechat'>Castle Chat</button>
       <button class='tab' data-tab='diagnostic-tools' aria-controls='diagnosticNavigation' aria-expanded='false'>Diagnostics</button>
+      <button class='tab' data-tab='quickinstall'>Quick Install</button>
     </nav>
     <div id='diagnosticNavigation' class='diagnosticNavigation' hidden>
       <h2>Diagnostics</h2>
@@ -359,15 +360,12 @@
     <section id='quickinstall' class='page'>
       <div class='card'>
         <h2>Quick Install</h2>
-        <p class='hint'>Pick a provider to set every AI model in one click. Reign uses your DwemerDistro Global API Keys; it never asks for a key here. You can fine-tune everything later in LLM Backend, Models and AI Image Generation.</p>
+        <p class='hint'>Pick a provider, then Save to set every AI model. Reign uses your DwemerDistro Global API Keys; it never asks for a key here. You can fine-tune everything later in LLM Backend, Models and AI Image Generation.</p>
         <div id='quickInstallKeys'>Checking your API keys...</div>
         <div class='actions'><button type='button' onclick='loadQuickInstall()'>Check Keys Again</button></div>
       </div>
       <div id='quickInstallPresets' class='quickInstallGrid'></div>
-      <div id='quickInstallResult' class='card' style='margin-top:12px' hidden>
-        <div id='quickInstallStatus' role='status' aria-live='polite'></div>
-        <div class='actions'><button type='button' id='quickInstallTest' hidden onclick='testQuickInstallConnection()'>Test Connection</button><span id='quickInstallTestResult' class='hint' role='status' aria-live='polite'></span></div>
-      </div>
+      <div class='actions' style='margin-top:12px'><button type='button' id='quickInstallSave' onclick='saveQuickInstall()' disabled>Save</button><span id='quickInstallStatus' role='status' aria-live='polite'></span></div>
     </section>
 
     <section id='general' class='page active'>
@@ -382,7 +380,7 @@
       <div class='card'>
         <h2>Status</h2>
         <div id='healthText' class='hint'>Not checked yet.</div>
-        <div class='actions'><button onclick='checkHealth()'>Check Server</button></div>
+        <div class='actions'><button onclick='checkHealth()'>Check Server</button><button type='button' onclick='testQuickInstallConnection()'>Test Connection</button><span id='quickInstallTestResult' class='hint' role='status' aria-live='polite'></span></div>
       </div>
     </section>
 
