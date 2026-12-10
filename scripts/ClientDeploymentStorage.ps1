@@ -54,9 +54,11 @@ function Get-ReignMarkedDirectory([string]$Root, [string]$Kind) {
 
 function Invoke-ReignStorageRetention([string]$Root, [int]$KeepBackups = 2, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow) {
     $backups = @(Get-ReignMarkedDirectory $Root 'before' | Where-Object {
-        (Test-Path -LiteralPath (Join-Path $_.Path 'SubModule.xml') -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $_.Path 'bin\Win64_Shipping_Client\Reign.dll') -PathType Leaf) -and
-        ((Get-Content -LiteralPath (Join-Path $_.Path 'SubModule.xml') -Raw) -match '<Id\s+value="Reign"')
+        $manifest = Join-Path $_.Path 'SubModule.xml'
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
+        $content = Get-Content -LiteralPath $manifest -Raw
+        ($content -match '<Id\s+value="(Reign|ReignBeta)"') -and
+        (Test-Path -LiteralPath (Join-Path $_.Path "bin\Win64_Shipping_Client\$($Matches[1]).dll") -PathType Leaf)
     } | Sort-Object CreatedUtc -Descending)
     foreach ($entry in @($backups | Select-Object -Skip $KeepBackups)) {
         Remove-Item -LiteralPath $entry.Path -Recurse -Force
@@ -73,13 +75,14 @@ function Invoke-ReignClientActivation(
     [string]$Module, [string]$Stage, [string]$Backup,
     [string]$LegacyArena, [string]$LegacyArenaBackup,
     [string]$DeploymentRoot, [string]$DeploymentId,
-    [scriptblock]$Verify
+    [scriptblock]$Verify,
+    [string]$PreviousModule = $Module
 ) {
     $moduleMoved = $false
     $arenaMoved = $false
     $stageActivated = $false
     try {
-        if (Test-Path -LiteralPath $Module) { [IO.Directory]::Move($Module, $Backup); $moduleMoved = $true }
+        if (Test-Path -LiteralPath $PreviousModule) { [IO.Directory]::Move($PreviousModule, $Backup); $moduleMoved = $true }
         if (Test-Path -LiteralPath $LegacyArena) { [IO.Directory]::Move($LegacyArena, $LegacyArenaBackup); $arenaMoved = $true }
         [IO.Directory]::Move($Stage, $Module)
         $stageActivated = $true
@@ -88,7 +91,7 @@ function Invoke-ReignClientActivation(
         $activationFailure = $_
         try {
             if ($stageActivated) { [IO.Directory]::Move($Module, (Join-Path $DeploymentRoot "failed-$DeploymentId")) }
-            if ($moduleMoved) { [IO.Directory]::Move($Backup, $Module) }
+            if ($moduleMoved) { [IO.Directory]::Move($Backup, $PreviousModule) }
             if ($arenaMoved) { [IO.Directory]::Move($LegacyArenaBackup, $LegacyArena) }
         } catch {
             throw "Client activation failed: $($activationFailure.Exception.Message). Rollback also failed: $($_.Exception.Message). Inspect the retained module and backup folders."

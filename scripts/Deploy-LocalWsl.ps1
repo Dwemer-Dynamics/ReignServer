@@ -436,9 +436,24 @@ try {
         Assert-BannerlordClosed $game
         if (-not (Test-Path -LiteralPath (Join-Path $game 'bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll'))) { throw 'Bannerlord installation is incomplete.' }
         $module = Join-Path $game 'Modules\Reign'
+        $legacyModule = Join-Path $game 'Modules\ReignBeta'
+        $previousModule = $module
         $legacyArena = Join-Path $game 'Modules\ArenaOverhaul'
         if ((Test-Path -LiteralPath $module) -and (-not $previousRecord -or $previousRecord.moduleRoot -ne $module)) { throw 'Existing Reign is not owned by this deployment; it was preserved.' }
-        if ($previousRecord -and $previousRecord.moduleRoot -and -not (Test-ReignSamePath $previousRecord.moduleRoot $module)) {
+        if (Test-Path -LiteralPath $legacyModule) {
+            if ((Test-Path -LiteralPath $module) -or -not $previousRecord -or
+                -not $previousRecord.moduleRoot -or -not (Test-ReignSamePath $previousRecord.moduleRoot $legacyModule)) {
+                throw 'The legacy module is not the recorded Reign installation; both folders were preserved.'
+            }
+            $legacyManifest = Join-Path $legacyModule 'SubModule.xml'
+            if (-not (Test-Path -LiteralPath $legacyManifest -PathType Leaf) -or
+                (Get-Content -LiteralPath $legacyManifest -Raw) -notmatch '<Id\s+value="ReignBeta"' -or
+                -not (Test-Path -LiteralPath (Join-Path $legacyModule 'bin\Win64_Shipping_Client\ReignBeta.dll') -PathType Leaf)) {
+                throw 'The recorded legacy folder is missing its Reign module identity; it was preserved.'
+            }
+            $previousModule = $legacyModule
+        }
+        if ($previousRecord -and $previousRecord.moduleRoot -and -not (Test-ReignSamePath $previousRecord.moduleRoot $previousModule)) {
             throw 'The existing installation record selects another Bannerlord module; it was preserved.'
         }
         $runId = $report.RunId
@@ -470,6 +485,21 @@ try {
         if ((Test-Path -LiteralPath $deploymentRoot) -and ((Get-Item -LiteralPath $deploymentRoot).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected deployment storage is not supported.' }
         $stageSources = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache') | ForEach-Object { Join-Path $workspaceRoot "Reign\$_" }
         $stageSources += @((Join-Path $workspaceRoot 'Reign\SubModule.xml'), $client)
+        $legacyStatePaths = @()
+        if ($previousModule -eq $legacyModule) {
+            $outbox = Join-Path $legacyModule 'HistoryOutbox'
+            if (Test-Path -LiteralPath $outbox) { $legacyStatePaths += 'HistoryOutbox' }
+            $cache = Join-Path $legacyModule 'PortraitCache'
+            if (Test-Path -LiteralPath $cache -PathType Container) {
+                if ((Get-Item -LiteralPath $cache).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'The legacy portrait cache is redirected; it was preserved.'
+                }
+                $legacyStatePaths += @(Get-ChildItem -LiteralPath $cache -Directory -Force |
+                    Where-Object Name -ne '_shared' |
+                    ForEach-Object { Join-Path 'PortraitCache' $_.Name })
+            }
+            $stageSources += @($legacyStatePaths | ForEach-Object { Join-Path $legacyModule $_ })
+        }
         Assert-ReignDeploymentHeadroom -GameRoot $game -StageSources $stageSources | Out-Null
         $helper = Join-Path $env:USERPROFILE "Reign\Tools\$deploymentId\native-portrait-generator"
         Assert-ReignDeploymentHeadroom -GameRoot $helper -StageSources @($native) | Out-Null
@@ -478,7 +508,7 @@ try {
         $legacyArenaBackup = Join-Path $deploymentRoot "arena-overhaul-before-$deploymentId"
         # Fixed children of the verified game directory; backups remain outside Modules.
         $gameRoot = [IO.Path]::GetFullPath($game) + '\'
-        foreach ($path in @($module,$stage,$backup,$legacyArena,$legacyArenaBackup)) {
+        foreach ($path in @($module,$previousModule,$stage,$backup,$legacyArena,$legacyArenaBackup)) {
             if (-not [IO.Path]::GetFullPath($path).StartsWith($gameRoot,[StringComparison]::OrdinalIgnoreCase)) { throw 'Deployment path escaped the game directory.' }
             if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected module paths are not supported.' }
         }
@@ -544,9 +574,16 @@ try {
         # absent even though the module folder still exists.
         Assert-BannerlordClosed $game
         if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $legacyArenaBackup)) { throw 'Deployment backup path already exists.' }
-        $activation = Invoke-ReignClientActivation -Module $module -Stage $stage -Backup $backup -LegacyArena $legacyArena -LegacyArenaBackup $legacyArenaBackup -DeploymentRoot $deploymentRoot -DeploymentId $deploymentId -Verify {
+        $activation = Invoke-ReignClientActivation -Module $module -Stage $stage -Backup $backup -LegacyArena $legacyArena -LegacyArenaBackup $legacyArenaBackup -DeploymentRoot $deploymentRoot -DeploymentId $deploymentId -PreviousModule $previousModule -Verify {
             param($activatedModule)
             & (Join-Path $PSScriptRoot 'Test-ReignClientContent.ps1') -Workspace $workspaceRoot -StagedModule $activatedModule -ApprovedSourceHashes $approvedClientSources
+            foreach ($relativeStatePath in $legacyStatePaths) {
+                $source = Join-Path $backup $relativeStatePath
+                $destination = Join-Path $activatedModule $relativeStatePath
+                if (Test-Path -LiteralPath $destination) { throw 'Legacy campaign state conflicts with staged content.' }
+                Get-ReignTreeBytes $source | Out-Null
+                Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force
+            }
             $script:transaction = Invoke-ReignDeploymentTransaction
         }
     } else {

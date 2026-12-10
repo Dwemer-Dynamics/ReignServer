@@ -16,6 +16,23 @@ namespace ReignServer
 VALUES($id,$t,$p,$l,$clan,$day,$chance,$roll,$u,$status,'{}',$ts);", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> SelectActivePlayerClanMarriagePairs(ReignDbConnection connection,
+            Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"
+SELECT hero_a_id, hero_b_id FROM marriage_evaluations
+WHERE timeline_id=$timeline AND (clan_a_id=$clan OR clan_b_id=$clan)
+  AND status IN ('evaluating','approved','player_court_pending','player_offer_pending','wedding_pending','awaiting_diplomacy','recovery','executed');",
+                parameters);
+        }
+
+        internal static List<Dictionary<string, object>> SelectUndeliveredPlayerMarriageOffers(ReignDbConnection connection)
+        {
+            return ReignDatabase.QuerySql(connection, @"
+SELECT payload_json FROM relationship_director_actions
+WHERE action_type='player_marriage_offer' AND status IN ('pending','claimed');");
+        }
+
         internal static List<Dictionary<string, object>> SelectArrangedMarriageRefusals(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT refusal_key FROM arranged_marriage_refusals WHERE refusal_key=$k AND timeline_id=$t;", parameters, transaction);
