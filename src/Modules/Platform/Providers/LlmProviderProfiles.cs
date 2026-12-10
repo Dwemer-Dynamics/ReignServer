@@ -37,11 +37,12 @@ namespace ReignServer
             string previousProvider = ReadString(settings, "llmProvider", "");
             var previousBank = ReadDictionary(settings, "llmModelProfiles");
             var clearKeys = ReadStringList(incoming, "clearKeys");
-            string previousOrigin = SettingsService.NormalizedOrigin(ReadString(settings, "apiUrl", ""));
             foreach (var pair in incoming ?? new Dictionary<string, object>())
             {
-                // Bindings change only through the Global API Keys routes, which choose provider and origin themselves.
-                if (pair.Key == "clearKeys" || pair.Key == "chatProviderProfilesInitialized" || pair.Key == "globalKeyBindings") continue;
+                // Bindings change only through the Global API Keys routes, which choose provider and origin themselves; provider
+                // key values are never stored (they come only from Global API Keys).
+                if (pair.Key == "clearKeys" || pair.Key == "chatProviderProfilesInitialized" || pair.Key == "globalKeyBindings"
+                    || SettingsService.GlobalKeySlots.Contains(pair.Key)) continue;
                 if (pair.Key == "codexOptions")
                 {
                     var suppliedCodexOptions = ReadDictionary(incoming, "codexOptions");
@@ -54,15 +55,8 @@ namespace ReignServer
                     && (pair.Value == null || string.IsNullOrWhiteSpace(Convert.ToString(pair.Value)) || SettingsService.IsMaskedSecretValue(Convert.ToString(pair.Value)))) continue;
                 settings[pair.Key] = pair.Value;
             }
-            // A legacy local custom key belongs to the origin it was saved for. A new origin clears it (settings and, through
-            // the explicit-clear vault write, the installed vault) unless this merge supplies its own key; a bound slot
-            // already fails closed on mismatch and keeps its reference, but a Reign-only key saved beside it is cleared too.
-            string suppliedApiKey = ReadString(incoming, "apiKey", "");
-            bool apiKeyClearable = SettingsService.GlobalKeyBinding(settings, "apiKey") == null || !string.IsNullOrWhiteSpace(ReadString(settings, "apiKey", ""));
-            if (SettingsService.NormalizedOrigin(ReadString(settings, "apiUrl", "")) != previousOrigin && apiKeyClearable
-                && (string.IsNullOrWhiteSpace(suppliedApiKey) || SettingsService.IsMaskedSecretValue(suppliedApiKey)) && !clearKeys.Contains("apiKey"))
-                clearKeys.Add("apiKey");
-            foreach (string key in clearKeys) if (SettingsService.SensitiveSettingsKeys().Contains(key)) settings[key] = "";
+            foreach (string key in clearKeys)
+                if (SettingsService.SensitiveSettingsKeys().Contains(key) && !SettingsService.GlobalKeySlots.Contains(key)) settings[key] = "";
             MergeChatProviderProfiles(settings, incoming, previousBank, previousProvider);
             NormalizeLlmProviderSettings(settings);
             NormalizeCodexOptions(settings);
@@ -110,23 +104,11 @@ namespace ReignServer
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             && string.IsNullOrEmpty(uri.UserInfo) && !string.IsNullOrEmpty(uri.Host);
 
-        // Named providers always use their fixed URL. The custom endpoint may be overridden per request; a stored key then
-        // follows only a same-origin override, while an explicit one-off payload key goes where the caller sent it.
-        // ChatWithLlm refuses an override that would rely on the saved key elsewhere (StoredKeyForeignDestination) and
-        // ProviderSecret withholds it as well; a bound key keeps its own global_key_unavailable refusal.
+        // Named providers always use their fixed URL. The custom endpoint may be overridden per request; a global key then
+        // follows only a same-origin override (ProviderSecret), while an explicit one-off payload key goes where the caller
+        // sent it. A bound or automatic key at a foreign origin gives no key; a bound one keeps its global_key_unavailable refusal.
         private static string LlmRequestApiUrl(Dictionary<string, object> settings, Dictionary<string, object> payload) =>
             IsNamedLlmApiProvider(settings) ? LlmApiUrl(settings) : ReadString(payload, "apiUrl", LlmApiUrl(settings));
-
-        // True when the request carries no key of its own and would otherwise use the slot's saved Reign-only key (which
-        // wins over any binding) at a destination outside that key's origin. Empty saved keys (deliberately keyless
-        // endpoints) never match.
-        internal static bool StoredKeyForeignDestination(Dictionary<string, object> settings, Dictionary<string, object> payload, string apiUrl)
-        {
-            if (UsesCodexSubscription(settings) || (payload != null && payload.ContainsKey("apiKey"))) return false;
-            string slot = SettingsService.LlmApiKeySlot(settings);
-            return !string.IsNullOrWhiteSpace(ReadString(settings, slot, ""))
-                && !SettingsService.LocalKeyDestinationAllowed(settings, slot, new[] { apiUrl });
-        }
 
         private static string LlmRequestApiKey(Dictionary<string, object> settings, Dictionary<string, object> payload)
             => ResolveLlmRequestApiKey(settings, payload, out _);
@@ -179,10 +161,7 @@ namespace ReignServer
         internal static bool NormalizeChatProviderProfiles(Dictionary<string, object> settings)
         {
             string before = Json.Serialize(settings);
-            // Snapshot before any plaintext compatibility copy can change source/target precedence.
-            var beforeNormalization = CloneDictionary(settings);
             SettingsService.MigrateLegacyOllamaGlobalBinding(settings);
-            bool legacyBound = SettingsService.HasGlobalKeyBindingEntry(beforeNormalization, "apiKey");
             string provider = NormalizeLlmProvider(ReadString(settings, "llmProvider", ""));
             if (!ReadBool(settings, "chatProviderProfilesInitialized", false))
             {
@@ -190,10 +169,6 @@ namespace ReignServer
                 if (provider == OpenAiCompatibleProvider && DialogueService.IsNanoGptApiUrl(legacyUrl)) provider = NanoGptProvider;
                 if (provider == OpenAiCompatibleProvider && IsOpenRouterApiUrl(legacyUrl)) provider = OpenRouterProvider;
                 if (provider == OpenAiCompatibleProvider && IsOllamaCloudApiUrl(legacyUrl)) provider = OllamaCloudProvider;
-                // Copy the old key only to its proven endpoint owner, including when Codex is currently selected.
-                if (!settings.ContainsKey("nanoGptApiKey")) settings["nanoGptApiKey"] = !legacyBound && DialogueService.IsNanoGptApiUrl(legacyUrl) ? ReadString(beforeNormalization, "apiKey", "") : "";
-                if (!settings.ContainsKey("openRouterApiKey")) settings["openRouterApiKey"] = !legacyBound && IsOpenRouterApiUrl(legacyUrl) ? ReadString(beforeNormalization, "apiKey", "") : "";
-                if (!settings.ContainsKey("ollamaCloudApiKey")) settings["ollamaCloudApiKey"] = !legacyBound && IsOllamaCloudApiUrl(legacyUrl) ? ReadString(beforeNormalization, "apiKey", "") : "";
                 settings["chatProviderProfilesInitialized"] = true;
             }
             settings["llmProvider"] = provider;

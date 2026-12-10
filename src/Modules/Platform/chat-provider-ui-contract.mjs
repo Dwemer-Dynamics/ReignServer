@@ -16,15 +16,14 @@ await fs.mkdir(output, { recursive: true });
 const keys = ['dialogueModel','characterConstructionModel','diplomacyModel','eventsModel','fastModel','memoryModel',
   'relationshipModel','correspondenceModel','strategyModel','actionPlannerModel','actionRouterModel'];
 const providers = ['nanogpt','openrouter','ollama_cloud','openai_compatible','codex_subscription'];
-let settings = { llmProvider:'nanogpt', nanoGptApiKeyPresent:true, nanoGptApiKeyLength:20,
-  openRouterApiKeyPresent:true, openRouterApiKeyLength:24, ollamaCloudApiKeyPresent:true, ollamaCloudApiKeyLength:24, apiUrl:'https://fixture.invalid/chat',
+let settings = { llmProvider:'nanogpt', apiUrl:'https://fixture.invalid/chat',
   llmModelProfiles: Object.fromEntries(providers.map(p => [p,Object.fromEntries(keys.map(k => [k,p + '/' + k]))])),
   reasoningMode:'selective', reasoningEffort:'medium',
   codexOptions: {schema:'reign-codex-options-v1',version:1,reasoningMode:'selective',reasoningEffort:'medium',fastMode:false,
     structuredOutputs:false,compactMetadata:false,stablePromptMapping:false,parallelContextPreparation:false,reuseThreads:false,asyncThreadCleanup:false},
   codex: {runtimeVersion:'fixture-runtime',catalogFreshness:'fresh',discoveryErrors:[],models:[{id:'gpt-5.5',displayName:'GPT-5.5',supportedReasoningEfforts:['minimal','low','medium','high','xhigh']}],modelVerification:'unverified'} };
 Object.assign(settings, settings.llmModelProfiles.nanogpt);
-let globalKeys = null, globalSaves = [], globalClears = [], settingsGets = 0, globalSaveReply = null;
+let globalKeys = null, globalSaves = [], globalUnbinds = [], settingsGets = 0;
 const dialogs = [];
 let saved, codexCheckCalls = 0, lastCodexCheck, modelRefreshCalls = 0, failModelRefresh = false;
 const results = [], errors = [];
@@ -46,23 +45,15 @@ try {
       else settingsGets++;
       body = {...settings,ok:true};
     }
-    if (url.pathname === '/api/global-keys') body = globalKeys || {ok:true,localKeyWorkflow:true,enrolled:false,available:false,outcome:'not_enrolled',slots:[]};
-    if (url.pathname === '/api/settings/clear-key') {
-      globalClears.push({body:route.request().postDataJSON(),header:route.request().headers()['x-reign-keys']});
-      body = {ok:true,outcome:'unbound'};
-    }
-    if (url.pathname === '/api/global-keys/save') {
-      globalSaves.push({body:route.request().postDataJSON(),header:route.request().headers()['x-reign-keys']});
-      body = globalSaveReply || {ok:true,outcome:'created',keyId:'99999999-2222-4333-8444-555555555555'};
-      // Mirror GlobalKeyBridge: a successful create, bind or value replacement binds the slot and clears its
-      // Reign-only key; a rename keeps it. The row the page refreshes afterwards reflects that.
-      const req = globalSaves.at(-1).body, row = globalKeys?.slots?.find(s => s.slot === req.slot);
-      if (body.ok && row) {
-        const keyId = req.mode === 'create' ? body.keyId : req.keyId;
-        if (req.mode === 'create') row.keys = [...(row.keys || []),{keyId,label:req.label || 'Reign - ' + row.name,preview:'...new',revision:1,configured:true}];
-        row.binding = {keyId,provider:row.provider,origin:row.origin,originMatches:true};
-        if (req.mode !== 'rotate' || req.secret) Object.assign(row,{legacy:false,source:'global_bound'});
-      }
+    if (url.pathname === '/api/global-keys') body = globalKeys || {ok:true,enrolled:false,available:false,outcome:'not_enrolled',slots:[]};
+    if (url.pathname === '/api/global-keys/save' || url.pathname === '/api/global-keys/unbind') {
+      const unbind = url.pathname.endsWith('/unbind'), req = route.request().postDataJSON();
+      (unbind ? globalUnbinds : globalSaves).push({body:req,header:route.request().headers()['x-reign-keys']});
+      body = unbind ? {ok:true,outcome:'unbound'} : {ok:true,outcome:'bound',keyId:req.keyId};
+      // Mirror GlobalKeyBridge: a choice binds the slot; unbinding returns it to automatic selection.
+      const row = globalKeys?.slots?.find(s => s.slot === req.slot);
+      if (row) Object.assign(row, unbind ? {binding:null,bound:false,source:row.autoCandidates === 1 ? 'global_auto' : 'none'}
+        : {binding:{keyId:req.keyId,provider:row.provider,origin:row.origin,originMatches:true},bound:true,source:'global_bound'});
     }
     if (url.pathname === '/api/codex/status') body = {...settings.codex,ok:true,models:settings.codex.models || []};
     if (url.pathname === '/api/codex/models/refresh') {
@@ -97,10 +88,9 @@ try {
         experiments:['structuredOutputs','compactMetadata','stablePromptMapping','parallelContextPreparation','reuseThreads','asyncThreadCleanup']
           .map(key => document.getElementById('codex' + key.charAt(0).toUpperCase() + key.slice(1))?.checked),
         fastAfterEffort:document.getElementById('reasoningEffort').compareDocumentPosition(document.getElementById('codexFastMode')),
-        keyTypes:['nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey'].map(k => document.getElementById(k).type),
+        keyRows:['nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey'].map(k => !!document.getElementById(k) && !document.querySelector('#' + k + ' input')),
         overflow:document.documentElement.scrollWidth > innerWidth+1,
-        hint:document.getElementById('chatProviderHint').textContent,
-        background:getComputedStyle(document.getElementById('openRouterApiKey')).backgroundColor
+        hint:document.getElementById('chatProviderHint').textContent
       }),{keys,provider});
       assert.deepEqual(state.models,keys.map(k => provider + '/' + k));
       assert.equal(state.custom,provider === 'openai_compatible');
@@ -123,10 +113,8 @@ try {
         assert.ok((state.fastAfterEffort & 0x04) !== 0,'Fast mode must follow reasoning effort');
       }
       assert.equal(await page.locator('#promptCacheProbeButton').isDisabled(),provider !== 'nanogpt');
-      assert.deepEqual(state.keyTypes,['password','password','password']);
+      assert.deepEqual(state.keyRows,[true,true,true],'Provider key rows hold no key input');
       assert.equal(state.overflow,false);
-      assert.equal(state.background,'rgb(11, 11, 11)');
-      await page.locator('#openRouterApiKey').focus();
       const screenshot=path.join(output,`${width}-${provider}.png`);
       await page.locator('#llm').screenshot({path:screenshot});
       results.push({width,provider,passed:true,state,screenshot});
@@ -208,9 +196,8 @@ try {
   await page.selectOption('#llmProvider','openrouter');
   await page.evaluate(() => { document.getElementById('dialogueModel').value='openai/router-draft'; });
   await page.evaluate(() => saveSettings());
-  assert.equal(saved.nanoGptApiKey,'');
-  assert.equal(saved.openRouterApiKey,'');
-  assert.equal(saved.ollamaCloudApiKey,'');
+  for (const key of ['apiKey','nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'])
+    assert.equal(Object.hasOwn(saved,key),false,'Settings saves never carry a provider key: ' + key);
   assert.equal(saved.llmModelProfiles.nanogpt.dialogueModel,'nano-draft');
   assert.equal(saved.llmModelProfiles.nanogpt.actionRouterModel,'nano-router-draft');
   assert.equal(saved.dialogueModel,'openai/router-draft');
@@ -218,37 +205,24 @@ try {
   assert.equal(await page.inputValue('#dialogueModel'),'nano-draft');
   await page.selectOption('#llmProvider','openrouter');
   assert.equal(await page.inputValue('#dialogueModel'),'openai/router-draft');
-  // The unenrolled installation retains its local key Save/mask workflow.
-  const savedBeforeTypedKey = saved;
-  await page.fill('#openRouterApiKey','fixture-replacement');
+  const savedBeforeResave = saved;
   await page.evaluate(() => saveSettings());
-  assert.notEqual(saved,savedBeforeTypedKey);
-  assert.equal(saved.openRouterApiKey,'fixture-replacement','Unenrolled Main Save retains local key edits');
-  assert.match(await page.inputValue('#openRouterApiKey'),/^\*{12,32}$/,'Saved local keys remain masked');
-  await page.evaluate(() => { const el = document.getElementById('openRouterApiKey'); el.value = el.dataset.savedMask; });
-  await page.evaluate(() => saveSettings());
-  assert.notEqual(saved,savedBeforeTypedKey);
-  assert.equal(saved.nanoGptApiKey,'');
+  assert.notEqual(saved,savedBeforeResave);
   assert.equal(saved.codexOptions.fastMode,true,'Non-Codex save must preserve the Codex bank');
   assert.equal(saved.codexOptions.stablePromptMapping,true,'Non-Codex save must preserve independent Codex experiments');
   assert.equal(saved.codexOptions.lookupMode,'direct','Provider switching and non-Codex saves preserve the lookup selection');
   await page.selectOption('#llmProvider','ollama_cloud');
   await page.evaluate(() => { document.getElementById('dialogueModel').value='custom-ollama:tag'; });
-  await page.fill('#ollamaCloudApiKey','fixture-ollama-replacement');
   await page.evaluate(() => saveSettings());
   assert.equal(saved.llmProvider,'ollama_cloud');
-  assert.equal(saved.ollamaCloudApiKey,'fixture-ollama-replacement');
   assert.equal(saved.llmModelProfiles.ollama_cloud.dialogueModel,'custom-ollama:tag');
   await page.reload();
   await page.waitForFunction(() => document.getElementById('llmProvider').value === 'ollama_cloud');
   assert.equal(await page.inputValue('#dialogueModel'),'custom-ollama:tag');
-  assert.match(await page.inputValue('#ollamaCloudApiKey'),/^\*{12,32}$/,'Saved keys display only a masked placeholder');
   await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
   await page.selectOption('#llmProvider','nanogpt');
   await page.selectOption('#llmProvider','ollama_cloud');
   assert.equal(await page.inputValue('#dialogueModel'),'custom-ollama:tag');
-  await page.evaluate(() => saveSettings());
-  assert.equal(saved.ollamaCloudApiKey,'','An unchanged saved Ollama key is not resubmitted');
   await page.selectOption('#llmProvider','openrouter');
   assert.equal(await page.inputValue('#dialogueModel'),'openai/router-draft');
   await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('models').classList.add('active'); });
@@ -337,177 +311,87 @@ try {
     }
   }
 
-  // Global API Keys rows: no automatic selection, main Save cannot drop a typed key, per-row save sends the guarded create.
+  // Provider keys come only from Global API Keys: rows hold no key value, show which global key is used, offer a choice only
+  // when several match, and link to DwemerDistro. Choosing and unbinding use the guarded routes and refresh only that row.
   const sharedKey = {keyId:'11111111-2222-4333-8444-555555555555',label:'Shared',preview:'...abcd',revision:2,configured:true};
-  globalKeys = {ok:true,available:true,outcome:'listed',slots:[{slot:'openRouterApiKey',name:'OpenRouter',provider:'openrouter',
-    origin:'https://openrouter.ai:443',legacy:true,binding:null,keys:[sharedKey]}]};
-  await page.reload();
-  await page.waitForFunction(() => !!document.getElementById('openRouterApiKeyGlobalRow'));
-  globalKeys.slots.push({slot:'ollamaCloudApiKey',name:'Ollama Cloud',provider:'custom_openai',origin:'https://ollama.com:443',legacy:true,binding:null,keys:[]});
-  await page.evaluate(() => loadGlobalKeys());
-  await page.evaluate(() => selectControlCenterTab('llm'));
-  await page.selectOption('#llmProvider','ollama_cloud');
-  await page.fill('#ollamaCloudApiKey','fixture-managed-ollama');
-  await page.evaluate(() => saveSettings());
-  assert.equal(saved.ollamaCloudApiKey,'','Enrolled Ollama keys use the guarded per-row workflow');
-  assert.equal(await page.inputValue('#ollamaCloudApiKey'),'fixture-managed-ollama');
-  await page.evaluate(() => { const el=document.getElementById('ollamaCloudApiKey'); el.value=el.dataset.savedMask; });
-  await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
-  await page.selectOption('#llmProvider','openrouter');
-  assert.equal(await page.inputValue('#openRouterApiKeyGlobalRow select'),'','A single matching global key is never selected automatically');
-  const savedBefore = saved;
-  await page.fill('#openRouterApiKey','fixture-global');
-  await page.evaluate(() => saveSettings());
-  assert.equal(saved.openRouterApiKey,'','Main Save must not send a typed provider key');
-  assert.equal(await page.inputValue('#openRouterApiKey'),'fixture-global','Main Save must not drop a typed provider key');
-  assert.match(await page.textContent('#status'),/Save key/);
-  await page.selectOption('#openRouterApiKeyGlobalRow select','new');
-  await page.click('#openRouterApiKeyGlobalRow button');
-  for (let i = 0; i < 100 && !globalSaves.length; i++) await page.waitForTimeout(20);
-  assert.deepEqual(globalSaves[0],{body:{slot:'openRouterApiKey',mode:'create',label:'',secret:'fixture-global',expectedKeyId:''},header:'1'});
-  await page.waitForFunction(() => document.getElementById('openRouterApiKey').value === '');
-  // The field is cleared before the row refresh completes; wait for the refreshed row before asserting it.
-  await page.waitForFunction(() => document.querySelector('#openRouterApiKeyGlobalRow select')?.value === '99999999-2222-4333-8444-555555555555');
-  assert.equal(await page.inputValue('#openRouterApiKeyGlobalRow select'),'99999999-2222-4333-8444-555555555555','The created key is selected for the row');
-  assert.match(await page.textContent('#openRouterApiKeyKeySourceRow [data-key-source]'),/^Using global key/,'Creating a global key replaces the Reign-only key');
-  // Saving one key refreshes only its row: other unsaved settings and key inputs survive, and settings are not reloaded.
-  globalKeys.slots.push({slot:'nanoGptApiKey',name:'NanoGPT text',provider:'nano_gpt',origin:'https://nano-gpt.com:443',legacy:false,binding:null,keys:[]});
-  globalKeys.slots[0] = {...globalKeys.slots[0],legacy:false,binding:{keyId:sharedKey.keyId,provider:'openrouter',origin:'https://openrouter.ai:443',originMatches:true}};
-  await page.evaluate(() => loadGlobalKeys());
-  await page.fill('#nanoGptApiKey','other-pending-key');
-  await page.evaluate(() => { document.getElementById('dialogueModel').value = 'pending-model'; });
-  const getsBefore = settingsGets;
-  await page.fill('#openRouterApiKeyGlobalRow input','Renamed');
-  await page.click('#openRouterApiKeyGlobalRow button');
-  for (let i = 0; i < 100 && globalSaves.length < 2; i++) await page.waitForTimeout(20);
-  assert.equal(globalSaves[1].body.mode,'rotate');
-  assert.equal(globalSaves[1].body.secret,'');
-  assert.equal(globalSaves[1].body.expectedKeyId,sharedKey.keyId);
-  assert.match(dialogs.at(-1),/Rename/,'A label-only change is a rename, not a value replacement');
-  await page.waitForFunction(() => /Saved|updated|unknown|No change/.test(document.querySelector('#openRouterApiKeyGlobalRow [role=status]').textContent));
-  assert.equal(settingsGets,getsBefore,'A key save must not reload all settings');
-  assert.equal(await page.inputValue('#nanoGptApiKey'),'other-pending-key');
-  assert.equal(await page.inputValue('#dialogueModel'),'pending-model');
-  // Clearing a bound slot unbinds it through the guarded route; the global key itself is untouched.
-  await page.evaluate(() => clearKey('openRouterApiKey'));
-  assert.deepEqual(globalClears.at(-1),{body:{key:'openRouterApiKey'},header:'1'});
-  assert.match(dialogs.at(-1),/stays in Global API Keys/);
-  assert.equal(await page.inputValue('#nanoGptApiKey'),'other-pending-key');
-  globalKeys.slots[0] = {...globalKeys.slots[0],legacy:false,binding:{keyId:sharedKey.keyId,provider:'openrouter',origin:'https://openrouter.ai:443',originMatches:true}};
-  globalKeys.available = false;
-  await page.reload();
-  await page.waitForFunction(() => !!document.getElementById('openRouterApiKeyGlobalRow'));
-  assert.equal(await page.locator('#openRouterApiKeyGlobalRow button').isDisabled(),true,'Stopped DwemerDistro disables key saves');
-  assert.match(await page.textContent('#openRouterApiKeyGlobalRow [role=status]'),/unavailable/);
-  // Not set up: rows are still shown (disabled, with the one-time setup step) and a typed key is kept, never saved locally.
-  globalKeys = {ok:true,available:false,enrolled:false,outcome:'not_enrolled',slots:[{...globalKeys.slots[0],binding:null,legacy:false}]};
-  await page.reload();
-  await page.waitForFunction(() => !!document.getElementById('openRouterApiKeyGlobalRow'));
-  assert.equal(await page.locator('#openRouterApiKeyGlobalRow select').isDisabled(),true);
-  assert.match(await page.textContent('#openRouterApiKeyGlobalRow [role=status]'),/Connect-GlobalKeys/);
-  await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
-  await page.selectOption('#llmProvider','openrouter');
-  const savedBeforeUnenrolled = saved;
-  await page.fill('#openRouterApiKey','fixture-unenrolled');
-  await page.evaluate(() => saveSettings());
-  assert.notEqual(saved,savedBeforeUnenrolled);
-  assert.equal(saved.openRouterApiKey,'');
-  assert.equal(await page.inputValue('#openRouterApiKey'),'fixture-unenrolled');
-  assert.match(await page.textContent('#status'),/Connect-GlobalKeys/);
-  // Custom endpoint: a key typed for an unsaved URL is never sent; main Save stores the URL and keeps the key, then Save key
-  // sends the shown URL for the server's check, and a server-side endpoint mismatch keeps the typed key.
-  globalKeys = {ok:true,available:true,outcome:'listed',slots:[{slot:'apiKey',name:'Custom endpoint',provider:'custom_openai',
-    origin:'https://fixture.invalid:443',legacy:false,binding:null,keys:[]}]};
-  await page.reload();
-  await page.waitForFunction(() => !!document.getElementById('apiKeyGlobalRow'));
-  await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
-  await page.selectOption('#llmProvider','openai_compatible');
-  const savesBeforeEndpoint = globalSaves.length, oldApiUrl = await page.inputValue('#apiUrl');
-  await page.fill('#apiUrl','https://new-endpoint.invalid/v1/chat/completions');
-  await page.fill('#apiKey','fixture-custom-new');
-  await page.selectOption('#apiKeyGlobalRow select','new');
-  await page.click('#apiKeyGlobalRow button');
-  assert.equal(globalSaves.length,savesBeforeEndpoint,'A key typed beside an unsaved API URL is never sent');
-  assert.equal(await page.inputValue('#apiKey'),'fixture-custom-new');
-  assert.match(await page.textContent('#apiKeyGlobalRow [role=status]'),/Save Changes/);
-  assert.notEqual(oldApiUrl,'https://new-endpoint.invalid/v1/chat/completions');
-  await page.evaluate(() => saveSettings());
-  assert.equal(saved.apiUrl,'https://new-endpoint.invalid/v1/chat/completions');
-  assert.equal(saved.apiKey,'');
-  assert.equal(await page.inputValue('#apiKey'),'fixture-custom-new','Saving the URL keeps the typed endpoint key');
-  globalSaveReply = {ok:false,outcome:'endpoint_changed'};
-  await page.selectOption('#apiKeyGlobalRow select','new');
-  await page.click('#apiKeyGlobalRow button');
-  for (let i = 0; i < 100 && globalSaves.length === savesBeforeEndpoint; i++) await page.waitForTimeout(20);
-  assert.deepEqual(globalSaves.at(-1).body,{slot:'apiKey',mode:'create',label:'',secret:'fixture-custom-new',expectedKeyId:'',
-    expectedApiUrl:'https://new-endpoint.invalid/v1/chat/completions'});
-  await page.waitForFunction(() => /Save Changes/.test(document.querySelector('#apiKeyGlobalRow [role=status]').textContent));
-  assert.equal(await page.inputValue('#apiKey'),'fixture-custom-new','A server endpoint refusal keeps the typed key');
-  globalSaveReply = null;
-  await page.click('#apiKeyGlobalRow button');
-  for (let i = 0; i < 100 && globalSaves.length < savesBeforeEndpoint + 2; i++) await page.waitForTimeout(20);
-  await page.waitForFunction(() => document.getElementById('apiKey').value === '');
-  assert.equal(globalSaves.at(-1).body.expectedApiUrl,'https://new-endpoint.invalid/v1/chat/completions');
-  // Layered keys: each row names the key in use (Reign-only, bound, automatic or none). An automatic key is never saved as a
-  // selection; a Reign-only key is saved and cleared only by its explicit buttons through the plain settings routes.
-  const autoKey = {keyId:sharedKey.keyId,label:'Shared',preview:'...abcd'};
-  globalKeys = {ok:true,available:true,enrolled:true,localKeyWorkflow:true,outcome:'listed',slots:[
-    {slot:'openRouterApiKey',name:'OpenRouter',provider:'openrouter',origin:'https://openrouter.ai:443',legacy:false,source:'global_auto',
-      autoCandidates:1,autoKey,bound:false,binding:null,keys:[sharedKey]},
-    {slot:'nanoGptApiKey',name:'NanoGPT text',provider:'nano_gpt',origin:'https://nano-gpt.com:443',legacy:false,source:'global_bound',autoCandidates:0,
-      autoKey:null,bound:true,binding:{keyId:sharedKey.keyId,provider:'nano_gpt',origin:'https://nano-gpt.com:443',originMatches:true},keys:[sharedKey]},
-    {slot:'ollamaCloudApiKey',name:'Ollama Cloud',provider:'custom_openai',origin:'https://ollama.com:443',legacy:false,source:'none',autoCandidates:2,
+  const otherKey = {keyId:'22222222-2222-4333-8444-555555555555',label:'Other',preview:'...wxyz',revision:1,configured:true};
+  globalKeys = {ok:true,available:true,enrolled:true,outcome:'listed',slots:[
+    {slot:'openRouterApiKey',name:'OpenRouter',provider:'openrouter',origin:'https://openrouter.ai:443',source:'global_auto',
+      autoCandidates:1,autoKey:sharedKey,bound:false,binding:null,keys:[sharedKey]},
+    {slot:'nanoGptApiKey',name:'NanoGPT text',provider:'nano_gpt',origin:'https://nano-gpt.com:443',source:'none',autoCandidates:2,
+      autoKey:null,bound:false,binding:null,keys:[sharedKey,otherKey]},
+    {slot:'ollamaCloudApiKey',name:'Ollama Cloud',provider:'custom_openai',origin:'https://ollama.com:443',source:'none',autoCandidates:0,
       autoKey:null,bound:false,binding:null,keys:[]}]};
   await page.reload();
-  await page.waitForFunction(() => !!document.getElementById('openRouterApiKeyKeySourceRow'));
+  await page.waitForFunction(() => !!document.querySelector('#openRouterApiKey [data-key-source]'));
   await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
   await page.selectOption('#llmProvider','openrouter');
-  assert.match(await page.textContent('#openRouterApiKeyKeySourceRow [data-key-source]'),/Using global key Shared \.\.\.abcd automatically/);
-  assert.match(await page.textContent('#nanoGptApiKeyKeySourceRow [data-key-source]'),/^Using global key Shared/);
-  assert.match(await page.textContent('#ollamaCloudApiKeyKeySourceRow [data-key-source]'),/No key: 2 matching/);
-  assert.equal(await page.inputValue('#openRouterApiKeyGlobalRow select'),'','An automatic key is never saved as a selection');
-  assert.equal(await page.locator('#openRouterApiKeyKeySourceRow [data-reign-only=clear]').isHidden(),true);
-  await page.fill('#openRouterApiKey','fixture-reign-only');
-  await page.evaluate(() => saveSettings());
-  assert.equal(saved.openRouterApiKey,'','Main Save never turns a typed key into a Reign-only key on its own');
-  assert.equal(await page.inputValue('#openRouterApiKey'),'fixture-reign-only');
-  globalKeys.slots[0] = {...globalKeys.slots[0],legacy:true,source:'reign_only',autoKey:null};
-  await page.click('#openRouterApiKeyKeySourceRow [data-reign-only=save]');
-  await page.waitForFunction(() => /Reign-only key saved/.test(document.querySelector('#openRouterApiKeyGlobalRow [role=status]').textContent));
-  assert.deepEqual(saved,{openRouterApiKey:'fixture-reign-only'},'Save Reign-only key sends only that key through the settings route');
-  assert.match(await page.inputValue('#openRouterApiKey'),/^\*{12,32}$/,'A saved Reign-only key stays masked');
-  assert.match(await page.textContent('#openRouterApiKeyKeySourceRow [data-key-source]'),/Using your Reign-only key/);
-  assert.equal(await page.locator('#openRouterApiKeyKeySourceRow [data-reign-only=clear]').isVisible(),true);
-  const clearsBeforeLocal = globalClears.length;
-  globalKeys.slots[0] = {...globalKeys.slots[0],legacy:false,source:'global_auto',autoKey};
-  await page.click('#openRouterApiKeyKeySourceRow [data-reign-only=clear]');
-  for (let i = 0; i < 100 && globalClears.length === clearsBeforeLocal; i++) await page.waitForTimeout(20);
-  assert.deepEqual(globalClears.at(-1),{body:{key:'openRouterApiKey'},header:undefined},'Clearing a Reign-only key never uses the unbind guard');
-  assert.match(dialogs.at(-1),/Reign-only key/);
-  await page.waitForFunction(() => /automatically/.test(document.querySelector('#openRouterApiKeyKeySourceRow [data-key-source]').textContent));
-  assert.equal(await page.inputValue('#openRouterApiKey'),'');
-  // The custom endpoint's Reign-only key carries the URL shown, for the server's endpoint_changed check.
-  globalKeys.slots.push({slot:'apiKey',name:'Custom endpoint',provider:'custom_openai',origin:'https://fixture.invalid:443',legacy:false,source:'none',
-    autoCandidates:0,autoKey:null,bound:false,binding:null,keys:[]});
+  assert.equal(await page.locator('#llm input[type=password]').count(),0,'Provider keys have no input fields');
+  assert.match(await page.textContent('#openRouterApiKey [data-key-source]'),/Using global key Shared \.\.\.abcd automatically/);
+  assert.equal(await page.locator('#openRouterApiKey select').isHidden(),true,'A single matching key needs no choice');
+  assert.match(await page.textContent('#nanoGptApiKey [data-key-source]'),/2 matching global keys/);
+  assert.equal(await page.locator('#nanoGptApiKey select').isVisible(),true);
+  assert.match(await page.textContent('#ollamaCloudApiKey [data-key-source]'),/No key: add one for Ollama Cloud in DwemerDistro Global API Keys/);
+  assert.equal(await page.getAttribute('#ollamaCloudApiKey a','href'),'http://localhost:8081/Dwemer-Dashboard/#home-api-keys');
+  await page.evaluate(() => { document.getElementById('dialogueModel').value = 'pending-model'; });
+  const getsBefore = settingsGets;
+  await page.selectOption('#nanoGptApiKey select',otherKey.keyId);
+  await page.click('#nanoGptApiKey [data-use]');
+  for (let i = 0; i < 100 && !globalSaves.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(globalSaves[0],{body:{slot:'nanoGptApiKey',mode:'bind',keyId:otherKey.keyId,expectedKeyId:''},header:'1'});
+  await page.waitForFunction(() => /^Using global key Other/.test(document.querySelector('#nanoGptApiKey [data-key-source]').textContent));
+  assert.equal(settingsGets,getsBefore,'Choosing a key must not reload all settings');
+  assert.equal(await page.inputValue('#dialogueModel'),'pending-model');
+  assert.equal(await page.locator('#nanoGptApiKey [data-unbind]').isVisible(),true);
+  await page.click('#nanoGptApiKey [data-unbind]');
+  for (let i = 0; i < 100 && !globalUnbinds.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(globalUnbinds[0],{body:{slot:'nanoGptApiKey',expectedKeyId:otherKey.keyId},header:'1'});
+  await page.waitForFunction(() => /2 matching global keys/.test(document.querySelector('#nanoGptApiKey [data-key-source]').textContent));
+  // Custom endpoint: a key is chosen only for the saved API URL shown, and the server repeats that check.
+  globalKeys.slots.push({slot:'apiKey',name:'Custom endpoint',provider:'custom_openai',origin:'https://fixture.invalid:443',source:'none',
+    autoCandidates:2,autoKey:null,bound:false,binding:null,keys:[sharedKey,otherKey]});
   await page.evaluate(() => loadGlobalKeys());
   await page.selectOption('#llmProvider','openai_compatible');
-  const shownApiUrl = await page.inputValue('#apiUrl');
-  await page.fill('#apiKey','fixture-custom-reign-only');
-  await page.click('#apiKeyKeySourceRow [data-reign-only=save]');
-  await page.waitForFunction(() => /Reign-only key saved/.test(document.querySelector('#apiKeyGlobalRow [role=status]').textContent));
-  assert.deepEqual(saved,{apiKey:'fixture-custom-reign-only',expectedApiUrl:shownApiUrl});
+  const savesBeforeEndpoint = globalSaves.length;
+  await page.fill('#apiUrl','https://new-endpoint.invalid/v1/chat/completions');
+  await page.selectOption('#apiKey select',sharedKey.keyId);
+  await page.click('#apiKey [data-use]');
+  assert.equal(globalSaves.length,savesBeforeEndpoint,'No key is chosen for an unsaved API URL');
+  assert.match(await page.textContent('#apiKey [role=status]'),/Save Changes/);
+  await page.evaluate(() => saveSettings());
+  assert.equal(saved.apiUrl,'https://new-endpoint.invalid/v1/chat/completions');
+  assert.equal(Object.hasOwn(saved,'apiKey'),false,'Settings saves never carry a provider key');
+  await page.selectOption('#apiKey select',sharedKey.keyId);
+  await page.click('#apiKey [data-use]');
+  for (let i = 0; i < 100 && globalSaves.length === savesBeforeEndpoint; i++) await page.waitForTimeout(20);
+  assert.deepEqual(globalSaves.at(-1).body,{slot:'apiKey',mode:'bind',keyId:sharedKey.keyId,expectedKeyId:'',
+    expectedApiUrl:'https://new-endpoint.invalid/v1/chat/completions'});
+  // Stopped DwemerDistro, then not connected: rows say so and choices are disabled.
+  globalKeys = {...globalKeys,available:false,outcome:'unavailable'};
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#openRouterApiKey [data-key-source]'));
+  assert.match(await page.textContent('#openRouterApiKey [data-key-source]'),/unavailable; start DwemerDistro/);
+  assert.equal(await page.locator('#nanoGptApiKey select').isDisabled(),true);
+  globalKeys = {ok:true,available:false,enrolled:false,outcome:'not_enrolled',slots:globalKeys.slots};
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#openRouterApiKey [data-key-source]'));
+  assert.match(await page.textContent('#openRouterApiKey [data-key-source]'),/not connected to Global API Keys/);
+  globalKeys = {ok:true,available:true,enrolled:true,outcome:'listed',slots:globalKeys.slots};
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#openRouterApiKey [data-key-source]'));
+  await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
   await page.selectOption('#llmProvider','openrouter');
   for (const width of [1672,1024,600]) {
     await page.setViewportSize({width,height:941});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>innerWidth+1),false);
-    const screenshot=path.join(output,`${width}-layered-keys.png`);
+    const screenshot=path.join(output,`${width}-global-keys.png`);
     await page.locator('#llm').screenshot({path:screenshot});
-    results.push({width,layeredKeys:true,screenshot,passed:true});
+    results.push({width,globalKeyRows:true,screenshot,passed:true});
   }
-  results.push({globalKeys:true,noAutoSelect:true,endpointGuard:true,mainSaveGuard:true,rowOnlyRefresh:true,unbind:true,rename:true,unavailable:true,notEnrolled:true,reignOnlyKey:true,autoSource:true,passed:true});
+  results.push({globalKeys:true,noKeyInputs:true,choiceOnlyWhenSeveral:true,endpointGuard:true,rowOnlyRefresh:true,unbind:true,unavailable:true,notEnrolled:true,passed:true});
   globalKeys = null;
   assert.deepEqual(errors,[]);
   const report=path.join(output,'ui-report.json');
-  await fs.writeFile(report,JSON.stringify({ok:true,isolated:true,htmlPath,results,errors,saveReload:true,maskedKeysPreserved:true},null,2));
+  await fs.writeFile(report,JSON.stringify({ok:true,isolated:true,htmlPath,results,errors,saveReload:true,providerKeysGlobalOnly:true},null,2));
   console.log(JSON.stringify({ok:true,report,screenshots:results.length}));
 } finally { await browser.close(); }

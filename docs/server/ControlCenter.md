@@ -1,5 +1,19 @@
 # Control Center saves and server power
 
+## Quick Install
+
+**Quick Install** is the last Control Center tab. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter or Ollama Cloud) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
+
+The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Save**. Save sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to General. After that the Control Center opens on General. **Test Connection** on General sends one 24-token request through `/api/diagnostics/test-llm`.
+
+| Preset | Main models | Fast, planner, router | Images |
+|---|---|---|---|
+| OpenRouter (Recommended) | `z-ai/glm-5.2` | `deepseek/deepseek-v4-flash` | OpenRouter `google/gemini-3-pro-image-preview`, image based |
+| NanoGPT | `z-ai/glm-5.2` | `deepseek/deepseek-v4.1-flash` | NanoGPT `gpt-image-1`, text based with NanoGPT vision |
+| Ollama Cloud | `glm-5.2` | `deepseek-v4.1-flash` | unchanged (no image provider) |
+
+Model IDs were checked against each provider's public model list on 2026-12-10. Presets live in `ui/quick-install.js`.
+
 ## Ollama Cloud text provider
 
 In **LLM Backend → Chat provider**, choose **Ollama Cloud**, enter an API key from [Ollama settings](https://ollama.com/settings/keys), choose cloud model IDs under **Models**, then save. The default is `gemma4:31b`; any exact ID from the [cloud library](https://ollama.com/search?c=cloud) can be entered. No local Ollama installation is needed. Reign uses `https://ollama.com/v1/chat/completions` with bearer authentication. Usage follows the player's Ollama plan.

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import pathlib
+import pwd
 import re
 import subprocess
 import sys
@@ -14,7 +15,8 @@ ID = re.compile(r'[0-9]{14}-[0-9]+')
 
 
 def database_version():
-    result = subprocess.run(['runuser', '-u', 'postgres', '--', 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1',
+    account = ['runuser', '-u', 'postgres', '--'] if os.geteuid() == 0 else []
+    result = subprocess.run([*account, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1',
         '-d', 'reign', '-c', "SELECT version FROM reign_meta.storage_version WHERE component='reign_postgresql';"],
         check=True, capture_output=True, text=True, timeout=10)
     return int(result.stdout.strip())
@@ -50,7 +52,8 @@ def record_current():
     try:
         with urllib.request.urlopen('http://127.0.0.1:5101/health', timeout=2) as response:
             health = json.loads(response.read(16384))
-        pid = int(pathlib.Path('/run/reignserver/server.pid').read_text())
+        pidfile = pathlib.Path('/run/reignserver/server.pid') if os.geteuid() == 0 else ROOT.parent / 'data/run/server.pid'
+        pid = int(pidfile.read_text())
         process_exe = pathlib.Path(f'/proc/{pid}/exe')
         if not any(candidate.is_file() and os.path.samefile(process_exe, candidate)
                    for candidate in (current / 'ReignServer',)) or health.get('processId') != pid:
@@ -86,7 +89,7 @@ def compatible(version_id, schema):
 
 
 def main():
-    if os.geteuid() != 0:
+    if os.geteuid() and pwd.getpwuid(os.geteuid()).pw_name != 'dwemer':
         raise PermissionError('Use reignctl to manage retained builds')
     for path in (ROOT, ROOT / 'versions', ROOT / 'rollback-metadata'):
         if path.is_symlink():
