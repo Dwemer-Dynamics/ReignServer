@@ -18,7 +18,7 @@
         main:'glm-5.2', mainName:'GLM 5.2', fast:'deepseek-v4.1-flash', fastName:'DeepSeek V4.1 Flash',
         images:null, imageText:'No image models; portrait settings stay as they are', keyUrl:'https://ollama.com/settings/keys' }
     ];
-    const quickInstallState = { keys:null, settings:null, checked:false, message:'' };
+    const quickInstallState = { keys:null, settings:null, checked:false, message:'', selected:'' };
 
     function quickInstallEscape(value) {
       return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -77,6 +77,10 @@
       keyStatus.innerHTML = `<div class='actions'>${rows}</div>`
         + (note ? `<p class='quickInstallNote'>${quickInstallEscape(note)} Add keys in the DwemerDistro launcher <strong>API Keys</strong> tab or the <a href='http://127.0.0.1:8081/Dwemer-Dashboard/index.php' target='_blank' rel='noopener'>Dwemer Dashboard</a>.</p>` : '');
       const current = settings.llmProvider || '';
+      const usableIds = quickInstallPresets.filter(p => { const c = quickInstallKeyChoice(p); return c.ready || c.choose; }).map(p => p.id);
+      // Keep the player's pick; otherwise preselect the recommended preset, then any preset that has a key.
+      if (!usableIds.includes(quickInstallState.selected))
+        quickInstallState.selected = usableIds.find(id => quickInstallPresets.find(p => p.id === id).recommended) || usableIds[0] || '';
       document.getElementById('quickInstallPresets').innerHTML = quickInstallPresets.map(preset => {
         const choice = quickInstallKeyChoice(preset);
         const usable = choice.ready || choice.choose;
@@ -91,24 +95,23 @@
           </dl>
           ${picker}
           <div class='actions'>
-            <button type='button' onclick="applyQuickInstallPreset('${preset.id}')" ${usable ? '' : 'disabled'}>Use ${quickInstallEscape(preset.name)}</button>
+            <label class='quickInstallChoice'><input type='radio' name='quickInstallPreset' id='quickInstallPick_${preset.id}' value='${preset.id}' ${quickInstallState.selected === preset.id ? 'checked' : ''} ${usable ? '' : 'disabled'} onchange="quickInstallState.selected='${preset.id}';document.getElementById('quickInstallSave').disabled=false"> Use ${quickInstallEscape(preset.name)}</label>
             ${usable ? '' : `<a class='hint' href='${preset.keyUrl}' target='_blank' rel='noopener'>Get a key</a>`}
           </div>
         </article>`;
       }).join('');
       document.getElementById('quickInstallStatus').textContent = quickInstallState.message;
-      document.getElementById('quickInstallResult').hidden = !quickInstallState.message;
+      document.getElementById('quickInstallSave').disabled = !quickInstallState.selected;
     }
 
-    async function applyQuickInstallPreset(id) {
-      const preset = quickInstallPresets.find(p => p.id === id);
+    // Saves the selected preset (and key choice), marks Quick Install completed, then returns to General.
+    async function saveQuickInstall() {
+      const preset = quickInstallPresets.find(p => p.id === quickInstallState.selected);
       const status = document.getElementById('quickInstallStatus');
-      const testButton = document.getElementById('quickInstallTest');
       if (!preset) return;
       const choice = quickInstallKeyChoice(preset);
-      testButton.hidden = true;
-      status.textContent = `Applying ${preset.name}...`;
-      const patch = { llmProvider:preset.provider };
+      status.textContent = `Saving ${preset.name}...`;
+      const patch = { llmProvider:preset.provider, quickInstallCompleted:true };
       quickInstallChatSlots.forEach(key => patch[key] = preset.main);
       quickInstallFastSlots.forEach(key => patch[key] = preset.fast);
       Object.assign(patch, preset.images || {});
@@ -127,14 +130,16 @@
             if (!j.ok) throw new Error(`Settings saved, but the key could not be selected (${(typeof globalKeyMessages !== 'undefined' && globalKeyMessages[j.outcome]) || j.outcome || 'failed'}). Choose it in LLM Backend.`);
           }
         }
-        quickInstallState.message = `${preset.name} is set up. Run a connection test, or start playing.`;
-        testButton.hidden = false;
       } catch (e) {
         quickInstallState.message = 'Quick Install failed: ' + e.message;
+        await loadQuickInstall();
+        return;
       }
-      await loadQuickInstall();
+      quickInstallState.message = '';
       // Refresh the other pages' fields so a later Save Changes keeps the preset.
       try { await loadSettings(); } catch (e) { }
+      selectControlCenterTab('general');
+      document.getElementById('quickInstallTestResult').textContent = `${preset.name} is set up. Test the connection, or start playing.`;
     }
 
     async function testQuickInstallConnection() {
@@ -146,10 +151,12 @@
       } catch (e) { output.textContent = 'Test failed: ' + e.message; }
     }
 
-    // Called once after the first settings load: opens Quick Install while the selected provider has no usable key.
+    // Called once after the first settings load: opens Quick Install on a fresh install (never completed and the selected
+    // provider has no usable key). Once saved, the Control Center opens on General.
     async function quickInstallFirstRunCheck(settings) {
       if (quickInstallState.checked) return;
       quickInstallState.checked = true;
+      if (settings?.quickInstallCompleted === true) return;
       let keys;
       try { keys = await (await fetch('/api/global-keys', {cache:'no-store'})).json(); } catch (e) { keys = { slots:[] }; }
       if (!quickInstallProviderUsable(settings, keys)) selectControlCenterTab('quickinstall');
