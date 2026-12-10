@@ -321,9 +321,64 @@ namespace ReignServer
             }
             results.AddRange(RunStructuredActionPromptScopeTests());
             results.AddRange(RunNpcOfferGuideTests());
+            results.AddRange(RunRulerRecruitmentTests());
             results.AddRange(RunStructuredActionExactEchoTests());
             results.AddRange(RunStructuredActionAcceptanceConsistencyTests());
             return results;
+        }
+
+        private static List<Dictionary<string, object>> RunRulerRecruitmentTests()
+        {
+            const string inviteId = "db0b7b44d3ba4be3b0a14fb240db02ea";
+            const string player = "player", ruler = "ruler", audience = "campaign:main:ruler";
+            var cases = new List<Dictionary<string, object>>();
+            void Check(string name, bool passed) => cases.Add(TestDict("caseId", "ruler_recruitment_" + name,
+                "ok", passed, "passed", passed));
+            Dictionary<string, object> Facts(string kind, bool eligible = true, AgreementChannel channel = AgreementChannel.InPerson) =>
+                TestDict("channel", (int)channel, "rulerInvitations", new List<Dictionary<string, object>>
+                {
+                    TestDict("invitationId", inviteId, "actionId", kind, "rulerId", ruler, "kingdomId", "empire",
+                        "eligible", eligible, "openingRate", 100, "maximumRate", 125, "maximumSigningGrant", 500)
+                });
+            ActionDecision Terms(string kind, string key, string amount, string realm = "empire", string actor = ruler)
+            {
+                return new ActionDecision { Kind = "propose", Clauses = new List<ActionProposedTerm>
+                {
+                    new ActionProposedTerm
+                    {
+                        ActionId = kind, ActorId = actor, RecipientId = player,
+                        Arguments = new List<ActionArgument>
+                        {
+                            new ActionArgument { Key = "targetKingdomId", Value = realm },
+                            new ActionArgument { Key = "terms.invitationId", Value = inviteId },
+                            new ActionArgument { Key = key, Value = amount }
+                        }
+                    }
+                } };
+            }
+            bool Allowed(Dictionary<string, object> facts, ActionDecision decision)
+            {
+                try { ValidateRecruitmentDecision(facts, null, decision, player, ruler, audience, 11); return true; }
+                catch (InvalidOperationException) { return false; }
+            }
+            string mercenary = ReignRulerRecruitment.Mercenary, vassal = ReignRulerRecruitment.Vassal;
+            var good = Terms(mercenary, "terms.awardMultiplier", "120");
+            Check("authorized_quote", Allowed(Facts(mercenary), good));
+            Check("undelivered_invitation_expires", ReignRulerRecruitment.IsOpen(130, 100, null)
+                && !ReignRulerRecruitment.IsOpen(130.01, 100, null));
+            Check("audience_window_starts_at_confirmed_delivery", ReignRulerRecruitment.IsOpen(143, 100, 128)
+                && !ReignRulerRecruitment.IsOpen(143.01, 100, 128));
+            Check("wrong_kingdom", !Allowed(Facts(mercenary), Terms(mercenary, "terms.awardMultiplier", "120", "vlandia")));
+            Check("wrong_actor", !Allowed(Facts(mercenary), Terms(mercenary, "terms.awardMultiplier", "120", actor: "another")));
+            Check("correspondence_cannot_join", !Allowed(Facts(mercenary, channel: AgreementChannel.Correspondence), good));
+            Check("revoked", !Allowed(Facts(mercenary, eligible: false), good));
+            Check("no_invitation", !Allowed(TestDict("channel", (int)AgreementChannel.InPerson), good));
+            Check("rate_outside_range", !Allowed(Facts(mercenary), Terms(mercenary, "terms.awardMultiplier", "126")));
+            Check("vassal_grant_within_budget", Allowed(Facts(vassal), Terms(vassal, "terms.signingGrant", "500")));
+            Check("vassal_grant_above_budget", !Allowed(Facts(vassal), Terms(vassal, "terms.signingGrant", "501")));
+            good.Clauses[0].DueDay = 12;
+            Check("deferred_offer_not_allowed", !Allowed(Facts(mercenary), good));
+            return cases;
         }
 
         private static List<Dictionary<string, object>> RunNpcOfferGuideTests()

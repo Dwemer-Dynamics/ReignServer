@@ -81,9 +81,9 @@ namespace Reign.Core.Contracts.Actions
                 case "transfer_item": fields = "Item:inventoryItem Amount:quantity"; break;
                 case "transfer_workshop": fields = "terms.workshopId:workshop"; break;
                 case "transfer_prisoner": fields = "terms.prisonerHeroStringId:hero"; break;
-                case "hire_player_as_mercenary": fields = "targetKingdomId:kingdom terms.minimumStayDays:number? terms.awardMultiplier:quantity?"; break;
+                case "hire_player_as_mercenary": fields = "targetKingdomId:kingdom terms.awardMultiplier:quantity? terms.invitationId:text?"; break;
                 case "dismiss_player_mercenary": fields = "targetKingdomId:kingdom?"; break;
-                case "offer_player_vassalage": fields = "targetKingdomId:kingdom terms.minimumStayDays:number? terms.awardMultiplier:quantity?"; break;
+                case "offer_player_vassalage": fields = "targetKingdomId:kingdom terms.signingGrant:integer? terms.invitationId:text?"; break;
                 case "dismiss_player_vassal": fields = "targetKingdomId:kingdom?"; break;
                 case "join_clan": fields = "targetClanId:clan"; break;
                 case "leave_clan": fields = ""; break;
@@ -125,6 +125,8 @@ namespace Reign.Core.Contracts.Actions
             }
             foreach (var p in parameters)
             {
+                if (p.Key == "terms.invitationId") p.Automatic = true;
+                if (p.Key == "terms.signingGrant") { p.Minimum = 0; p.Maximum = ReignRulerRecruitment.MaximumSigningGrant; }
                 if (p.Key == "terms.accordType") p.Choices = new[] { "Trade", "MutualWatch", "Agricultural", "Artisan", "Garrison" };
                 if (p.Key == "terms.termKind") p.Choices = new[] { "fixed", "open_ended" };
                 if (p.Key == "terms.duelMode") p.Choices = new[] { "practice", "training_together", "honor", "lethal" };
