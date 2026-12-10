@@ -449,6 +449,36 @@ namespace ReignBetaServer
                     Require(!ReadBool(ReadDictionary(chat, "validatedStructuredActionDecision"), "valid", true), "Caller sceneInterface forged tavern scope: " + scene);
                 }
             });
+            Check("developer_visit_prepares_only_exact_terms_and_leaves_no_dialogue_or_consent", () => {
+                var state = BookingState();
+                var agreement = Booking(state);
+                Require(Rejects(() => PrepareTavernDeveloperAgreement(state, agreement)),
+                    "An ordinary proposal entered the developer preparation.");
+                agreement.Origin = Reign.Core.Contracts.Actions.ActionOrigin.Developer;
+                agreement.State = Reign.Core.Contracts.Actions.AgreementState.Accepted;
+                agreement.PlayerAcceptedHash = "";
+                agreement.ConversationId = "";
+                var prepared = PrepareTavernDeveloperAgreement(state, agreement);
+                Require(ReadBool(prepared, "developer", false) && !agreement.HasBothConsents
+                    && ReadString(prepared, "termsHash", "") == agreement.TermsHash(),
+                    "Preparation must bind the operator's exact terms without NPC consent.");
+                Require(ReferenceEquals(prepared, PrepareTavernDeveloperAgreement(state, agreement))
+                    && ReadDictionaryList(state, "preparedVisits").Count == 1
+                    && !state.ContainsKey("transcript") && !state.ContainsKey("receipt"),
+                    "Preparing the same visit twice produced another booking, payment or conversation.");
+                var receipt = TestDict("agreementId", agreement.Id, "actionTermsHash", agreement.TermsHash(),
+                    "preparationId", ReadString(prepared, "preparationId", ""), "payeeHeroId", "madam", "paymentState", "paid");
+                var quote = ValidateTavernPreparedReceipt(state, receipt, out bool developer);
+                Require(developer && ReadInt(quote, "totalGold", -1) == 120,
+                    "Confirmation did not derive Dev Mode from the bound preparation.");
+                string brief = TavernHouseVisitDialogueBrief(TestDict("developer", true, "agreementId", agreement.Id));
+                Require(!brief.Contains(agreement.Id) && !brief.Contains("Native payment") && !brief.Contains("developer"),
+                    "A subsequent private conversation exposed a developer booking.");
+                agreement.Clauses[0].Arguments["price1"] = "99";
+                agreement.Clauses[0].Arguments["totalGold"] = "99";
+                Require(Rejects(() => PrepareTavernDeveloperAgreement(state, agreement)),
+                    "Changed terms reused the original preparation.");
+            });
             Check("visit_action_typed_accept_prepares_exact_receipt_without_payment", () => {
                 var state = BookingState(); var a = Booking(state); var chat = BookingChat(a);
                 using var scope = new TavernActionScopeLease(TavernVisitContext(state));

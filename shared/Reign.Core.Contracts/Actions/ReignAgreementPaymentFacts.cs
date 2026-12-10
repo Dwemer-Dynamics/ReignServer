@@ -47,7 +47,7 @@ namespace Reign.Core.Contracts.Actions
                 var agreement = journal.Agreement;
                 if (string.IsNullOrWhiteSpace(agreement.Id) || agreement.PlayerId != playerId || agreement.NpcId != npcId
                     || string.IsNullOrEmpty(journal.CommittedHash) || journal.CommittedHash != agreement.TermsHash()
-                    || !(agreement.HasRequiredConsents || journal.OperatorAuthorized && agreement.Origin == ActionOrigin.Console)
+                    || !(agreement.HasRequiredConsents || journal.OperatorAuthorized && AgreementRules.IsOperatorOrigin(agreement.Origin))
                     || !CommittedState(agreement.State)) continue;
                 foreach (var clause in agreement.Clauses.Where(c => c.ActionId == "give.gold"))
                 {
