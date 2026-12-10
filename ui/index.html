@@ -430,8 +430,7 @@
         @CHAT_PROVIDER_KEYS@
         <div id='openAiCompatibleSettings'>
           <label>API URL <input id='apiUrl'></label>
-          <label>API Key <input id='apiKey' type='password' autocomplete='off'></label>
-          <div class='actions'><button class='danger' onclick="clearKey('apiKey')">Clear Custom API Key</button></div>
+          <div id='apiKey' data-key-slot='API key'></div>
           <label>Site URL / Referer <input id='siteUrl'></label>
           <label>App Title <input id='appTitle'></label>
         </div>
@@ -598,8 +597,7 @@
           <h2>NanoGPT</h2>
           <label>Generations API URL <input id='portraitNanoGptImageGenerationsUrl'></label>
           <label>Chat API URL <input id='portraitNanoGptChatCompletionsUrl'></label>
-          <label>API Key <input id='portraitNanoGptApiKey' type='password' autocomplete='off'></label>
-          <div class='actions'><button class='danger' onclick="clearKey('portraitNanoGptApiKey')">Clear NanoGPT Image Key</button></div>
+          <div id='portraitNanoGptApiKey' data-key-slot='API key'></div>
         </div>
         <div class='card'>
           <h2>AtlasCloud</h2>
@@ -607,8 +605,7 @@
           <label>Generate API URL <input id='portraitAtlasGenerateImageUrl'></label>
           <label>Upload API URL <input id='portraitAtlasUploadMediaUrl'></label>
           <label>Prediction URL Prefix <input id='portraitAtlasPredictionUrlPrefix'></label>
-          <label>API Key <input id='portraitAtlasApiKey' type='password' autocomplete='off'></label>
-          <div class='actions'><button class='danger' onclick="clearKey('portraitAtlasApiKey')">Clear AtlasCloud Image Key</button></div>
+          <div id='portraitAtlasApiKey' data-key-slot='API key'></div>
         </div>
       </div>
       <div class='card'>
@@ -1367,12 +1364,11 @@
         submit.disabled = false;
       }
     });
-    const ids = ['host','port','apiUrl','apiKey','siteUrl','appTitle','promptCacheMode','promptCacheFallbackCooldownSeconds','dialogueModel','characterConstructionModel','diplomacyModel','eventsModel','fastModel','memoryModel','relationshipModel','correspondenceModel','strategyModel','reasoningMode','reasoningEffort','reasoningFallbackCooldownSeconds','enableSemanticMemory','vectorProvider','embeddingModel','vectorWorkerUrl','vectorSearchTopK','vectorScoreWeight','vectorQueryTimeoutMs','embeddingBatchSize','qdrantUrl','qdrantApiKey','enableMemoryConsolidation','useMemoryLlmForConsolidation','memoryConsolidationMinItems','memoryConsolidationWindowMinutes','memoryConsolidationMaxGroups','memoryConsolidationMaxSourceItems','memoryConsolidationMaxSummaryChars','actionPlannerModel','enableHiddenActionPlanner','showActionGateDebug','actionPlannerMaxTokens','actionRouterModel','enableActionRouterLlm','enableActionRouterRepair','actionRouterAlwaysRun','actionRouterCandidateCount','actionRouterMaxTokens','temperature','maxTokens','characterConstructionMaxTokens','promptWarningCharacterLimit','promptHardCharacterLimit','portraitProvider','portraitNanoGptImageGenerationsUrl','portraitNanoGptChatCompletionsUrl','portraitNanoGptApiKey','portraitNanoGptImageModel','portraitAtlasGenerateImageUrl','portraitAtlasUploadMediaUrl','portraitAtlasPredictionUrlPrefix','portraitAtlasApiKey','portraitAtlasImageModel','portraitAtlasWanNegativePrompt','portraitImageStrength','adultPortraitInferenceSteps','adultSceneryInferenceSteps','portraitInferenceSteps','portraitGuidanceScale','portraitNativeSourceMode','portraitNativeSourceGeneratorPath','sceneryProvider','sceneryNanoGptImageModel','sceneryAtlasImageModel','sceneryAtlasWanNegativePrompt','sceneryImageStrength','sceneryInferenceSteps','sceneryGuidanceScale','enableLiveLog','enableRequestLogging','enableLlmLogging','prettyJsonLogs','openTelemetryOtlpEndpoint','providerMaxConcurrency','providerQueueTimeoutMs','providerRequestTimeoutMs','providerCircuitFailureThreshold','providerCircuitBreakSeconds','autoCaptureReplayCorpus','textureTraceEnabled','maxContextMemories','memoryTags','saveSyncEnabled','autoOpenBrowser'];
+    const ids = ['host','port','apiUrl','siteUrl','appTitle','promptCacheMode','promptCacheFallbackCooldownSeconds','dialogueModel','characterConstructionModel','diplomacyModel','eventsModel','fastModel','memoryModel','relationshipModel','correspondenceModel','strategyModel','reasoningMode','reasoningEffort','reasoningFallbackCooldownSeconds','enableSemanticMemory','vectorProvider','embeddingModel','vectorWorkerUrl','vectorSearchTopK','vectorScoreWeight','vectorQueryTimeoutMs','embeddingBatchSize','qdrantUrl','qdrantApiKey','enableMemoryConsolidation','useMemoryLlmForConsolidation','memoryConsolidationMinItems','memoryConsolidationWindowMinutes','memoryConsolidationMaxGroups','memoryConsolidationMaxSourceItems','memoryConsolidationMaxSummaryChars','actionPlannerModel','enableHiddenActionPlanner','showActionGateDebug','actionPlannerMaxTokens','actionRouterModel','enableActionRouterLlm','enableActionRouterRepair','actionRouterAlwaysRun','actionRouterCandidateCount','actionRouterMaxTokens','temperature','maxTokens','characterConstructionMaxTokens','promptWarningCharacterLimit','promptHardCharacterLimit','portraitProvider','portraitNanoGptImageGenerationsUrl','portraitNanoGptChatCompletionsUrl','portraitNanoGptImageModel','portraitAtlasGenerateImageUrl','portraitAtlasUploadMediaUrl','portraitAtlasPredictionUrlPrefix','portraitAtlasImageModel','portraitAtlasWanNegativePrompt','portraitImageStrength','adultPortraitInferenceSteps','adultSceneryInferenceSteps','portraitInferenceSteps','portraitGuidanceScale','portraitNativeSourceMode','portraitNativeSourceGeneratorPath','sceneryProvider','sceneryNanoGptImageModel','sceneryAtlasImageModel','sceneryAtlasWanNegativePrompt','sceneryImageStrength','sceneryInferenceSteps','sceneryGuidanceScale','enableLiveLog','enableRequestLogging','enableLlmLogging','prettyJsonLogs','openTelemetryOtlpEndpoint','providerMaxConcurrency','providerQueueTimeoutMs','providerRequestTimeoutMs','providerCircuitFailureThreshold','providerCircuitBreakSeconds','autoCaptureReplayCorpus','textureTraceEnabled','maxContextMemories','memoryTags','saveSyncEnabled','autoOpenBrowser'];
     const boolIds = new Set(['enableSemanticMemory','enableMemoryConsolidation','useMemoryLlmForConsolidation','enableHiddenActionPlanner','showActionGateDebug','enableActionRouterLlm','enableActionRouterRepair','actionRouterAlwaysRun','enableLiveLog','enableRequestLogging','enableLlmLogging','prettyJsonLogs','autoCaptureReplayCorpus','textureTraceEnabled','saveSyncEnabled','autoOpenBrowser']);
-    const secretIds = new Set(['nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey','apiKey','portraitNanoGptApiKey','portraitAtlasApiKey','qdrantApiKey']);
+    const secretIds = new Set(['qdrantApiKey']);
     const imageProfiles = ['portrait','scenery','adultPortrait','adultScenery'];
     ids.push('portraitGenerationMethod','portraitVisionProvider','portraitVisionModel','portraitVisionNanoGptModel');
-    ids.push('nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey');
     imageProfiles.forEach(prefix => ids.push(prefix + 'OpenRouterImageModel'));
     @CHAT_PROVIDER_SCRIPT@
     @CODEX_PERFORMANCE_SCRIPT@
@@ -1696,14 +1692,6 @@
       const status = document.getElementById('status');
       const button = document.getElementById('saveChangesButton');
       if (button.disabled || !beginWarEconomySave()) return;
-      // Where a slot shows Global API Keys controls, a typed provider key is never sent with the main Save and never dropped:
-      // everything else (including a new API URL) saves, and the typed key stays in its input for an explicit Save key
-      // (global) or Save Reign-only key. Without Global API Keys, an unbound slot keeps the plain local Save.
-      const typedKeys = Object.fromEntries(globalKeySlotIds.filter(id => !globalKeyState.localWorkflow || globalKeyState.enrolled
-        || globalKeyState.slots[id]?.bound || globalKeyState.slots[id]?.binding).map(id => [id, document.getElementById(id)])
-        .filter(([, el]) => el && el.value && el.value !== el.dataset.savedMask).map(([id, el]) => [id, el.value]));
-      const keptKeyText = !Object.keys(typedKeys).length ? '' : ' ' + (globalKeyState.available ? 'Typed provider key kept: use Save key beside it to store it in Global API Keys, or Save Reign-only key to keep it for Reign only.'
-        : globalKeyUnavailableText() + ' Your typed key was kept; Save Reign-only key still works.');
       button.disabled = true;
       status.textContent = 'Saving changes...';
       let settingsSaved = false;
@@ -1719,7 +1707,7 @@
         }
         else if (intIds.has(id)) s[id] = parseInt(el.value || '0', 10);
         else if (floatIds.has(id)) s[id] = parseFloat(el.value || '0');
-        else if (id in typedKeys || (secretIds.has(id) && el.dataset.hasSavedSecret === 'true' && el.value === el.dataset.savedMask)) s[id] = '';
+        else if (secretIds.has(id) && el.dataset.hasSavedSecret === 'true' && el.value === el.dataset.savedMask) s[id] = '';
         else s[id] = el.value;
       });
       Object.assign(s, npcLivesSettingsForSave(true));
@@ -1732,13 +1720,12 @@
       await savePromptDrafts();
       try { await loadSettings(); }
       catch (e) { status.textContent = 'Changes saved; settings refresh failed: ' + e.message; return; }
-      status.textContent = 'Changes saved.' + keptKeyText;
+      status.textContent = 'Changes saved.';
       updateImagePresetHints();
       updateReasoningPolicyHint();
       } catch (e) {
-        status.textContent = (settingsSaved ? 'Settings saved; prompts not saved: ' : 'Save failed: ') + e.message + keptKeyText;
+        status.textContent = (settingsSaved ? 'Settings saved; prompts not saved: ' : 'Save failed: ') + e.message;
       } finally {
-        Object.entries(typedKeys).forEach(([id, value]) => { document.getElementById(id).value = value; });
         endWarEconomySave();
       }
     }
@@ -1785,111 +1772,49 @@
       document.getElementById('embeddingStatusOutput').textContent = JSON.stringify(j, null, 2);
     }
 
+    // Clears a locally saved non-provider key (Qdrant).
     async function clearKey(key) {
-      const slot = globalKeyState.slots[key];
-      // A Reign-only key is cleared first, enrolled or not (the slot then uses its bound or automatic global key, if any);
-      // the server makes the same choice, so this never offers an unbind while a Reign-only key exists.
-      if (slot?.source === 'reign_only' || (!slot?.source && slot?.legacy)) { await clearReignOnlyKey(key); return; }
-      const bound = slot?.binding?.keyId || '';
-      // A bound slot unbinds only; the global key stays in DwemerDistro for every other product.
-      if (!confirm(bound ? `Stop using the global key for ${key}? The key itself stays in Global API Keys.` : `Clear saved ${key}?`)) return;
-      const headers = {'Content-Type':'application/json'};
-      if (bound) headers['X-Reign-Keys'] = '1';
-      const r = await fetch('/api/settings/clear-key', { method:'POST', headers, body:JSON.stringify({key}) });
-      const j = await r.json();
-      if (bound) {
-        const message = j.outcome === 'local_cleared' ? globalKeyMessages.local_cleared
-          : j.ok ? 'No longer using the global key.' : (globalKeyMessages[j.outcome] || 'Unbind failed; nothing changed.');
-        await refreshGlobalKeyRow(key, message);
-        return;
-      }
+      if (!confirm(`Clear saved ${key}?`)) return;
+      const j = await (await fetch('/api/settings/clear-key', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key}) })).json();
       document.getElementById('status').textContent = j.ok ? 'Key cleared' : 'Clear failed';
       await loadSettings();
     }
 
-    // Clears only this slot's Reign-only key through the normal settings path; the slot falls back to its bound or
-    // automatic global key. Other pending inputs are untouched.
-    async function clearReignOnlyKey(id) {
-      const slot = globalKeyState.slots[id] || {};
-      const name = slot.name || id;
-      let question = `Clear the saved Reign-only key for ${name}?`;
-      if (slot.binding?.keyId || globalKeyState.enrolled) question = `Clear the Reign-only key for ${name}? Reign will use your global key again if one applies.`;
-      if (!confirm(question)) return;
-      let j;
-      try { j = await (await fetch('/api/settings/clear-key', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key:id}) })).json(); }
-      catch (e) { j = { ok:false }; }
-      const input = document.getElementById(id);
-      if (j.ok && input) { input.dataset.hasSavedSecret = 'false'; input.dataset.savedMask = ''; input.value = ''; }
-      let message = 'Clear failed; nothing changed.';
-      if (j.ok && j.outcome === 'unchanged') message = 'No Reign-only key was saved.';
-      else if (j.ok) message = globalKeyMessages.local_cleared;
-      await refreshGlobalKeyRow(id, message);
-      // Slots without Global API Keys controls have no row status; report on the page status instead.
-      if (!document.getElementById(id + 'GlobalRow')) document.getElementById('status').textContent = message;
-    }
-
-    // Saves the typed key for this slot only, through the normal settings path, as a key used by Reign alone. It overrides
-    // any global key for the slot until cleared and needs no DwemerDistro connection.
-    async function saveReignOnlyKey(id) {
-      const input = document.getElementById(id), status = document.getElementById(id + 'GlobalRow')?.lastElementChild;
-      const secret = input && input.value && input.value !== input.dataset.savedMask ? input.value.trim() : '';
-      if (!secret) { if (status) status.textContent = 'Type the key above first.'; return; }
-      // The custom endpoint key is only ever sent to the saved API URL, so it must be saved for the URL shown.
-      if (id === 'apiKey' && (document.getElementById('apiUrl')?.value.trim() || '') !== globalKeyState.savedApiUrl.trim()) {
-        if (status) status.textContent = globalKeyMessages.endpoint_changed;
-        return;
-      }
-      const body = {[id]:secret};
-      // The server repeats the endpoint check against the saved URL (endpoint_changed), as it does for Save key.
-      if (id === 'apiKey') body.expectedApiUrl = document.getElementById('apiUrl')?.value.trim() || '';
-      let j;
-      try { j = await (await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).json(); }
-      catch (e) { j = { ok:false }; }
-      if (j.outcome === 'endpoint_changed') { if (status) status.textContent = globalKeyMessages.endpoint_changed; return; }
-      if (!j.ok) { if (status) status.textContent = j.error || 'Save failed; your typed key was kept.'; return; }
-      input.dataset.hasSavedSecret = 'true';
-      input.dataset.savedMask = makeSecretMask(j[id + 'Length']);
-      await refreshGlobalKeyRow(id, globalKeyMessages.local_saved);
-    }
-
-    // Each slot uses, in order: a Reign-only key saved here; the global key bound to it; the single global key in
-    // DwemerDistro Global API Keys that matches its provider and endpoint (used automatically, never saved as a selection);
-    // otherwise no key. Global keys are never sent back to this page. Rows are shown when Global API Keys is set up or the
-    // slot is bound (disabled with the reason when stopped). Each row saves on its own and refreshes only itself, so other
-    // unsaved inputs survive.
+    // Provider keys come only from DwemerDistro Global API Keys; this page never shows, sends or stores a key value. Each
+    // slot uses the global key chosen for it, otherwise the single global key that matches its provider and endpoint
+    // (used automatically, never saved as a choice), otherwise no key. Keys are added and edited in DwemerDistro; here a
+    // key is only chosen when several match. Each row saves on its own and refreshes only itself.
     const globalKeySlotIds = ['apiKey','openRouterApiKey','ollamaCloudApiKey','nanoGptApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'];
-    const globalKeyState = { enrolled:false, available:false, localWorkflow:false, outcome:'', slots:{}, savedApiUrl:'' };
-    const globalKeyMessages = { created:'Saved to Global API Keys', updated:'Global key updated', unchanged:'No change', bound:'Using the selected global key',
-      unbound:'No longer using the global key.', unknown:'Result unknown. Reload and check Global API Keys before trying again.',
-      conflict:'The key or its selection changed elsewhere. Reload and try again.', missing:'That global key no longer exists.',
-      wrong_provider:'That key belongs to another provider or endpoint.',
-      endpoint_changed:'The saved API URL differs from the one shown. Save Changes (or reload) first; your typed key was kept and nothing was sent.', busy:'Global API Keys is busy; try again.',
-      limit:'The global key limit is reached.', invalid:'The key or name was refused.', invalid_endpoint:'Set a valid API URL first.',
-      not_configured:'Global API Keys is not set up in DwemerDistro.', forbidden:'Refused: open this page from the Reign server on this PC.',
-      not_enrolled:'Global API Keys is not connected. Run scripts/Connect-GlobalKeys.ps1 once.',
-      local_saved:'Reign-only key saved. It is used instead of any global key.', local_cleared:'Reign-only key cleared; using global keys again where one applies.' };
+    const globalKeysSettingsUrl = 'http://localhost:8081/Dwemer-Dashboard/#home-api-keys';
+    const globalKeyState = { enrolled:false, available:false, outcome:'', slots:{}, savedApiUrl:'' };
+    const globalKeyMessages = { bound:'Using the selected global key.', unbound:'Back to automatic key selection.', unchanged:'No change.',
+      unknown:'Result unknown. Reload and check again.', conflict:'The selection changed elsewhere. Reload and try again.',
+      missing:'That global key no longer exists.', wrong_provider:'That key belongs to another provider or endpoint.',
+      endpoint_changed:'The saved API URL differs from the one shown. Save Changes (or reload) first.', busy:'Global API Keys is busy; try again.',
+      invalid:'Refused.', invalid_endpoint:'Set a valid API URL first.', not_configured:'Global API Keys is not set up in DwemerDistro.',
+      forbidden:'Refused: open this page from the Reign server on this PC.' };
 
     const globalKeyDisplayName = key => `${key.label || ''} ${key.preview || ''}`.trim();
 
     // Plain text describing which key the slot's requests use now (labels and previews only, never a secret).
     function globalKeySourceText(slot) {
-      if (slot.source === 'reign_only' || (!slot.source && slot.legacy)) return 'Using your Reign-only key.';
-      if (slot.source === 'global_bound' || (!slot.source && slot.binding?.keyId)) {
+      if (slot.source === 'global_bound') {
         const key = (slot.keys || []).find(k => k.keyId === slot.binding?.keyId);
         return key ? `Using global key ${globalKeyDisplayName(key)}.` : 'Using the selected global key.';
       }
+      if (!globalKeyState.available) return globalKeyUnavailableText();
       if (slot.source === 'global_auto' && slot.autoKey) return `Using global key ${globalKeyDisplayName(slot.autoKey)} automatically.`;
-      if (slot.autoCandidates > 1) return `No key: ${slot.autoCandidates} matching global keys, choose one below or save a Reign-only key.`;
-      return 'No key.';
+      if (slot.autoCandidates > 1) return `${slot.autoCandidates} matching global keys: choose one.`;
+      return `No key: add one for ${slot.name || 'this provider'} in DwemerDistro Global API Keys.`;
     }
 
     function globalKeyUnavailableText() {
-      return globalKeyState.outcome === 'not_enrolled' ? 'Global API Keys not set up: run scripts/Connect-GlobalKeys.ps1 once. Keys cannot be saved until then.'
-        : 'Global API Keys unavailable; start DwemerDistro to save or use this key.';
+      return globalKeyState.outcome === 'not_enrolled' ? 'Reign is not connected to Global API Keys. Update or repair Reign in DwemerDistro.'
+        : globalKeyState.outcome === 'not_configured' ? globalKeyMessages.not_configured
+        : 'Global API Keys unavailable; start DwemerDistro.';
     }
 
     function applyGlobalKeyStatus(j) {
-      globalKeyState.localWorkflow = j.localKeyWorkflow === true;
       globalKeyState.outcome = j.outcome || 'unavailable';
       globalKeyState.enrolled = j.enrolled !== false && j.outcome !== 'not_enrolled';
       globalKeyState.available = globalKeyState.enrolled && !!j.available;
@@ -1902,116 +1827,73 @@
       (Array.isArray(j.slots) ? j.slots : globalKeySlotIds.map(slot => ({slot}))).forEach(renderGlobalKeyRow);
     }
 
-    // Refreshes one row and its own input only; every other pending setting and key input stays as typed.
+    // Refreshes one row only; every other pending setting stays as typed.
     async function refreshGlobalKeyRow(id, message) {
       let j;
       try { j = await (await fetch('/api/global-keys?slot=' + encodeURIComponent(id))).json(); } catch (e) { j = { outcome:'unavailable' }; }
       applyGlobalKeyStatus(j);
       const slot = (Array.isArray(j.slots) ? j.slots : []).find(x => x.slot === id) || { ...globalKeyState.slots[id], keys:[] };
-      const input = document.getElementById(id);
-      if (input) {
-        const local = !!slot.legacy;
-        const mask = local ? (input.dataset.hasSavedSecret === 'true' && input.dataset.savedMask ? input.dataset.savedMask : makeSecretMask(12)) : '';
-        input.value = mask;
-        input.dataset.savedMask = mask;
-        input.dataset.hasSavedSecret = local ? 'true' : 'false';
-      }
       renderGlobalKeyRow(slot);
-      const row = document.getElementById(id + 'GlobalRow');
-      if (row && message) row.lastElementChild.textContent = message;
+      const row = document.getElementById(id);
+      if (row && message) row.querySelector('[role=status]').textContent = message;
     }
 
     function renderGlobalKeyRow(slot) {
-      const input = document.getElementById(slot.slot);
-      if (!input) return;
-      let row = document.getElementById(slot.slot + 'GlobalRow');
-      let sourceRow = document.getElementById(slot.slot + 'KeySourceRow');
+      const row = document.getElementById(slot.slot);
+      if (!row) return;
       globalKeyState.slots[slot.slot] = slot;
-      // Without Global API Keys an unbound slot keeps the plain local key field (Save Changes and its Clear button).
-      if (globalKeyState.localWorkflow && !globalKeyState.enrolled && !slot.bound && !slot.binding) {
-        if (row) row.remove();
-        if (sourceRow) sourceRow.remove();
-        return;
-      }
-      if (!row) {
-        row = document.createElement('div');
-        row.id = slot.slot + 'GlobalRow';
+      if (!row.dataset.rendered) {
+        row.dataset.rendered = 'true';
         row.className = 'actions';
-        row.innerHTML = `<select aria-label='Global key'></select><input aria-label='Global key name' maxlength='64'><button type='button'>Save key</button><span role='status' aria-live='polite' class='hint'></span>`;
-        row.querySelector('button').addEventListener('click', () => saveGlobalKey(slot.slot));
-        (input.closest('label') || input).after(row);
+        row.innerHTML = `<strong></strong><span class='hint' data-key-source></span><select aria-label='Global key'></select><button type='button' data-use>Use key</button><button type='button' class='danger' data-unbind>Use automatic</button><a target='_blank' rel='noopener noreferrer'>Manage keys in DwemerDistro</a><span role='status' aria-live='polite' class='hint'></span>`;
+        row.querySelector('strong').textContent = row.dataset.keySlot || slot.name || slot.slot;
+        row.querySelector('a').href = globalKeysSettingsUrl;
+        row.querySelector('[data-use]').addEventListener('click', () => useGlobalKey(slot.slot));
+        row.querySelector('[data-unbind]').addEventListener('click', () => unbindGlobalKey(slot.slot));
       }
-      if (!sourceRow) {
-        sourceRow = document.createElement('div');
-        sourceRow.id = slot.slot + 'KeySourceRow';
-        sourceRow.className = 'actions';
-        sourceRow.innerHTML = `<span class='hint' data-key-source></span><button type='button' data-reign-only='save'>Save Reign-only key</button><button type='button' class='danger' data-reign-only='clear'>Clear Reign-only key</button>`;
-        sourceRow.querySelector('[data-reign-only=save]').addEventListener('click', () => saveReignOnlyKey(slot.slot));
-        sourceRow.querySelector('[data-reign-only=clear]').addEventListener('click', () => clearReignOnlyKey(slot.slot));
-        row.after(sourceRow);
-      }
-      sourceRow.querySelector('[data-key-source]').textContent = globalKeySourceText(slot);
-      sourceRow.querySelector('[data-reign-only=clear]').hidden = !slot.legacy;
-      const [select, label, button, status] = row.children;
-      const bound = slot.binding?.keyId || '';
-      const options = [];
-      if (!bound) {
-        let text = 'No key selected';
-        if (slot.legacy) text = 'Reign-only key (not in Global API Keys)';
-        else if (slot.source === 'global_auto' && slot.autoKey) text = `Automatic: ${globalKeyDisplayName(slot.autoKey)}`;
-        options.push(new Option(text, ''));
-      }
-      (slot.keys || []).forEach(k => options.push(new Option(`${k.label} ${k.preview}`.trim(), k.keyId)));
-      if (bound && !(slot.keys || []).some(k => k.keyId === bound)) options.push(new Option('Selected global key (not listed)', bound));
-      options.push(new Option('+ New global key', 'new'));
+      row.querySelector('[data-key-source]').textContent = globalKeySourceText(slot);
+      const select = row.querySelector('select'), use = row.querySelector('[data-use]'), unbind = row.querySelector('[data-unbind]');
+      const bound = slot.binding?.keyId || '', keys = slot.keys || [];
+      const options = bound ? [] : [new Option('Choose a key', '')];
+      keys.forEach(k => options.push(new Option(globalKeyDisplayName(k), k.keyId)));
+      if (bound && !keys.some(k => k.keyId === bound)) options.push(new Option('Selected global key (not listed)', bound));
       select.replaceChildren(...options);
       select.value = bound;
-      label.value = '';
-      label.placeholder = 'Reign - ' + (slot.name || slot.slot);
-      [select, label, button].forEach(el => el.disabled = !globalKeyState.available);
-      status.textContent = !globalKeyState.available ? globalKeyUnavailableText()
-        : bound && slot.binding.originMatches === false ? 'The endpoint changed; choose a key for the new endpoint.'
-        : slot.legacy ? 'The Reign-only key is used instead of global keys.' : bound ? 'Using a global key.' : '';
-      input.placeholder = bound ? 'Using a global key. Type a new value, then Save key or Save Reign-only key.'
-        : input.dataset.hasSavedSecret === 'true' ? 'Saved key is masked. Type a new key, then Save key or Save Reign-only key.' : 'Type a key, then Save key or Save Reign-only key.';
+      // A choice is only needed when several keys match; a bound slot can also go back to automatic selection.
+      select.hidden = use.hidden = !(keys.length > 1 || bound);
+      unbind.hidden = !bound;
+      [select, use].forEach(el => el.disabled = !globalKeyState.available);
+      row.querySelector('[role=status]').textContent = bound && slot.binding.originMatches === false ? 'The endpoint changed; choose a key for the new endpoint.' : '';
     }
 
-    async function saveGlobalKey(id) {
-      const slot = globalKeyState.slots[id], input = document.getElementById(id), row = document.getElementById(id + 'GlobalRow');
-      const [select, labelInput, button, status] = row.children;
-      const choice = select.value, bound = slot.binding?.keyId || '', label = labelInput.value.trim();
-      const secret = input.value && input.value !== input.dataset.savedMask ? input.value.trim() : '';
-      let body;
-      if (choice === 'new') {
-        if (!secret) { status.textContent = 'Type the key above first.'; return; }
-        body = { slot:id, mode:'create', label, secret };
-      } else if (choice && choice === bound) {
-        const key = (slot.keys || []).find(k => k.keyId === bound);
-        if (!secret && !label) { status.textContent = 'No change.'; return; }
-        if (!confirm(secret ? 'Replace the value of this global key? Every product using it will use the new value.' : 'Rename this global key for every product using it?')) return;
-        body = { slot:id, mode:'rotate', keyId:bound, revision:key?.revision || 0, label:label || key?.label || '', secret };
-      } else if (choice) {
-        if (secret) { status.textContent = 'To save the typed key choose + New global key, or clear the field to use the selected key.'; return; }
-        body = { slot:id, mode:'bind', keyId:choice };
-      } else { status.textContent = 'Choose a global key or + New global key.'; return; }
-      body.expectedKeyId = bound;
-      // The custom endpoint key belongs to the URL shown; the server refuses it unless that URL is the saved one.
-      if (id === 'apiKey') {
+    async function postGlobalKeyChange(id, route, body) {
+      const status = document.getElementById(id).querySelector('[role=status]');
+      if (id === 'apiKey' && route === 'save') {
+        // The custom endpoint key belongs to the URL shown; the server refuses it unless that URL is the saved one.
         body.expectedApiUrl = document.getElementById('apiUrl')?.value.trim() || '';
         if (body.expectedApiUrl !== globalKeyState.savedApiUrl.trim()) { status.textContent = globalKeyMessages.endpoint_changed; return; }
       }
-      button.disabled = true;
-      status.textContent = 'Saving key...';
+      status.textContent = 'Saving...';
       let j;
       try {
-        j = await (await fetch('/api/global-keys/save', { method:'POST', headers:{'Content-Type':'application/json','X-Reign-Keys':'1'}, body:JSON.stringify(body) })).json();
+        j = await (await fetch('/api/global-keys/' + route, { method:'POST', headers:{'Content-Type':'application/json','X-Reign-Keys':'1'}, body:JSON.stringify(body) })).json();
       } catch (e) { j = { ok:false, outcome:'unknown' }; }
-      body.secret = '';
-      if (j.outcome === 'endpoint_changed') { button.disabled = false; status.textContent = globalKeyMessages.endpoint_changed; return; }
-      input.value = '';
-      const message = j.outcome === 'saved_not_bound' ? 'Saved to Global API Keys but not selected here. Reload and choose it from the list.'
-        : globalKeyMessages[j.outcome] || 'Global API Keys unavailable; nothing changed here.';
+      const message = j.outcome === 'saved_not_bound' ? 'Not selected here. Reload and choose it again.'
+        : globalKeyMessages[j.outcome] || 'Global API Keys unavailable; nothing changed.';
       await refreshGlobalKeyRow(id, message);
+    }
+
+    async function useGlobalKey(id) {
+      const row = document.getElementById(id), choice = row.querySelector('select').value;
+      const bound = globalKeyState.slots[id]?.binding?.keyId || '';
+      if (!choice) { row.querySelector('[role=status]').textContent = 'Choose a key first.'; return; }
+      if (choice === bound) { row.querySelector('[role=status]').textContent = globalKeyMessages.unchanged; return; }
+      await postGlobalKeyChange(id, 'save', { slot:id, mode:'bind', keyId:choice, expectedKeyId:bound });
+    }
+
+    // Removes the choice only; the global key stays in DwemerDistro for every other product.
+    async function unbindGlobalKey(id) {
+      await postGlobalKeyChange(id, 'unbind', { slot:id, expectedKeyId:globalKeyState.slots[id]?.binding?.keyId || '' });
     }
 
     function makeSecretMask(length) {
@@ -2022,9 +1904,7 @@
     function updateSettingsInfo(s) {
       const el = document.getElementById('settingsInfo');
       if (!el) return;
-      const keyState = s.apiKeyPresent ? `main key saved (${s.apiKeyLength || 0} chars)` : 'main key not saved';
-      const imageState = s.portraitNanoGptApiKeyPresent || s.portraitAtlasApiKeyPresent ? 'image key saved' : 'image key not saved';
-      el.textContent = `Settings: ${s.settingsPath || 'unknown'} | ${keyState} | ${imageState}`;
+      el.textContent = `Settings: ${s.settingsPath || 'unknown'} | provider keys: DwemerDistro Global API Keys`;
       el.title = `Settings: ${s.settingsPath || 'unknown'}\nData: ${s.dataDir || 'unknown'}\nServer: ${s.serverProcessFolder || 'unknown'}`;
     }
 

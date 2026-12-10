@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # Every provider a Reign key slot can bind: the fixed slots plus fixed-origin LLM catalog providers a custom API URL may
 # match exactly. A provider absent from the live catalog is simply never offered.
-$providers = 'openrouter,nano_gpt,atlascloud,custom_openai,openai,google,groq'
+$providers = 'openrouter,nano_gpt,atlascloud,ollama_cloud,custom_openai,openai,google,groq'
 $helper = '/usr/local/bin/ddistro_keys_api'
 $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
 foreach ($name in @($GlobalKeysDistro, $Distro)) {

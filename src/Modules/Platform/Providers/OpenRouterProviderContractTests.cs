@@ -12,14 +12,17 @@ namespace ReignServer
             Action<string, bool> check = (id, passed) => rows.Add(new Dictionary<string, object> {
                 ["id"] = "openrouter_" + id, ["passed"] = passed, ["summary"] = id });
             var settings = new Dictionary<string, object> { ["llmProvider"] = "openai_compatible",
-                ["apiUrl"] = PortraitsService.NanoGptChatCompletionsUrl, ["apiKey"] = "fixture-nano", ["dialogueModel"] = "legacy-dialogue",
+                ["apiUrl"] = PortraitsService.NanoGptChatCompletionsUrl, ["dialogueModel"] = "legacy-dialogue",
                 ["selectorModel"] = "legacy-selector", ["actionPlannerModel"] = "legacy-planner", ["actionRouterModel"] = "legacy-router" };
+            // Keys come only from Global API Keys: each chat slot resolves its own fixture global key.
+            using var keys = SettingsService.FixtureGlobalKeysForTests(settings, ("nanoGptApiKey", "fixture-nano"), ("openRouterApiKey", "fixture-router"));
             check("migration", NormalizeLlmProviderSettings(settings) && LlmApiUrl(settings) == PortraitsService.NanoGptChatCompletionsUrl
                 && LlmApiKey(settings) == "fixture-nano" && ReadString(settings, "llmProvider", "") == NanoGptProvider
-                && ReadString(settings, "openRouterApiKey", "") == "" && !NormalizeLlmProviderSettings(settings));
+                && !settings.ContainsKey("openRouterApiKey") && !NormalizeLlmProviderSettings(settings));
             var legacyModels = ChatModelProfile(settings, "");
-            MergeProviderSettings(settings, new Dictionary<string, object> { ["llmProvider"] = "openrouter", ["openRouterApiKey"] = "fixture-router" });
+            MergeProviderSettings(settings, new Dictionary<string, object> { ["llmProvider"] = "openrouter", ["openRouterApiKey"] = "typed-router" });
             check("switch_endpoint_key_models", LlmApiUrl(settings) == OpenRouterChatUrl && LlmApiKey(settings) == "fixture-router"
+                && !settings.ContainsKey("openRouterApiKey")
                 && LlmProviderConfigured(settings) && ChatModelKeys.All(k => ReadString(settings, k, "")
                     == "openai/gpt-5.5"));
             settings["enableMinimeMemoryWorker"] = true; settings["minimeRerankUrl"] = "http://fixture-local.invalid/rerank";
@@ -59,23 +62,24 @@ namespace ReignServer
                     : destination == OpenRouterProvider ? ChatModelKeys.All(k => ReadString(settings, k, "") == ReadString(edits, k, ""))
                     : UsesCodexSubscription(settings));
             }
-            foreach (object blank in new object[] { "", "  ", "************", null })
+            foreach (object typed in new object[] { "", "  ", "************", null, "typed-value" })
             {
-                MergeProviderSettings(settings, new Dictionary<string, object> { ["nanoGptApiKey"] = blank, ["openRouterApiKey"] = blank });
-                check("preserve_blank_" + rows.Count, ReadString(settings, "nanoGptApiKey", "") == "fixture-nano" && LlmApiKey(settings) == "fixture-router");
+                MergeProviderSettings(settings, new Dictionary<string, object> { ["nanoGptApiKey"] = typed, ["openRouterApiKey"] = typed });
+                check("typed_key_ignored_" + rows.Count, !settings.ContainsKey("nanoGptApiKey") && !settings.ContainsKey("openRouterApiKey")
+                    && LlmApiKey(settings) == "fixture-router");
             }
             var ui = SettingsService.SettingsForUi(settings);
             string uiJson = Json.Serialize(ui);
-            check("masked_keys", !uiJson.Contains("fixture-nano") && !uiJson.Contains("fixture-router")
-                && ReadBool(ui, "openRouterApiKeyPresent", false) && ReadBool(ui, "nanoGptApiKeyPresent", false));
-            MergeProviderSettings(settings, new Dictionary<string, object> { ["clearKeys"] = new[] { "openRouterApiKey" } });
+            check("ui_holds_no_key", !uiJson.Contains("fixture-nano") && !uiJson.Contains("fixture-router")
+                && ReadBool(ui, "openRouterApiKeyBound", false) && ReadBool(ui, "nanoGptApiKeyBound", false));
+            ReadDictionary(settings, "globalKeyBindings").Remove("openRouterApiKey");
             NormalizeLlmProviderSettings(settings);
-            check("clear_isolated_no_fallback", LlmApiKey(settings) == "" && !LlmProviderConfigured(settings)
-                && ReadString(settings, "nanoGptApiKey", "") == "fixture-nano");
+            check("unbound_slot_has_no_fallback", LlmApiKey(settings) == "" && !LlmProviderConfigured(settings)
+                && SettingsService.ProviderSecret(settings, "nanoGptApiKey", PortraitsService.NanoGptChatCompletionsUrl) == "fixture-nano");
             var custom = new Dictionary<string, object> { ["apiUrl"] = "https://custom.invalid/v1/chat/completions", ["apiKey"] = "fixture-custom", ["dialogueModel"] = "custom-model" };
             NormalizeLlmProviderSettings(custom);
-            check("custom_migration", LlmApiUrl(custom).StartsWith("https://custom.invalid/") && LlmApiKey(custom) == "fixture-custom"
-                && ReadString(custom, "nanoGptApiKey", "") == "" && ReadString(custom, "openRouterApiKey", "") == "");
+            check("custom_migration", LlmApiUrl(custom).StartsWith("https://custom.invalid/") && LlmApiKey(custom) == ""
+                && !custom.ContainsKey("nanoGptApiKey") && !custom.ContainsKey("openRouterApiKey"));
             check("host_boundary", IsOpenRouterApiUrl(OpenRouterChatUrl) && !IsOpenRouterApiUrl("https://openrouter.ai.attacker.invalid/api/v1")
                 && !IsOpenRouterApiUrl("http://openrouter.ai/api/v1") && NormalizeLlmProvider("OpenRouter") == OpenRouterProvider);
             var payload = new Dictionary<string, object> { ["maxTokens"] = 3600,

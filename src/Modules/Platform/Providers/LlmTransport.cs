@@ -55,15 +55,11 @@ namespace ReignServer
             if (codexSubscription) apiUrl = "codex-app-server://local";
             else if (!string.IsNullOrWhiteSpace(apiUrl) && !IsDispatchableProviderUrl(apiUrl))
                 return TestDict("ok", false, "error", ProviderUrlInvalidError, "errorCode", "provider_url_invalid", "providerCallCount", 0);
-            else if (!string.IsNullOrWhiteSpace(apiUrl) && StoredKeyForeignDestination(settings, payload, apiUrl))
-                return TestDict("ok", false, "error", "The saved API key is only sent to the endpoint configured in API Settings, and this request "
-                    + "named a different one. Nothing was sent. Use the configured endpoint, or include an API key for this request.",
-                    "errorCode", "stored_key_origin_mismatch", "providerCallCount", 0);
             string apiKey = ResolveLlmRequestApiKey(settings, payload, out bool usesGlobalBinding, apiUrl);
             if (usesGlobalBinding && string.IsNullOrEmpty(apiKey))
                 return TestDict("ok", false, "error", SettingsService.GlobalKeyUnavailableError, "errorCode", "global_key_unavailable", "providerCallCount", 0);
             if (!codexSubscription && IsNamedLlmApiProvider(settings) && string.IsNullOrWhiteSpace(apiKey))
-                return TestDict("ok", false, "error", "Configure the selected provider's API key in API Settings.",
+                return TestDict("ok", false, "error", "No key for the selected provider. Add one in DwemerDistro Global API Keys.",
                     "errorCode", "api_key_missing", "providerCallCount", 0);
             string requestType = ReadString(payload, "requestType", "dialogue");
             string model = ReadString(payload, "model", ActionPipelineService.ModelForRequest(settings, requestType));

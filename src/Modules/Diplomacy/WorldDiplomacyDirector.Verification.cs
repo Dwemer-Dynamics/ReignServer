@@ -62,7 +62,7 @@ namespace ReignServer
             add("opposed_family_baseline", Math.Abs(peacefulExpansion - DirectorOpposedBaseline) < 0.00001d, peacefulExpansion.ToString("0.0000"));
             add("auth_error_is_safe_for_game_ui",
                 DiplomacyErrorForDisplay("{\"error\":{\"message\":\"Invalid Authentication\",\"code\":\"missing_api_key\",\"status\":401}}")
-                    == "The main LLM API key is missing or rejected. Open the Reign Control Center, save the key under Server Diagnostics, then run Test LLM Key.",
+                    == "The main LLM API key is missing or rejected. Add the key in DwemerDistro Global API Keys, then run Test LLM Key in the Reign Control Center.",
                 "provider JSON is replaced with an actionable local diagnostic");
             add("provider_gateway_error_is_retryable",
                 LlmProviderService.IsTransientLlmFailure("{\"error\":{\"message\":\"Invalid request parameters. Please check your input and try again.\",\"type\":\"invalid_request_error\",\"code\":\"provider_error\"}}"),

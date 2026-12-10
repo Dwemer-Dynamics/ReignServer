@@ -139,7 +139,7 @@ namespace ReignServer
             {
                 var vaultSettings = new Dictionary<string, object>(
                     settings ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
-                SanitizeBoundKeySlots(vaultSettings);
+                DropLocalProviderKeys(vaultSettings);
                 Dictionary<string, object> protectedState = new Dictionary<string, object>
                 {
                     ["formatVersion"] = 2,
@@ -215,9 +215,6 @@ namespace ReignServer
                 {
                     foreach (KeyValuePair<string, object> pair in savedSettings)
                     {
-                        // A slot bound to a global key never takes a value back from an older vault, except a Reign-only key
-                        // the vault recorded beside that same binding.
-                        if (GlobalKeyBinding(settings, pair.Key) != null && !VaultHoldsReignOnlyKey(savedSettings, settings, pair.Key)) continue;
                         settings[pair.Key] = pair.Value;
                         restoredSettingCount++;
                         if (SensitiveSettingsKeys().Contains(pair.Key)
@@ -236,11 +233,6 @@ namespace ReignServer
                         continue;
                     }
 
-                    if (GlobalKeyBinding(settings, key) != null && !VaultHoldsReignOnlyKey(savedSettings, settings, key))
-                    {
-                        continue;
-                    }
-
                     string recoveredValue = ReadString(savedSettings, key, "");
                     if (string.IsNullOrWhiteSpace(recoveredValue))
                     {
@@ -253,20 +245,6 @@ namespace ReignServer
                 }
             }
             return recovered;
-        }
-
-        // True when the vault's value for a bound slot is a Reign-only key: the vault was written after the one-time shadow
-        // cleanup (it carries the marker) and recorded the same binding for that slot. A value saved before the slot was
-        // bound, or by an earlier version, is never restored into it.
-        private static bool VaultHoldsReignOnlyKey(Dictionary<string, object> savedSettings, Dictionary<string, object> settings, string slot)
-        {
-            if (!ReadBool(ReadDictionary(savedSettings, "globalKeyMigrations"), BoundShadowCleanupMarker, false))
-            {
-                return false;
-            }
-
-            string vaultKeyId = BoundKeyId(savedSettings, slot);
-            return vaultKeyId.Length > 0 && vaultKeyId == BoundKeyId(settings, slot);
         }
 
         private static bool RunManagedSettingsVaultLayoutSelfTest(string root)
@@ -325,37 +303,32 @@ namespace ReignServer
             string path = Path.Combine(root, "settings-secrets.dpapi");
             try
             {
+                // Provider keys come only from Global API Keys: one written here must never reach the vault.
                 Dictionary<string, object> original = new Dictionary<string, object>
                 {
-                    ["apiKey"] = "diagnostic-main-secret",
-                    ["portraitNanoGptApiKey"] = "diagnostic-image-secret",
-                    ["portraitAtlasApiKey"] = "",
-                    ["qdrantApiKey"] = "",
+                    ["apiKey"] = "diagnostic-provider-secret",
+                    ["qdrantApiKey"] = "diagnostic-qdrant-secret",
                     ["dialogueModel"] = "diagnostic-model"
                 };
                 WriteSettingsSecretsVault(path, original);
 
                 Dictionary<string, object> restored = new Dictionary<string, object>
                 {
-                    ["apiKey"] = "",
-                    ["portraitNanoGptApiKey"] = "",
-                    ["portraitAtlasApiKey"] = "",
                     ["qdrantApiKey"] = "",
                     ["dialogueModel"] = "default-model"
                 };
                 int restoredSettingCount;
                 List<string> recovered = RecoverSettingsSecretsFromVault(
                     path, restored, true, out restoredSettingCount);
-                bool roundTrip = recovered.Count == 2
-                    && ReadString(restored, "apiKey", "") == "diagnostic-main-secret"
-                    && ReadString(restored, "portraitNanoGptApiKey", "") == "diagnostic-image-secret"
+                bool roundTrip = recovered.Count == 1
+                    && ReadString(restored, "qdrantApiKey", "") == "diagnostic-qdrant-secret"
+                    && !restored.ContainsKey("apiKey")
                     && ReadString(restored, "dialogueModel", "") == "diagnostic-model";
 
                 Dictionary<string, object> accidentalEmptySnapshot =
                     new Dictionary<string, object>(restored, StringComparer.OrdinalIgnoreCase)
                     {
-                        ["apiKey"] = "",
-                        ["portraitNanoGptApiKey"] = ""
+                        ["qdrantApiKey"] = ""
                     };
                 bool emptyOverwriteBlocked = !CanSafelyPersistSettingsSecretVault(
                     path,
@@ -368,15 +341,13 @@ namespace ReignServer
 
                 Dictionary<string, object> afterBlockedOverwrite = new Dictionary<string, object>
                 {
-                    ["apiKey"] = "",
-                    ["portraitNanoGptApiKey"] = ""
+                    ["qdrantApiKey"] = ""
                 };
                 int afterBlockedSettingCount;
                 List<string> afterBlockedRecovered = RecoverSettingsSecretsFromVault(
                     path, afterBlockedOverwrite, true, out afterBlockedSettingCount);
-                bool protectedFromAccidentalClear = afterBlockedRecovered.Count == 2
-                    && ReadString(afterBlockedOverwrite, "apiKey", "") == "diagnostic-main-secret"
-                    && ReadString(afterBlockedOverwrite, "portraitNanoGptApiKey", "") == "diagnostic-image-secret";
+                bool protectedFromAccidentalClear = afterBlockedRecovered.Count == 1
+                    && ReadString(afterBlockedOverwrite, "qdrantApiKey", "") == "diagnostic-qdrant-secret";
 
                 bool explicitClearAllowed = CanSafelyPersistSettingsSecretVault(
                     path,
@@ -385,16 +356,14 @@ namespace ReignServer
                 WriteSettingsSecretsVault(path, accidentalEmptySnapshot);
                 Dictionary<string, object> afterClear = new Dictionary<string, object>
                 {
-                    ["apiKey"] = "",
-                    ["portraitNanoGptApiKey"] = "",
+                    ["qdrantApiKey"] = "",
                     ["dialogueModel"] = "default-model"
                 };
                 int afterClearSettingCount;
                 List<string> afterClearRecovered = RecoverSettingsSecretsFromVault(
                     path, afterClear, true, out afterClearSettingCount);
                 bool cleared = afterClearRecovered.Count == 0
-                    && string.IsNullOrWhiteSpace(ReadString(afterClear, "apiKey", ""))
-                    && string.IsNullOrWhiteSpace(ReadString(afterClear, "portraitNanoGptApiKey", ""))
+                    && string.IsNullOrWhiteSpace(ReadString(afterClear, "qdrantApiKey", ""))
                     && ReadString(afterClear, "dialogueModel", "") == "diagnostic-model";
                 bool deploymentPathsRecognized = RunManagedSettingsVaultLayoutSelfTest(root);
                 bool privateModes = File.GetUnixFileMode(path) == VaultPrivateFileMode
