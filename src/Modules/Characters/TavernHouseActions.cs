@@ -109,17 +109,77 @@ namespace ReignServer
             if (prepared == null)
             {
                 state.Remove("structuredVisitOffer"); // Consumed once; exact operation replay uses the preparation above.
-                var quote = TavernHouseVisitAction.Quote(accepted, scope);
-                prepared = TestDict("schema", "reign-tavern-prepared-visit-v1", "agreementId", accepted.Id, "termsHash", hash,
-                    "preparationId", TavernHouseVisitAction.Hash(new[] { accepted.Id, hash, scope.CampaignId, scope.TimelineId, scope.SessionId }),
-                    "fingerprint", TavernHouseVisitAction.Fingerprint(accepted), "quote", TavernVisitQuoteData(quote), "madamId", scope.MadamId);
+                prepared = CreateTavernVisitPreparation(accepted, scope, developer: false);
                 preparations.Add(prepared); state["preparedVisits"] = preparations;
             }
             response["preparedVisit"] = prepared;
         }
 
-        private static Dictionary<string, object> ValidateTavernPreparedReceipt(Dictionary<string, object> state, Dictionary<string, object> incoming)
+        private static Dictionary<string, object> CreateTavernVisitPreparation(ActionAgreement agreement,
+            TavernHouseActionContext scope, bool developer)
         {
+            string hash = agreement.TermsHash();
+            var quote = TavernHouseVisitAction.Quote(agreement, scope, allowDeveloper: developer);
+            var prepared = TestDict("schema", "reign-tavern-prepared-visit-v1", "agreementId", agreement.Id, "termsHash", hash,
+                "preparationId", TavernHouseVisitAction.Hash(new[] { agreement.Id, hash, scope.CampaignId, scope.TimelineId, scope.SessionId }),
+                "fingerprint", TavernHouseVisitAction.Fingerprint(agreement), "quote", TavernVisitQuoteData(quote), "madamId", scope.MadamId);
+            if (developer) prepared["developer"] = true;
+            return prepared;
+        }
+
+        internal static Dictionary<string, object> TavernHousePrepareDeveloperVisit(Dictionary<string, object> payload)
+        {
+            try
+            {
+                string campaign = ReadString(payload, "campaignId", "");
+                if (!CampaignFileService.HasRealCampaignStorage(campaign))
+                    return TavernHouseError("A live campaign is required for Dev Mode.");
+                string path = TavernHouseSessionPath(payload);
+                lock (TavernHouseLocks.GetOrAdd(path, _ => new object()))
+                {
+                    var state = ReadTavernHouseSession(path) ?? NewTavernHouseSession(payload);
+                    ValidateTavernHouseScope(state, payload);
+                    var submitted = ReadDictionary(payload, "agreement");
+                    var agreement = submitted == null ? null : Json.Deserialize<ActionAgreement>(Json.Serialize(submitted));
+                    var prepared = PrepareTavernDeveloperAgreement(state, agreement);
+                    SaveTavernHouseSession(path, state);
+                    return TestDict("ok", true, "preparedVisit", prepared, "providerCalls", 0);
+                }
+            }
+            catch (Exception ex) { return TavernHouseError(ex.Message); }
+        }
+
+        private static Dictionary<string, object> PrepareTavernDeveloperAgreement(Dictionary<string, object> state, ActionAgreement agreement)
+        {
+            if (ReadString(state, "status", "") != "negotiating" || ReadDictionary(state, "pendingDialogue")?.Count > 0
+                || agreement?.Origin != ActionOrigin.Developer
+                || agreement.State != AgreementState.Accepted || string.IsNullOrWhiteSpace(agreement.Id)
+                || agreement.ProposerId != agreement.PlayerId || !TavernHouseVisitAction.Contains(agreement)
+                || !string.IsNullOrEmpty(agreement.PlayerAcceptedHash) || !string.IsNullOrEmpty(agreement.NpcAcceptedHash))
+                throw new System.IO.InvalidDataException("An exact developer booking in an active negotiation is required.");
+            var scope = TavernVisitContext(state);
+            var errors = TavernHouseVisitAction.Validate(agreement, scope, allowDeveloper: true);
+            if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
+
+            var preparations = ReadDictionaryList(state, "preparedVisits");
+            var prior = preparations.SingleOrDefault(p => ReadString(p, "agreementId", "") == agreement.Id);
+            if (prior != null && ReadBool(prior, "developer", false) && ReadString(prior, "termsHash", "") == agreement.TermsHash())
+                return prior;
+            if (preparations.Count > 0)
+                throw new System.IO.InvalidDataException("A visit is already prepared. Retry that exact booking before changing the terms.");
+            var prepared = CreateTavernVisitPreparation(agreement, scope, developer: true);
+            preparations.Add(prepared);
+            state["preparedVisits"] = preparations;
+            return prepared;
+        }
+
+        private static Dictionary<string, object> ValidateTavernPreparedReceipt(Dictionary<string, object> state, Dictionary<string, object> incoming)
+            => ValidateTavernPreparedReceipt(state, incoming, out _);
+
+        private static Dictionary<string, object> ValidateTavernPreparedReceipt(Dictionary<string, object> state,
+            Dictionary<string, object> incoming, out bool developer)
+        {
+            developer = false;
             string hash = ReadString(incoming, "actionTermsHash", "");
             if (hash.Length == 0)
             {
@@ -134,6 +194,7 @@ namespace ReignServer
                 || ReadString(prepared, "madamId", "") != ReadString(incoming, "payeeHeroId", "")
                 || ReadString(incoming, "paymentState", "") != "paid")
                 throw new InvalidOperationException("The saved native payment does not match the prepared visit. Payment recovery is required.");
+            developer = ReadBool(prepared, "developer", false);
             return ReadDictionary(prepared, "quote");
         }
     }

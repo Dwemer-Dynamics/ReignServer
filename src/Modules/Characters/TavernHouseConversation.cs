@@ -174,12 +174,10 @@ namespace ReignServer
                     chat["visibility"] = "private"; chat["isPrivate"] = true;
                     chat["sceneContext"] = "Private conversation in the tavern house at " + ReadString(state, "townName", "")
                         + ". Only the listed attendees and player can hear it. Other workers shown in cards are absent and cannot hear or act. All present characters are adults. "
-                        + (visiting ? "Native payment and participant agreement are already complete. Speak only as your own character; respect each person's choices. This visit does not recruit anyone. Permanent recruitment requires your own explicit current agreement to join the player's clan as a companion, stating your numeric denar price or expressly free of charge, then the player's confirmation and native transfer."
+                        + (visiting ? TavernHouseVisitDialogueBrief(ReadDictionary(state, "receipt"))
                             : PromptService.LoadPromptTemplate("tavern_house_negotiation_role.txt") + "\nAvailable native roster (identity and pricing choices only, not present witnesses): "
                                  + Json.Serialize(roster.Select(x => new { heroId = CampaignFileService.CharacterIdFrom(x), name = ReadString(x, "name", ""), isMadam = ReadBool(x, "isMadam", false) })));
                     if (!visiting && DialogueService.UsesStructuredActions(chat)) state["visitActionProtocolVersion"] = 1;
-                    if (visiting) chat["sceneContext"] = ReadString(chat, "sceneContext", "")
-                        + "\nCONFIRMED NATIVE VISIT RECEIPT (facts only): " + Json.Serialize(ReadDictionary(state, "receipt"));
                     using var tavernActionScope = new TavernActionScopeLease(visiting ? null : TavernVisitContext(state));
                     ApplyTavernHouseOpening(state, chat);
                     if (planOnly) return DialogueService.GroupConversationFloorApi(chat);
@@ -314,6 +312,15 @@ namespace ReignServer
             return new Dictionary<string, object> { ["ok"] = true, ["reply"] = ReadString(row, "text", ""), ["mode"] = "party_chat",
                 ["campaignId"] = ReadString(state, "campaignId", ""), ["heroStringId"] = ReadString(pending, "speakerId", ""),
                 ["recoveredDialogue"] = true, ["conversationExchange"] = exchange };
+        }
+
+        private static string TavernHouseVisitDialogueBrief(Dictionary<string, object> receipt)
+        {
+            const string present = "Speak only as your own character; respect each person's choices. This visit does not recruit anyone. "
+                + "Permanent recruitment requires your own explicit current agreement to join the player's clan as a companion, stating your numeric denar price or expressly free of charge, then the player's confirmation and native transfer.";
+            if (ReadBool(receipt, "developer", false)) return "The private visit is underway. " + present;
+            return "Native payment and participant agreement are already complete. " + present
+                + "\nCONFIRMED NATIVE VISIT RECEIPT (facts only): " + Json.Serialize(receipt);
         }
 
         internal static bool ApplyTavernHouseOpening(Dictionary<string, object> state, Dictionary<string, object> chat)
@@ -487,7 +494,7 @@ namespace ReignServer
                     if (ReadString(state, "status", "") == "closed") return TavernHouseError("This visit has ended and cannot be resumed.", "closed");
                     var incoming = ReadDictionary(payload, "receipt") ?? payload;
                     var existing = ReadDictionary(state, "receipt");
-                    var quote = ValidateTavernPreparedReceipt(state, incoming) ?? ReadDictionary(state, "quote");
+                    var quote = ValidateTavernPreparedReceipt(state, incoming, out bool developer) ?? ReadDictionary(state, "quote");
                     if (existing != null && existing.Count > 0)
                     {
                         if (!TavernHouseReceiptMatches(existing, incoming)) return TavernHouseError("The native payment receipt conflicts with the stored visit.", "receipt_conflict");
@@ -508,7 +515,8 @@ namespace ReignServer
                         ["participantHeroIds"] = ids, ["paidGold"] = ReadInt(incoming, "paidGold", 0), ["startedDay"] = day, ["nativePaymentConfirmed"] = true };
                     foreach (string key in new[] { "actionTermsHash", "preparationId", "payeeHeroId", "paymentState" })
                         if (incoming.TryGetValue(key, out var value)) receipt[key] = value;
-                    // Reputation persists first with its own idempotent receipt. A process stop before the session write is safely replayed.
+                    if (developer) receipt["developer"] = true;
+                    // Native confirmation records the completed visit for either origin.
                     using (var connection = ReignDatabase.OpenCampaignConnection(ReadString(state, "campaignId", "")))
                     {
                         SynchronizeTavernHouseIdentities(connection, state);

@@ -64,12 +64,14 @@ namespace Reign.Core.Contracts.Actions
             if (result.Sum(p => (long)p.Gold) > int.MaxValue) throw new ArgumentException("The visit total is too large.");
             return result;
         }
-        public static List<string> Validate(ActionAgreement a, TavernHouseActionContext? scope = null)
+        public static List<string> Validate(ActionAgreement a, TavernHouseActionContext? scope = null, bool allowDeveloper = false)
         {
             var errors = new List<string>();
             if (!Contains(a)) return errors;
-            if (a.Clauses.Count != 1 || a.AdvancePayment || a.Origin != ActionOrigin.Conversation)
-                errors.Add("A Tavern House booking is one standalone conversation action, including its entire payment.");
+            bool allowedOrigin = a.Origin == ActionOrigin.Conversation
+                || allowDeveloper && a.Origin == ActionOrigin.Developer;
+            if (a.Clauses.Count != 1 || a.AdvancePayment || !allowedOrigin)
+                errors.Add("A Tavern House booking is one standalone action, including its entire payment.");
             var c = a.Clauses.First(x => x.ActionId == Id);
             if (c.ActorId != a.PlayerId || c.RecipientId != a.NpcId) errors.Add("The player pays the current madam for this visit.");
             if (c.Timing != TermTiming.Immediate || c.DueDay != 0 || c.DurationDays != 0 || c.Installments != 1
@@ -100,9 +102,9 @@ namespace Reign.Core.Contracts.Actions
                 Arg(c, "townId"), Arg(c, "sessionId"), Arg(c, "rosterHash"), Arg(c, "totalGold") }
                 .Concat(Charges(c).OrderBy(p => p.HeroId, StringComparer.Ordinal).SelectMany(p => new[] { p.HeroId, p.Gold.ToString(CultureInfo.InvariantCulture) })));
         }
-        public static TavernHouseVisitQuote Quote(ActionAgreement a, TavernHouseActionContext scope)
+        public static TavernHouseVisitQuote Quote(ActionAgreement a, TavernHouseActionContext scope, bool allowDeveloper = false)
         {
-            var errors = Validate(a, scope); if (errors.Count > 0) throw new ArgumentException(string.Join(" ", errors));
+            var errors = Validate(a, scope, allowDeveloper); if (errors.Count > 0) throw new ArgumentException(string.Join(" ", errors));
             var charges = Charges(a.Clauses.Single());
             foreach (var charge in charges) charge.DisplayName = scope.Roster.Single(p => p.HeroId == charge.HeroId).Name;
             return new TavernHouseVisitQuote { AgreementId = a.Id, QuoteRevision = a.Revision, CampaignId = scope.CampaignId,
