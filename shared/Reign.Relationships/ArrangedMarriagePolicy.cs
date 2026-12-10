@@ -15,6 +15,34 @@ namespace Reign.Relationships
         public const int RefusalRelation = -10;
         public const int PlayerRefusalRelation = -5;
         public const double PlayerReplyDays = 30d;
+        public const double PlayerOfferPairCooldownDays = 28d;
+
+        public static double PlayerOfferWeeklyCeiling(double renown)
+        {
+            if (renown <= 350d) return 0.20d + 0.15d * Math.Max(0d, renown) / 350d;
+            if (renown <= 900d) return 0.35d + 0.15d * (renown - 350d) / 550d;
+            if (renown <= 2350d) return 0.50d + 0.15d * (renown - 900d) / 1450d;
+            return 0.65d + 0.10d * Math.Min(3800d, renown - 2350d) / 3800d;
+        }
+
+        public static double PlayerOfferRenownRatio(double playerRenown, double senderRenown)
+            => Math.Max(150d, senderRenown) / Math.Max(150d, playerRenown);
+
+        public static int PlayerOfferSenderBand(double ratio)
+        {
+            if (ratio < 0.5d) return 0;
+            if (ratio <= 1.5d) return 1;
+            return ratio < 8d ? 2 : 3;
+        }
+
+        public static double PlayerOfferSenderWeight(double ratio)
+        {
+            if (ratio < 0.5d) return 0.6d;
+            if (ratio <= 1.5d) return 1d;
+            if (ratio >= 8d) return 0.1d;
+            if (ratio <= 3d) return 1d - (2d / 3d) * Math.Log(ratio / 1.5d) / Math.Log(2d);
+            return 1d / 3d - (1d / 3d - 0.1d) * Math.Log(ratio / 3d) / Math.Log(8d / 3d);
+        }
         public const double WeddingNoticeDays = 7d;
         public const double WeddingWindowDays = 1d;
 
