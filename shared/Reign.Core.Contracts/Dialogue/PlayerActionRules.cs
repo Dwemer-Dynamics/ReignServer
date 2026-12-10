@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ReignBeta.Shared.Dialogue
+namespace Reign.Shared.Dialogue
 {
     public sealed class PlayerTransferIntent
     {

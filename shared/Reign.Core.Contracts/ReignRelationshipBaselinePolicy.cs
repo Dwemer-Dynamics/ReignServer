@@ -1,4 +1,4 @@
-namespace ReignBeta.Shared
+namespace Reign.Shared
 {
     public static class ReignRelationshipBaselinePolicy
     {

@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -227,7 +227,7 @@ namespace ReignBetaServer
             bool approachOpening = ReadBool(payload, "approachOpening", false)
                 || string.Equals(ReadString(payload, "turnType", ""), "npc_approach_opening", StringComparison.OrdinalIgnoreCase);
             bool tavernInvitation = string.Equals(ReadString(payload, "socialOpeningKind", ""),
-                ReignBeta.Shared.Characters.TavernHouseRules.SocialInvitationOpening, StringComparison.Ordinal);
+                Reign.Shared.Characters.TavernHouseRules.SocialInvitationOpening, StringComparison.Ordinal);
             if (tavernInvitation && (!approachOpening || partyChatRequest
                 || !string.Equals(auditMode, "social_event", StringComparison.OrdinalIgnoreCase)
                 || !ReadStringList(payload, "activeHeroIds").Contains(heroId, StringComparer.OrdinalIgnoreCase)

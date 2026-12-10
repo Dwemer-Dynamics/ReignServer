@@ -21,8 +21,9 @@ try {
         $name = "before-$id"
         $dir = Join-Path $root $name
         New-Item -ItemType Directory -Path (Join-Path $dir 'bin\Win64_Shipping_Client') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $dir 'SubModule.xml') -Value '<Id value="ReignBeta" />'
-        Set-Content -LiteralPath (Join-Path $dir 'bin\Win64_Shipping_Client\ReignBeta.dll') -Value 'test'
+        $moduleId = if ($id -eq $ids[0]) { 'ReignBeta' } else { 'Reign' }
+        Set-Content -LiteralPath (Join-Path $dir 'SubModule.xml') -Value "<Id value=`"$moduleId`" />"
+        Set-Content -LiteralPath (Join-Path $dir "bin\Win64_Shipping_Client\$moduleId.dll") -Value 'test'
         Write-ReignStorageMarker -Root $root -Kind before -DeploymentId $id
         Start-Sleep -Milliseconds 25
     }
@@ -58,7 +59,7 @@ try {
     Assert (Test-Path -LiteralPath $recent) 'Recent stage was deleted.'
 
     $activationRoot = Join-Path $root 'activation'
-    $module = Join-Path $activationRoot 'ReignBeta'
+    $module = Join-Path $activationRoot 'Reign'
     $arena = Join-Path $activationRoot 'ArenaOverhaul'
     $candidate = Join-Path $activationRoot 'stage-activation-00000009'
     $backup = Join-Path $activationRoot 'before-activation-00000009'
@@ -88,6 +89,39 @@ try {
     Assert ($result -is [pscustomobject]) 'Verifier output polluted activation result.'
     Assert $result.ModuleMoved 'Successful activation did not record its rollback backup.'
     Assert (Test-Path -LiteralPath (Join-Path $backup 'old.txt')) 'Successful activation lost the previous client.'
+
+    $renameRoot = Join-Path $root 'rename'
+    $legacyModule = Join-Path $renameRoot 'ReignBeta'
+    $module = Join-Path $renameRoot 'Reign'
+    $backup = Join-Path $renameRoot 'before-rename-00000011'
+    $arena = Join-Path $renameRoot 'ArenaOverhaul'
+    $arenaBackup = Join-Path $renameRoot 'arena-overhaul-before-rename-00000011'
+    New-Item -ItemType Directory -Path $legacyModule -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $legacyModule 'old.txt') -Value 'legacy client'
+    foreach ($reject in @($true, $false)) {
+        $id = if ($reject) { 'rename-00000011' } else { 'rename-00000012' }
+        $candidate = Join-Path $renameRoot "stage-$id"
+        New-Item -ItemType Directory -Path $candidate | Out-Null
+        $failed = $false
+        try {
+            $result = Invoke-ReignClientActivation -Module $module -Stage $candidate -Backup $backup -LegacyArena $arena -LegacyArenaBackup $arenaBackup -DeploymentRoot $renameRoot -DeploymentId $id -PreviousModule $legacyModule -Verify {
+                if (Test-Path -LiteralPath $legacyModule) { throw 'Both module IDs are in the launcher scan path.' }
+                if ($reject) { throw 'legacy migration verification failed' }
+            }
+        } catch {
+            if (-not $reject -or $_.Exception.Message -ne 'legacy migration verification failed') { throw }
+            $failed = $true
+        }
+        if ($reject) {
+            Assert $failed 'The legacy rollback fixture did not verify the expected failure.'
+            Assert (Test-Path -LiteralPath (Join-Path $legacyModule 'old.txt')) 'Legacy installation was not restored.'
+            Assert (-not (Test-Path -LiteralPath $module)) 'Failed rename kept a new active module.'
+        } else {
+            Assert $result.ModuleMoved 'Legacy client was not recorded in activation.'
+            Assert (Test-Path -LiteralPath $module) 'Renamed module did not activate.'
+            Assert (Test-Path -LiteralPath (Join-Path $backup 'old.txt')) 'Legacy rollback is missing.'
+        }
+    }
     Write-Output 'Client deployment storage tests passed.'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force

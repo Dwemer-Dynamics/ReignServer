@@ -1,4 +1,4 @@
-global using static ReignBetaServer.ServerCore;
+global using static ReignServer.ServerCore;
 
 using System;
 using System.Collections;
@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Shared stateless helpers. Available to every type in the assembly through
     // the global using static above, so call sites stay unqualified.

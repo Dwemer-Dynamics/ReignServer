@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using EconomyOptions = Reign.Core.Contracts.Economy.WarEconomyOptions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {
@@ -157,7 +157,7 @@ namespace ReignBetaServer
             CampaignFileService.WriteJsonObject(Path.Combine(VerificationService.VerificationDir, "war-economy-full-options-fixture.json"), TestDict(
                 "markup", ReignXpOptionsHtml(), "script", ReignXpOptionsScript(),
                 "diagnosticsMarkup", NpcLivesDiagnosticsHtml(), "diagnosticsScript", CharactersService.NpcStoryEditorScript(),
-                "definitions", ReignBeta.Shared.Characters.NpcStoryCatalog.All));
+                "definitions", Reign.Shared.Characters.NpcStoryCatalog.All));
             return rows;
         }
     }

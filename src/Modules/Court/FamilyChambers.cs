@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using AIPortraits;
 using ReignPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CourtService
     {

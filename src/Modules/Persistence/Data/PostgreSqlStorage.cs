@@ -15,7 +15,7 @@ using System.Threading;
 using Npgsql;
 using Reign.Core.Contracts.Platform;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal sealed class ReignPostgreSqlOptions
     {
@@ -346,7 +346,7 @@ WHERE campaign_id>@after ORDER BY campaign_id LIMIT 1;", connection);
                     if (installed != null && installed != DBNull.Value)
                         ValidateDatabaseSchemaVersion(Convert.ToInt32(installed, CultureInfo.InvariantCulture));
                 }
-                command.CommandText = ReadEmbeddedSql("ReignBetaServer.PostgreSql.reign_meta.sql");
+                command.CommandText = ReadEmbeddedSql("ReignServer.PostgreSql.reign_meta.sql");
                 command.ExecuteNonQuery();
                 command.CommandText = "SELECT version FROM reign_meta.storage_version WHERE component='reign_postgresql';";
                 int version = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);

@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AIPortraits;
-using ReignBeta.Shared.Characters;
+using Reign.Shared.Characters;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {

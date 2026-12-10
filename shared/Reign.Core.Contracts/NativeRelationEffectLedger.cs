@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared
+namespace Reign.Shared
 {
     public sealed class NativeRelationEffectReceipt
     {

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Reign.Core.Contracts.ClanAccords;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DiplomacyService
     {

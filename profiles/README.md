@@ -24,8 +24,8 @@ Foundation generation accepts `--naval-data` and runs before database housekeepi
 The whole-roster regression and character/narrative suites must pass before deployment.
 
 The new family identities, home IDs and individual life seeds are authored in
-the paired client checkout's `ReignBeta/ModuleData/reign_nord_households.json` and
-`ReignBeta/tools/CourtNobles/nord-households-authored.json`. Native DLC XML owns
+the paired client checkout's `Reign/ModuleData/reign_nord_households.json` and
+`Reign/tools/CourtNobles/nord-households-authored.json`. Native DLC XML owns
 their culture, body-property ranges, skill and equipment template identities.
 The Nord extension targets a completely new campaign; it does not backfill
 older saves.
@@ -39,7 +39,7 @@ campaign storage for this operation. Foundation generation does not establish
 finished narratives, native appearance, dialogue quality or save acceptance.
 
 The reproducible local composer is
-`ReignBeta/tools/CourtNobles/author_nord_profiles.py` in the sibling private
+`Reign/tools/CourtNobles/author_nord_profiles.py` in the sibling private
 checkout. Run it with `--foundations <foundation-json>`, `--baseline <exact-prior-catalog-folder>`
 and `--evidence <task-owned-evidence-folder>`. By default it writes review output
 and a preservation/compatibility audit only. `--install` appends the reviewed 78

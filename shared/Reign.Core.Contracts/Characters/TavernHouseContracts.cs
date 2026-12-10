@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     public sealed class TavernHouseCastCatalog
     {

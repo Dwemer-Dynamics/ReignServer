@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -18,7 +18,7 @@ namespace ReignBetaServer
                     ["id"] = id, ["passed"] = passed, ["message"] = message
                 });
             Type fixtures = typeof(Program).Assembly.GetType(
-                "ReignBetaServer.FinalConversationGauntletFixtures",
+                "ReignServer.FinalConversationGauntletFixtures",
                 false);
             MethodInfo materialize = fixtures?.GetMethod(
                 "Materialize",

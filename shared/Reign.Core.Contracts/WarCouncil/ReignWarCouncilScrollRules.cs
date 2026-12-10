@@ -1,6 +1,6 @@
 using System;
 
-namespace ReignBeta.Shared.WarCouncil
+namespace Reign.Shared.WarCouncil
 {
     /// <summary>
     /// Deterministic row-boundary rules shared by the native War Council roster

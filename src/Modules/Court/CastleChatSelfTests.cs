@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using ReignBeta.CastleChat;
+using Reign.Client.CastleChat;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class CastleChatSelfTests
     {

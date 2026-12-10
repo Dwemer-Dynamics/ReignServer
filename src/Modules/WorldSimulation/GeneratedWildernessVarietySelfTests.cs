@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {
@@ -221,7 +221,7 @@ namespace ReignBetaServer
             });
             Check("client_saved_history_and_failed_generation_contract", () =>
             {
-                string client = Path.Combine(VerificationService.FindVerificationSourceRoot(), "ReignBeta");
+                string client = Path.Combine(VerificationService.FindVerificationSourceRoot(), "Reign");
                 // Located by type name (absence and save-id uniqueness are scoped to the owning type) or across all
                 // client source (presence-only markers), never by file path.
                 string behaviorScoped = VerificationSourceLocator.ReadClientTypeSourceText(client, "ReignSocialEventsCampaignBehavior");

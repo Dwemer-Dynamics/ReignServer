@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

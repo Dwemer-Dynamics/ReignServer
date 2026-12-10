@@ -1,6 +1,6 @@
 using System;
 
-namespace ReignBeta.Shared
+namespace Reign.Shared
 {
     /// <summary>A bounded native gossip watch; accessed only on the campaign thread.</summary>
     public sealed class PersonalGossipWakeState

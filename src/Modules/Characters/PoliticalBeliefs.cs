@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Reign.Core.Contracts.Government;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {

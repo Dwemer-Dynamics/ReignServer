@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Reign.Core.Contracts.Actions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

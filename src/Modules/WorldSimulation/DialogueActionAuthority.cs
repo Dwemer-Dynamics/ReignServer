@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {
@@ -14,7 +14,7 @@ namespace ReignBetaServer
             if (!ActionPipelineService.IsDialogueActionSource(ReadString(record, "source", ""))) return;
             if ((command == "transfer_gold" || command == "transfer_item")
                 && ReadString(record, "actorHeroStringId", "") == ReadString(payload, "playerHeroStringId", "")
-                && ReignBeta.Shared.Dialogue.PlayerActionRules.IsNonActionContext(ReadFirstString(payload, "playerText", "text", "message")))
+                && Reign.Shared.Dialogue.PlayerActionRules.IsNonActionContext(ReadFirstString(payload, "playerText", "text", "message")))
             { errors.Add("A quoted example or hypothetical does not authorize a player asset transfer."); return; }
             if (DialogueService.BindPlayerTransferAuthority(record, terms, payload, command, errors)) return;
             Dictionary<string, object> hero = ReadDictionary(payload, "hero") ?? new Dictionary<string, object>();

@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>
     /// Durable control-plane state for the campaign social-balance loop.

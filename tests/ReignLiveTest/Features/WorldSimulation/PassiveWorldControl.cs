@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
-using ReignBeta.Shared.Characters;
+using Reign.Shared.Characters;
 
 namespace ReignLiveTest
 {

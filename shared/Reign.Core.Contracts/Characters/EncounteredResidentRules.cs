@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     /// <summary>Provider-free resident identity rules shared by the native adapter and acceptance harness.</summary>
     public static class EncounteredResidentRules

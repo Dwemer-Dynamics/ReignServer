@@ -7,7 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

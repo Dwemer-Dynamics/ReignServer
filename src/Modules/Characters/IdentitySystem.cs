@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {
@@ -794,7 +794,7 @@ namespace ReignBetaServer
                 0.80d, baseChance * tierMultiplier);
             bool residentLocalAuthority = IsResidentLocalAuthority(observer, subjectId);
             if (residentLocalAuthority)
-                probability = ReignBeta.Shared.Characters.EncounteredResidentRules.LocalAuthorityRecognitionProbability;
+                probability = Reign.Shared.Characters.EncounteredResidentRules.LocalAuthorityRecognitionProbability;
             double roll = StableIdentityRecognitionRoll(
                 campaignId, observerId, subjectId, encounterId);
             bool recognized = roll < probability;

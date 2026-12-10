@@ -10,7 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Derived, process-local state. Campaign files remain the sole authority.
     // Callers hold Program.FileLock while reading or invalidating an entry.

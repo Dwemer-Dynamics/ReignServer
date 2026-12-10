@@ -50,18 +50,18 @@ class PackageContracts(unittest.TestCase):
         required=sorted(module.CLIENT_DLLS)
         self.assertEqual(module.select_client_dlls(required,lock),module.CLIENT_DLLS)
         self.assertEqual(module.select_client_dlls(required+['Bannerlord.ButterLib.dll'],lock),module.CLIENT_DLLS)
-        for extra in ('bannerlord.butterlib.dll','reignbeta.dll','Bannerlord.UIExtenderEx.dll','Unknown.dll','TaleWorlds.Core.dll'):
+        for extra in ('bannerlord.butterlib.dll','reign.dll','Bannerlord.UIExtenderEx.dll','Unknown.dll','TaleWorlds.Core.dll'):
             with self.subTest(extra=extra),self.assertRaises(ValueError):module.select_client_dlls(required+[extra],lock)
         with self.assertRaises(ValueError):module.select_client_dlls(required+['Bannerlord.ButterLib.dll'],dict(lock,artifacts=[]))
         with self.assertRaises(ValueError):module.select_client_dlls(required[1:]+['Bannerlord.ButterLib.dll'],lock)
-        self.assertIn('ReignBeta.Core.dll',module.CLIENT_DLLS)
-        with self.assertRaises(ValueError):module.select_client_dlls([n for n in required if n!='ReignBeta.Core.dll'],lock)
-        for extra in ('reignbeta.core.dll','ReignBeta.Core2.dll'):
+        self.assertIn('Reign.Core.dll',module.CLIENT_DLLS)
+        with self.assertRaises(ValueError):module.select_client_dlls([n for n in required if n!='Reign.Core.dll'],lock)
+        for extra in ('reign.core.dll','Reign.Core2.dll'):
             with self.subTest(extra=extra),self.assertRaises(ValueError):module.select_client_dlls(required+[extra],lock)
-        with_testing=module.CLIENT_DLLS|{'ReignBeta.Testing.dll'}
-        self.assertEqual(module.select_client_dlls(required+['ReignBeta.Testing.dll'],lock),with_testing)
-        with self.assertRaises(ValueError):module.select_client_dlls(required+['reignbeta.testing.dll'],lock)
-        with self.assertRaises(ValueError):module.select_client_dlls([n for n in required if n!='ReignBeta.dll']+['ReignBeta.Testing.dll'],lock)
+        with_testing=module.CLIENT_DLLS|{'Reign.Testing.dll'}
+        self.assertEqual(module.select_client_dlls(required+['Reign.Testing.dll'],lock),with_testing)
+        with self.assertRaises(ValueError):module.select_client_dlls(required+['reign.testing.dll'],lock)
+        with self.assertRaises(ValueError):module.select_client_dlls([n for n in required if n!='Reign.dll']+['Reign.Testing.dll'],lock)
 
     def test_inventory_detects_missing_extra_and_pointer(self):
         with tempfile.TemporaryDirectory(prefix='reign-package-contract-') as raw:

@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

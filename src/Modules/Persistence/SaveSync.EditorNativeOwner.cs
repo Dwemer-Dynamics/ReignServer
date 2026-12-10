@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Reign.Core.Contracts.Actions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PersistenceService
     {

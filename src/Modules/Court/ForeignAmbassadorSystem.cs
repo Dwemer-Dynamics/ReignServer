@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CourtService
     {

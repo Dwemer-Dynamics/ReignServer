@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {
@@ -39,7 +39,7 @@ namespace ReignBetaServer
             string data = Path.Combine(installRoot, "data");
             string executable = Path.GetFileName(executablePath);
             if (Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot)) != data
-                || (executable != "ReignServer" && executable != "ReignBetaServer")) return null;
+                || (executable != "ReignServer" && executable != "ReignServer")) return null;
 
             // The only permitted redirect is the controller's legacy current -> versions/<id> link.
             // Its parent and all other directory nodes must be real and protected from other users.

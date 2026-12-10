@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ReignShared.Spymaster;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SpymasterService
     {
