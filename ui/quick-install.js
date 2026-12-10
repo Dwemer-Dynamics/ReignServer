@@ -28,7 +28,7 @@
       return (quickInstallState.keys?.slots || []).find(slot => slot.slot === id) || { slot:id, source:'none', keys:[] };
     }
 
-    // A slot is ready when its requests already have a key (bound, automatic or Reign-only); several matching global
+    // A slot is ready when its requests already have a key (bound or automatic); several matching global
     // keys need one explicit choice, which Apply makes.
     function quickInstallKeyChoice(preset) {
       const slot = quickInstallSlot(preset.keySlots[0]);

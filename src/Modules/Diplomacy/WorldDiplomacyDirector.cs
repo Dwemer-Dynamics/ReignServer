@@ -85,7 +85,7 @@ namespace ReignServer
             }
             if (!LlmProviderService.UsesCodexSubscription(settings) && !localDiplomacyEndpoint && !SettingsService.ProviderKeyConfigured(settings, SettingsService.LlmApiKeySlot(settings)))
             {
-                return DirectorError("The main LLM API key is not configured. Open the Reign Control Center, save the key under Server Diagnostics, then run Test LLM Key.");
+                return DirectorError("The main LLM API key is not configured. Add the key in DwemerDistro Global API Keys, then run Test LLM Key in the Reign Control Center.");
             }
 
             Dictionary<string, object> state;

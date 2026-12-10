@@ -60,7 +60,7 @@ namespace ReignServer
         {
             string key = SettingsService.ProviderSecret(settings, "openRouterApiKey", OpenRouterImagesUrl);
             if (string.IsNullOrWhiteSpace(key)) return PortraitImageCallResult.Fail("OpenRouter", profile.OpenRouterModel,
-                SettingsService.ProviderKeyUnavailable(settings, "openRouterApiKey", key) ? SettingsService.GlobalKeyUnavailableError : "No OpenRouter key is saved. Add it in API Settings; chat and images share that key.");
+                SettingsService.ProviderKeyUnavailable(settings, "openRouterApiKey", key) ? SettingsService.GlobalKeyUnavailableError : "No OpenRouter key. Add one in DwemerDistro Global API Keys; chat and images share it.");
             var timer = Stopwatch.StartNew();
             int requestChars = 0;
             try

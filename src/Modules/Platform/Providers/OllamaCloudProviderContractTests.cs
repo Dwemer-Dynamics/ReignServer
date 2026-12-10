@@ -10,15 +10,16 @@ namespace ReignServer
         {
             var rows = new List<Dictionary<string, object>>();
             Action<string, bool> check = (id, passed) => rows.Add(TestDict("id", "ollama_cloud_" + id, "passed", passed, "summary", id));
-            var settings = TestDict("llmProvider", NanoGptProvider, "apiUrl", "https://custom.invalid/chat",
-                "apiKey", "fixture-custom", "nanoGptApiKey", "fixture-nano", "openRouterApiKey", "fixture-router",
-                "dialogueModel", "nano-dialogue");
+            var settings = TestDict("llmProvider", NanoGptProvider, "apiUrl", "https://custom.invalid/chat", "dialogueModel", "nano-dialogue");
+            // Keys come only from Global API Keys: each slot resolves its own fixture global key.
+            using var keys = SettingsService.FixtureGlobalKeysForTests(settings, ("apiKey", "fixture-custom"), ("nanoGptApiKey", "fixture-nano"),
+                ("openRouterApiKey", "fixture-router"), ("ollamaCloudApiKey", "fixture-ollama"));
             NormalizeLlmProviderSettings(settings);
             check("aliases", NormalizeLlmProvider("Ollama Cloud") == OllamaCloudProvider
                 && NormalizeLlmProvider("ollama-cloud") == OllamaCloudProvider && NormalizeLlmProvider("ollama") == OllamaCloudProvider);
             check("missing_key_no_fallback", !LlmProviderConfigured(TestDict("llmProvider", OllamaCloudProvider,
                 "apiKey", "unrelated", "nanoGptApiKey", "unrelated", "openRouterApiKey", "unrelated")));
-            MergeProviderSettings(settings, TestDict("llmProvider", OllamaCloudProvider, "ollamaCloudApiKey", "fixture-ollama"));
+            MergeProviderSettings(settings, TestDict("llmProvider", OllamaCloudProvider, "ollamaCloudApiKey", "typed-ollama"));
             check("endpoint_key_defaults", IsNamedLlmApiProvider(settings) && LlmApiUrl(settings) == OllamaCloudChatUrl
                 && LlmApiKey(settings) == "fixture-ollama" && LlmProviderConfigured(settings)
                 && ChatModelKeys.All(k => ReadString(settings, k, "") == DefaultOllamaCloudModel));
@@ -44,19 +45,20 @@ namespace ReignServer
                 check("preserve_masked_or_blank_" + rows.Count, LlmApiKey(settings) == "fixture-ollama");
             }
             var ui = SettingsService.SettingsForUi(settings);
-            check("secret_masking", SettingsService.SensitiveSettingsKeys().Contains("ollamaCloudApiKey")
-                && !Json.Serialize(ui).Contains("fixture-ollama") && ReadBool(ui, "ollamaCloudApiKeyPresent", false)
-                && SettingsService.IsMaskedSecretValue(ReadString(ui, "ollamaCloudApiKey", "")));
-            MergeProviderSettings(settings, TestDict("clearKeys", new[] { "ollamaCloudApiKey" }));
-            check("clear_only_ollama", !LlmProviderConfigured(settings) && LlmApiKey(settings) == ""
-                && ReadString(settings, "nanoGptApiKey", "") == "fixture-nano"
-                && ReadString(settings, "openRouterApiKey", "") == "fixture-router" && ReadString(settings, "apiKey", "") == "fixture-custom");
-            var legacy = TestDict("llmProvider", OpenAiCompatibleProvider, "apiUrl", OllamaCloudChatUrl,
-                "apiKey", "fixture-legacy-ollama", "dialogueModel", "saved-model:tag");
-            NormalizeLlmProviderSettings(legacy);
-            check("legacy_migration", ReadString(legacy, "llmProvider", "") == OllamaCloudProvider
-                && LlmApiKey(legacy) == "fixture-legacy-ollama" && ReadString(legacy, "dialogueModel", "") == "saved-model:tag"
-                && !NormalizeLlmProviderSettings(legacy));
+            check("ui_holds_no_key", !Json.Serialize(ui).Contains("fixture-ollama") && ReadBool(ui, "ollamaCloudApiKeyBound", false)
+                && !settings.ContainsKey("ollamaCloudApiKey"));
+            ReadDictionary(settings, "globalKeyBindings").Remove("ollamaCloudApiKey");
+            check("unbound_ollama_has_no_fallback", !LlmProviderConfigured(settings) && LlmApiKey(settings) == ""
+                && SettingsService.ProviderSecret(settings, "nanoGptApiKey", PortraitsService.NanoGptChatCompletionsUrl) == "fixture-nano"
+                && SettingsService.ProviderSecret(settings, "openRouterApiKey", OpenRouterChatUrl) == "fixture-router");
+            var legacy = TestDict("llmProvider", OpenAiCompatibleProvider, "apiUrl", OllamaCloudChatUrl, "dialogueModel", "saved-model:tag");
+            using (SettingsService.FixtureGlobalKeysForTests(legacy, ("apiKey", "fixture-legacy-ollama")))
+            {
+                NormalizeLlmProviderSettings(legacy);
+                check("legacy_migration", ReadString(legacy, "llmProvider", "") == OllamaCloudProvider
+                    && LlmApiKey(legacy) == "fixture-legacy-ollama" && ReadString(legacy, "dialogueModel", "") == "saved-model:tag"
+                    && !NormalizeLlmProviderSettings(legacy));
+            }
             check("host_boundary", IsOllamaCloudApiUrl(OllamaCloudChatUrl) && IsOllamaCloudApiUrl("https://OLLAMA.COM/v1")
                 && !IsOllamaCloudApiUrl("https://ollama.com.attacker.invalid/v1") && !IsOllamaCloudApiUrl("http://ollama.com/v1")
                 && !IsOllamaCloudApiUrl("https://ollama.com:8443/v1") && !IsOllamaCloudApiUrl("https://user@ollama.com/v1")
@@ -88,12 +90,13 @@ namespace ReignServer
             DialogueService.ConfigureReasoningRouting(settings, TestDict("reasoningDisabled", true), disabled, OllamaCloudChatUrl, "exact-model:tag", "dialogue");
             check("explicit_reasoning_disabled", ReadString(disabled, "reasoning_effort", "") == "none");
             var banter = TestDict("llmProvider", NanoGptProvider, "banterProvider", OllamaCloudProvider,
-                "ollamaCloudApiKey", "fixture-banter", "llmModelProfiles", ReadDictionary(settings, "llmModelProfiles"));
+                "llmModelProfiles", ReadDictionary(settings, "llmModelProfiles"));
+            using var banterKeys = SettingsService.FixtureGlobalKeysForTests(banter, ("ollamaCloudApiKey", "fixture-banter"));
             var banterRoute = SettingsService.BanterProviderSettings(TestDict("requestType", "party_banter"), banter);
             check("banter_uses_saved_ollama", SettingsService.ValidateBanterOptions(banter) == "" && LlmApiUrl(banterRoute) == OllamaCloudChatUrl
                 && LlmApiKey(banterRoute) == "fixture-banter" && ReadString(banterRoute, "dialogueModel", "") == ReadString(edits, "dialogueModel", ""));
             string html = Program.ControlCenterHtml();
-            check("webui_settings", html.Contains("value='ollama_cloud'>Ollama Cloud") && html.Contains("id='ollamaCloudApiKey' type='password'")
+            check("webui_settings", html.Contains("value='ollama_cloud'>Ollama Cloud") && html.Contains("id='ollamaCloudApiKey' data-key-slot=")
                 && html.Contains("https://ollama.com/settings/keys") && html.Contains("https://ollama.com/search?c=cloud"));
             RunOllamaConversationCompatibilityTests(rows);
             return rows;
