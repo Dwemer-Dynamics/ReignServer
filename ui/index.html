@@ -285,6 +285,17 @@
     @media (max-width:720px) { .editorFields,.traitEditorGrid { grid-template-columns:1fr; } .characterRosterList { grid-template-columns:1fr; } .editorHeader { grid-template-columns:90px minmax(0,1fr); } .editorPortrait { width:90px; } .editorTimelineRow { grid-template-columns:1fr; } }
     @media (max-width:980px) { .headerBar { flex-direction:column; align-items:flex-start; } .topActions { justify-content:flex-start; } .brandLogo { height:350px; } }
     @media (max-width:800px) { .worldTestHeader { position:static; } label, .grid2, .campaignGrid,.worldTestRumorBrowser,.socialStandingGrid { grid-template-columns:1fr; } .worldTestRumorList,.worldTestRumorDetail { height:300px; } .campaignStats { grid-template-columns:repeat(2,minmax(0,1fr)); } main { padding:10px; } .hero { padding:12px; } }
+    .quickInstallGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+    .quickInstallPreset { margin:0; display:flex; flex-direction:column; }
+    .quickInstallPreset.recommended { border-color:var(--goldAntique); }
+    .quickInstallPresetHead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .quickInstallPresetHead h3 { margin:0; color:var(--gold2); }
+    .quickInstallPresetHead .pill, .quickInstallKey { padding:3px 8px; font-size:12px; }
+    .quickInstallKey.missing { color:var(--muted); }
+    .quickInstallPreset dl { margin:10px 0; flex:1; }
+    .quickInstallPreset dt { color:var(--muted); font-size:12px; margin-top:6px; }
+    .quickInstallPreset dd { margin:2px 0 0; overflow-wrap:anywhere; }
+    .quickInstallNote { margin:4px 0 0; }
   </style>
 </head>
 <body>
@@ -310,6 +321,7 @@
   </header>
   <main>
     <nav id='mainNavigation' class='tabs' aria-label='Main pages'>
+      <button class='tab' data-tab='quickinstall'>Quick Install</button>
       <button class='tab active' data-tab='general'>General</button>
       <button class='tab' data-tab='options'>Options</button>
       <button class='tab' data-tab='campaigns'>Campaign Backups</button>
@@ -343,6 +355,20 @@
       <button class='tab' data-tab='verification'>Verification Lab</button>
       </nav>
     </div>
+
+    <section id='quickinstall' class='page'>
+      <div class='card'>
+        <h2>Quick Install</h2>
+        <p class='hint'>Pick a provider to set every AI model in one click. Reign uses your DwemerDistro Global API Keys; it never asks for a key here. You can fine-tune everything later in LLM Backend, Models and AI Image Generation.</p>
+        <div id='quickInstallKeys'>Checking your API keys...</div>
+        <div class='actions'><button type='button' onclick='loadQuickInstall()'>Check Keys Again</button></div>
+      </div>
+      <div id='quickInstallPresets' class='quickInstallGrid'></div>
+      <div id='quickInstallResult' class='card' style='margin-top:12px' hidden>
+        <div id='quickInstallStatus' role='status' aria-live='polite'></div>
+        <div class='actions'><button type='button' id='quickInstallTest' hidden onclick='testQuickInstallConnection()'>Test Connection</button><span id='quickInstallTestResult' class='hint' role='status' aria-live='polite'></span></div>
+      </div>
+    </section>
 
     <section id='general' class='page active'>
       <div class='card'>
@@ -1455,6 +1481,7 @@
     });
 
     function loadControlCenterPage(tab) {
+      if (tab === 'quickinstall') loadQuickInstall();
       if (tab === 'prompting') loadPrompts();
       if (tab === 'castlechat') loadCastleChatPrompts();
       if (tab === 'campaigns') loadCampaignManager();
@@ -1522,6 +1549,7 @@
       globalKeyState.savedApiUrl = s.apiUrl || '';
       await loadGlobalKeys();
       updateLlmProviderUi();
+      quickInstallFirstRunCheck(s);
       await loadCodexStatus();
       updateImageProfileUi();
       await loadPortraitVisionModels();
@@ -4643,5 +4671,6 @@
   </script>
   <script>@CONVERSATION_DIAGNOSTICS_SCRIPT@</script>
   <script>@SERVER_CONTROL_SCRIPT@</script>
+  <script>@QUICK_INSTALL_SCRIPT@</script>
 </body>
 </html>
