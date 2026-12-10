@@ -183,7 +183,6 @@ namespace ReignServer
                     && resolvesOf(other) == 1 && !HasGlobalKeyBindingEntry(auto, "nanoGptApiKey")
                     && ProviderKeyConfigured(auto, "nanoGptApiKey") && !ProviderKeyConfigured(auto, "nanoGptApiKey", false));
                 calls.Clear();
-                check("auto_destination_origin_mismatch_no_auto",                calls.Clear();
                 check("auto_destination_origin_mismatch_no_auto", ProviderSecret(auto, "nanoGptApiKey", "https://nano-gpt.com.attacker.invalid/v1") == ""
                     && ProviderSecret(auto, "nanoGptApiKey", PortraitsService.NanoGptChatCompletionsUrl, "https://other.invalid/") == ""
                     && !ProviderKeyUnavailable(auto, "nanoGptApiKey", "") && calls.Count == 0);
@@ -316,7 +315,7 @@ namespace ReignServer
                 check("clear_on_provider_slot_only_unbinds", ReadString(guardedUnbind, "outcome", "") == "forbidden" && BoundKeyId(readFile(), "openRouterApiKey") == keyId
                     && ReadBool(nothingToClear, "ok", false) && ReadString(nothingToClear, "outcome", "") == "unchanged");
 
-                // Mutation guard: custom header                // Mutation guard: custom header, exact same-origin, loopback direct peer, Apache-overwritten peer/host only.
+                // Mutation guard: custom header, exact same-origin, loopback direct peer, Apache-overwritten peer/host only.
                 Func<string, bool> peers = address => address == "127.0.0.1" || address == "172.20.0.1";
                 Func<Program.HttpRequest, bool> allowed = r => GlobalKeyRequestAllowed(r, peers);
                 var direct = new Program.HttpRequest { KeysHeader = "1", RemoteAddress = "127.0.0.1", Host = "127.0.0.1:5101", Origin = "http://127.0.0.1:5101" };
@@ -518,7 +517,7 @@ namespace ReignServer
                     && LlmProviderService.LlmApiKey(storedCustom) == ""
                     && customKey(TestDict("apiUrl", "https://elsewhere.invalid/v1", "apiKey", "one-off")) == "one-off"
                     && ProviderSecret(storedCustom, "openRouterApiKey", LlmProviderService.OpenRouterChatUrl) == secret);
-                var unsafeUrl =                var unsafeUrl = LlmProviderService.ChatWithLlm(TestDict("apiUrl", "file:///tmp/reign-provider", "apiKey", "one-off", "singleProviderAttempt", true), null, null, storedCustom);
+                var unsafeUrl = LlmProviderService.ChatWithLlm(TestDict("apiUrl", "file:///tmp/reign-provider", "apiKey", "one-off", "singleProviderAttempt", true), null, null, storedCustom);
                 check("unsafe_provider_url_refused_before_dispatch", ReadString(unsafeUrl, "errorCode", "") == "provider_url_invalid"
                     && ReadInt(unsafeUrl, "providerCallCount", -1) == 0
                     && LlmProviderService.IsDispatchableProviderUrl("http://192.168.1.20:8000/v1/chat/completions") && LlmProviderService.IsDispatchableProviderUrl("http://localhost:11434/v1")
@@ -537,7 +536,7 @@ namespace ReignServer
                     boundForeign.All(r => ReadString(r, "errorCode", "") == "global_key_unavailable" && ReadInt(r, "providerCallCount", -1) == 0)
                     && streamedFragments == 0 && calls.Count == 0);
 
-                // Process-selecting settings:                // Process-selecting settings: HTTP saves keep the stored value or return to the official default only.
+                // Process-selecting settings: HTTP saves keep the stored value or return to the official default only.
                 var operatorOwned = TestDict("codexExecutable", "/opt/codex/bin/codex", "codexHome", "/srv/codex-home", "portraitNativeSourceGeneratorPath", "");
                 check("process_settings_operator_owned", LlmProviderService.OperatorOwnedProcessSettingRefusal(operatorOwned,
                         TestDict("codexExecutable", " /opt/codex/bin/codex ", "codexHome", "/srv/codex-home", "portraitNativeSourceGeneratorPath", "")) == null
