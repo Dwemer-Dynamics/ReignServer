@@ -231,6 +231,18 @@ namespace ReignServer
                     && GlobalKeyTarget(new Dictionary<string, object> { ["apiUrl"] = "https://api.openai.com:8443/v1" }, "apiKey", catalog).Provider == "custom_openai"
                     && GlobalKeyTarget(custom, "qdrantApiKey").Provider == null && GlobalKeyTarget(custom, "portraitAtlasApiKey").Origin == AtlasOrigin);
 
+                // Ollama Cloud: the store's dedicated provider is preferred once listed; a custom key at its origin still works.
+                var ollamaTarget = GlobalKeyTarget(TestDict(), "ollamaCloudApiKey", catalog);
+                Func<string, string, Dictionary<string, object>> ollamaKey = (id, provider) => TestDict("key_id", id, "provider", provider, "origin", ollamaTarget.Origin, "configured", true);
+                const string ollamaCustom = "55555555-2222-4333-8444-555555555555", ollamaDedicated = "66666666-2222-4333-8444-555555555555";
+                var dedicatedCatalog = new List<Dictionary<string, object>>(catalog) { TestDict("provider", "ollama_cloud", "origin", ollamaTarget.Origin) };
+                check("ollama_dedicated_provider_preferred_custom_accepted", ollamaTarget.Provider == "custom_openai"
+                    && GlobalKeyTarget(TestDict(), "ollamaCloudApiKey", dedicatedCatalog).Provider == "ollama_cloud"
+                    && MatchingGlobalKeys(ollamaTarget, new List<Dictionary<string, object>> { ollamaKey(ollamaCustom, "custom_openai") }).Count == 1
+                    && ReadString(MatchingGlobalKeys(ollamaTarget, new List<Dictionary<string, object>> { ollamaKey(ollamaCustom, "custom_openai"),
+                        ollamaKey(ollamaDedicated, "ollama_cloud") }).Single(), "key_id", "") == ollamaDedicated
+                    && !GlobalKeyProviderFits(("openrouter", OpenRouterOrigin), "ollama_cloud"));
+
                 // IPv6 literals keep the store's bracketed form; malformed or scoped origins are refused.
                 const string loopback6 = "http://[::1]:1234";
                 var v6 = new Dictionary<string, object> { ["apiUrl"] = loopback6 + "/v1", ["globalKeyBindings"] = new Dictionary<string, object> {

@@ -58,7 +58,10 @@ namespace ReignServer
             switch (slot)
             {
                 case "openRouterApiKey": return ("openrouter", OpenRouterOrigin);
-                case "ollamaCloudApiKey": return ("custom_openai", NormalizedOrigin(LlmProviderService.OllamaCloudChatUrl));
+                case "ollamaCloudApiKey":
+                    // The store's own Ollama Cloud provider when its catalog lists it; until then a custom key at that origin.
+                    return ((catalog ?? new List<Dictionary<string, object>>()).Any(p => ReadString(p, "provider", "") == OllamaCloudStoreProvider)
+                        ? OllamaCloudStoreProvider : "custom_openai", OllamaCloudOrigin);
                 case "nanoGptApiKey": case "portraitNanoGptApiKey": return ("nano_gpt", NanoGptOrigin);
                 case "portraitAtlasApiKey": return ("atlascloud", AtlasOrigin);
                 case "apiKey":
@@ -130,14 +133,27 @@ namespace ReignServer
         private static bool AutoGlobalKeySelectionAllowed(string slot) =>
             !GlobalKeyAutoSelectionOffForTests && GlobalKeySlots.Contains(slot) && GlobalKeysEnrolled();
 
-        // Configured store keys whose provider and origin are exactly the slot's server-controlled target. A key whose
-        // status entry does not say configured: true is never chosen automatically (the same default as the row list).
+        // Ollama Cloud keys use the store's dedicated provider. Until the store ships it, a custom_openai key at the Ollama
+        // Cloud origin is accepted too; when both exist, only dedicated keys are chosen automatically. Every other target
+        // needs exactly its provider.
+        private const string OllamaCloudStoreProvider = "ollama_cloud";
+        private static readonly string OllamaCloudOrigin = NormalizedOrigin(LlmProviderService.OllamaCloudChatUrl);
+
+        private static bool GlobalKeyProviderFits((string Provider, string Origin) target, string provider) =>
+            provider == target.Provider || (target.Origin == OllamaCloudOrigin
+                && (target.Provider == OllamaCloudStoreProvider || target.Provider == "custom_openai")
+                && (provider == OllamaCloudStoreProvider || provider == "custom_openai"));
+
+        // Configured store keys whose provider fits and whose origin is exactly the slot's server-controlled target. A key
+        // whose status entry does not say configured: true is never chosen automatically (the same default as the row list).
         private static List<Dictionary<string, object>> MatchingGlobalKeys((string Provider, string Origin) target,
             List<Dictionary<string, object>> keys)
         {
             if (target.Provider == null || target.Origin == null || keys == null) return new List<Dictionary<string, object>>();
-            return keys.Where(k => ReadString(k, "provider", "") == target.Provider && ReadString(k, "origin", "") == target.Origin
+            var matches = keys.Where(k => GlobalKeyProviderFits(target, ReadString(k, "provider", "")) && ReadString(k, "origin", "") == target.Origin
                 && ReadBool(k, "configured", false) && Guid.TryParse(ReadString(k, "key_id", ""), out _)).ToList();
+            var dedicated = matches.Where(k => ReadString(k, "provider", "") == OllamaCloudStoreProvider).ToList();
+            return dedicated.Count > 0 ? dedicated : matches;
         }
 
         // The single automatic candidate from one successful status reply, or null when the reply failed or zero or several
@@ -211,7 +227,7 @@ namespace ReignServer
             if (slot != "apiKey")
             {
                 var expected = GlobalKeyTarget(settings, slot);
-                if (ReadString(binding, "provider", "") != expected.Provider
+                if (!GlobalKeyProviderFits(expected, ReadString(binding, "provider", ""))
                     || ReadString(binding, "origin", "") != expected.Origin) return "";
             }
             string origin = ReadString(binding, "origin", "");
@@ -417,7 +433,7 @@ namespace ReignServer
                 ["binding"] = binding == null ? null : new Dictionary<string, object> { ["keyId"] = ReadString(binding, "keyId", ""),
                     ["provider"] = ReadString(binding, "provider", ""), ["origin"] = ReadString(binding, "origin", ""),
                     ["originMatches"] = ReadString(binding, "origin", "") == target.Origin },
-                ["keys"] = keys.Where(k => ReadString(k, "provider", "") == target.Provider && ReadString(k, "origin", "") == target.Origin)
+                ["keys"] = keys.Where(k => GlobalKeyProviderFits(target, ReadString(k, "provider", "")) && ReadString(k, "origin", "") == target.Origin)
                     .Select(k => new Dictionary<string, object> { ["keyId"] = ReadString(k, "key_id", ""), ["label"] = ReadString(k, "label", ""),
                         ["preview"] = ReadString(k, "preview", ""), ["revision"] = ReadInt(k, "revision", 0), ["configured"] = ReadBool(k, "configured", false) }).ToList()
             };
@@ -463,14 +479,14 @@ namespace ReignServer
                 string keyId = ReadString(payload, "keyId", "");
                 var match = ReadDictionaryList(status, "keys").FirstOrDefault(k => ReadString(k, "key_id", "") == keyId);
                 var reply = match == null ? GlobalKeyFail("missing")
-                    : ReadString(match, "provider", "") != target.Provider || ReadString(match, "origin", "") != target.Origin ? GlobalKeyFail("wrong_provider")
+                    : !GlobalKeyProviderFits(target, ReadString(match, "provider", "")) || ReadString(match, "origin", "") != target.Origin ? GlobalKeyFail("wrong_provider")
                     : new Dictionary<string, object> { ["ok"] = true, ["outcome"] = "bound" };
                 InvalidateGlobalKeyStatusCache();
                 string outcome = ReadString(reply, "outcome", "unavailable");
                 OperationsService.LogOperational("global_keys.save", new Dictionary<string, object> { ["slot"] = slot, ["mode"] = mode, ["outcome"] = outcome });
                 if (!ReadBool(reply, "ok", false) || !Guid.TryParse(keyId, out _))
                     return GlobalKeyFail(ReadBool(reply, "ok", false) ? "unknown" : outcome);
-                if (!(bind ?? SetGlobalKeyBinding)(slot, new Dictionary<string, object> { ["keyId"] = keyId, ["provider"] = target.Provider, ["origin"] = target.Origin },
+                if (!(bind ?? SetGlobalKeyBinding)(slot, new Dictionary<string, object> { ["keyId"] = keyId, ["provider"] = ReadString(match, "provider", ""), ["origin"] = target.Origin },
                         boundId, target.Origin))
                     return new Dictionary<string, object> { ["ok"] = false, ["outcome"] = "saved_not_bound", ["keyId"] = keyId };
                 return new Dictionary<string, object> { ["ok"] = true, ["outcome"] = outcome, ["keyId"] = keyId };

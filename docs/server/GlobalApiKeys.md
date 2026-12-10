@@ -47,11 +47,11 @@ where that request names; it is never stored.
 | `nanoGptApiKey` (chat and NanoGPT vision) | `nano_gpt` | `https://nano-gpt.com:443` |
 | `portraitNanoGptApiKey` | `nano_gpt` | `https://nano-gpt.com:443` |
 | `portraitAtlasApiKey` | `atlascloud` | `https://api.atlascloud.ai:443` |
-| `ollamaCloudApiKey` | `custom_openai` | `https://ollama.com:443` |
+| `ollamaCloudApiKey` | `ollama_cloud` once the store's catalog lists it; until then also `custom_openai` (dedicated keys win when both match) | `https://ollama.com:443` |
 | `apiKey` (custom endpoint) | the live catalog provider whose fixed origin equals the `apiUrl` origin (for example `openai`), otherwise `custom_openai` | exact origin of `apiUrl` |
 
 Every slot is representable in the store: fixed providers pin their origin, and `custom_openai` keys carry the exact
-origin entered in DwemerDistro. The NanoGPT chat and image slots share the same matching key. `qdrantApiKey` is local
+origin entered in DwemerDistro. Enrollment allows `ollama_cloud` so the store's Ollama Cloud keys are listed once it ships. The NanoGPT chat and image slots share the same matching key. `qdrantApiKey` is local
 vector configuration, not a provider key, and is unchanged. Every destination of a chosen or automatic global key,
 including a request's `apiUrl` override, must have the key's origin. Codex subscription requests never resolve a key.
 
