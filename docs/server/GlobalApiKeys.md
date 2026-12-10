@@ -57,11 +57,9 @@ including a request's `apiUrl` override, must have the key's origin. Codex subsc
 
 ## Connecting Reign to Global API Keys
 
-**DwemerDistro (default).** Nothing to do. `ddistro_reign prepare`, which Reign install, update and repair run, also
-runs `ddistro_reign global-keys-enroll`: it stages a fresh `reign` consumer token, stores it in
+**DwemerDistro (default).** Reign install, update, and repair enroll the server automatically. The server manager stages a fresh `reign` consumer token, stores it in
 `/etc/reignserver/global-keys.json` (root:dwemer 0640, outside `data/`), commits it, and starts the
-`ddistro_keys_api` socket. A failure keeps any previous connection and only warns; rerun
-`sudo ddistro_reign global-keys-enroll`. DwemerDistro's startup restarts the socket whenever a consumer is enrolled.
+`ddistro_keys_api` socket. A failure keeps any previous connection and only warns. Use Repair to retry enrollment. DwemerDistro's startup restarts the socket whenever a consumer is enrolled.
 
 **Dedicated `ReignServer` distro (alternative).** Run `scripts/Connect-GlobalKeys.ps1` once from Windows. It stages
 the token in `DwemerAI4Skyrim3` (`register`), pipes it into `reignctl global-keys-enroll` (root:reign 0640), then
