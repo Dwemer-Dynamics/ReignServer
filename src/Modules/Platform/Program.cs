@@ -1299,7 +1299,8 @@ namespace ReignServer
                 .Replace("@REIGN_XP_OPTIONS@", SettingsService.ReignXpOptionsHtml())
                 .Replace("@NPC_LIVES_DIAGNOSTICS@", SettingsService.NpcLivesDiagnosticsHtml())
                 .Replace("@SERVER_CONTROL_SCRIPT@", File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", "server-control.js")))
-                .Replace("@CONVERSATION_DIAGNOSTICS_SCRIPT@", File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", "conversation-diagnostics.js")));
+                .Replace("@CONVERSATION_DIAGNOSTICS_SCRIPT@", File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", "conversation-diagnostics.js")))
+                .Replace("@QUICK_INSTALL_SCRIPT@", File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", "quick-install.js")));
             html = html.Replace("Unified Control Center is always attached", "Managed by ReignServer")
                 .Replace("Normal launches always open one dedicated Reign window. Closing it shuts down the server and helper worker; shutting down the server closes it.",
                     "Open this page from the ReignServer launcher. Closing the browser leaves Reign running; use the launcher to manage the service.");
