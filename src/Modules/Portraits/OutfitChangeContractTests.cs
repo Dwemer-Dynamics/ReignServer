@@ -250,7 +250,8 @@ namespace ReignServer
                 && OutfitContentRefusal("{\"finishReason\":\"SAFETY\"}") && OutfitContentRefusal("IMAGE_SAFETY")
                 && !OutfitContentRefusal("No API key is set") && !OutfitContentRefusal("Network timeout"));
             Check("openrouter_retains_refusal_not_reference", () => {
-                var settings = new Dictionary<string, object> { ["openRouterApiKey"] = "fixture-only", ["portraitProvider"] = "OpenRouter" };
+                var settings = new Dictionary<string, object> { ["portraitProvider"] = "OpenRouter" };
+                using var keys = SettingsService.FixtureGlobalKeysForTests(settings, ("openRouterApiKey", "fixture-only"));
                 var profile = ResolveImageGenerationProfile(settings, "portrait");
                 var result = GenerateOpenRouterImage(settings, profile, "fixture", new byte[] { 1 }, "768x1024",
                     (a, b, c, d) => "{\"error\":{\"code\":\"content_policy_violation\",\"message\":\"Image rejected\"},\"input_references\":[\"private-reference-sentinel\"]}");

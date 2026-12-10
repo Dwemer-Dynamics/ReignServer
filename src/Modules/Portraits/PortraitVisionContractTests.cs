@@ -78,7 +78,8 @@ namespace ReignServer
             check("nano_catalog_filter", FilterNanoPortraitVisionModels(TestDict("data", nanoModels)).Count == 1);
             byte[] png = LinuxImageCodec.Fixture(32, 24);
             // Missing model settings must choose the stronger catalog-validated default.
-            var nanoSettings = TestDict("nanoGptApiKey", "fixture-text-key", "portraitNanoGptApiKey", "fixture-image-key");
+            var nanoSettings = new Dictionary<string, object>();
+            using var nanoKeys = SettingsService.FixtureGlobalKeysForTests(nanoSettings, ("nanoGptApiKey", "fixture-text-key"), ("portraitNanoGptApiKey", "fixture-image-key"));
             bool nanoWire = false;
             var nanoEvidence = DescribeNanoPortraitSource(nanoSettings, png, () => nanoModels.ToList(), (url, key, bodyJson, s) => {
                 var body = Json.Deserialize<Dictionary<string, object>>(bodyJson);

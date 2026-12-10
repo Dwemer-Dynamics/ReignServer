@@ -10,13 +10,12 @@ using System.Threading;
 
 namespace ReignServer
 {
-    // Provider keys stored in DwemerDistro's global API keys. Reign keeps only {keyId, provider, origin} references and
-    // resolves the current secret at each outbound call through Core's root-owned consumer socket; nothing is cached.
-    // Layered resolution per slot: (1) a Reign-only key saved in Reign's own settings/vault overrides everything;
-    // (2) otherwise a bound global key; (3) otherwise, when enrolled, the single configured global key that matches the
-    // slot's server-controlled provider and origin is used automatically (never persisted, never guessed between several);
-    // (4) otherwise no key. A bound or automatic global key that cannot be resolved refuses the request; it never falls
-    // back to sending without a key.
+    // Provider keys come only from DwemerDistro's Global API Keys; Reign stores no key values. It keeps at most a
+    // {keyId, provider, origin} reference per slot and resolves the current secret at each outbound call through Core's
+    // root-owned consumer socket; nothing is cached. Resolution per slot: (1) a bound global key (chosen when several
+    // match); (2) otherwise, when enrolled, the single configured global key that matches the slot's server-controlled
+    // provider and origin, used automatically (never persisted, never guessed between several); (3) otherwise no key. A
+    // bound or automatic global key that cannot be resolved refuses the request; it never falls back to sending without a key.
     internal static partial class SettingsService
     {
         private const string GlobalKeysConfigPath = "/etc/reignserver/global-keys.json";
@@ -27,17 +26,14 @@ namespace ReignServer
         internal const string GlobalKeyUnavailableError = "The selected Global API key is unavailable. No provider request was sent; start DwemerDistro or choose another key in API Settings.";
         private const int GlobalKeyRequestLimit = 16 * 1024, GlobalKeyReplyLimit = 256 * 1024;
         private static readonly SemaphoreSlim GlobalKeyWriteGate = new SemaphoreSlim(1, 1);
-        // Test seams: an in-process fake transport, a per-thread allowance kept for legacy fixtures (local key writes are now
-        // always allowed), and a per-thread switch that keeps fixture suites from consulting a real store for automatic
-        // keys. None is reachable from requests or settings.
+        // Test seams: an in-process fake transport and a per-thread switch that keeps fixture suites from consulting a real
+        // store for automatic keys. Neither is reachable from requests or settings.
         internal static Func<Dictionary<string, object>, Dictionary<string, object>> GlobalKeyTransportOverride;
-        [ThreadStatic] internal static bool LegacyLocalKeyWritesForTests;
         [ThreadStatic] internal static bool GlobalKeyAutoSelectionOffForTests;
         // The slot whose automatic global key was chosen but could not be resolved by the most recent ProviderSecret call on
         // this thread. ProviderKeyUnavailable reads it, so a failed automatic key refuses the request without a second store
         // round-trip. Every caller resolves and checks sequentially on one thread.
         [ThreadStatic] private static string AutoGlobalKeyFailedSlot;
-        private const string BoundShadowCleanupMarker = "reignOnlyKeyOverrides";
         internal static readonly string[] GlobalKeySlots = { "apiKey", "openRouterApiKey", "ollamaCloudApiKey", "nanoGptApiKey", "portraitNanoGptApiKey", "portraitAtlasApiKey" };
 
         internal static string NormalizedOrigin(string url)
@@ -93,14 +89,12 @@ namespace ReignServer
             if (NormalizedOrigin(ReadString(settings, "apiUrl", "")) == canonical
                 && source != null && ReadString(source, "provider", "") == "custom_openai"
                 && ReadString(source, "origin", "") == canonical
-                && !HasGlobalKeyBindingEntry(settings, "ollamaCloudApiKey")
-                && string.IsNullOrWhiteSpace(ReadString(settings, "ollamaCloudApiKey", "")))
+                && !HasGlobalKeyBindingEntry(settings, "ollamaCloudApiKey"))
             {
                 var bindings = new Dictionary<string, object>(ReadDictionary(settings, "globalKeyBindings"));
                 bindings["ollamaCloudApiKey"] = TestDict("keyId", ReadString(source, "keyId", ""),
                     "provider", "custom_openai", "origin", canonical);
                 settings["globalKeyBindings"] = bindings;
-                settings["ollamaCloudApiKey"] = "";
             }
             migrations = new Dictionary<string, object>(migrations ?? new Dictionary<string, object>());
             migrations[marker] = true;
@@ -123,12 +117,12 @@ namespace ReignServer
 
         private static string BoundKeyId(Dictionary<string, object> settings, string slot) => ReadString(GlobalKeyBinding(settings, slot), "keyId", "");
 
-        // Presence check (no secret is resolved). A Reign-only key or binding counts directly; otherwise, unless the caller
-        // needs a store-independent answer (cache fingerprints), an automatic global candidate counts too, read from the
-        // shared status cache (at most one bounded status call per TTL for the whole process).
+        // Presence check (no secret is resolved). A binding counts directly; otherwise, unless the caller needs a
+        // store-independent answer (cache fingerprints), an automatic global candidate counts too, read from the shared
+        // status cache (at most one bounded status call per TTL for the whole process).
         internal static bool ProviderKeyConfigured(Dictionary<string, object> settings, string slot, bool includeAutomatic = true)
         {
-            if (HasGlobalKeyBindingEntry(settings, slot) || !string.IsNullOrWhiteSpace(ReadString(settings, slot, ""))) return true;
+            if (HasGlobalKeyBindingEntry(settings, slot)) return true;
             if (!includeAutomatic || !AutoGlobalKeySelectionAllowed(slot)) return false;
             return AutoGlobalKeyCandidate(settings, slot, CachedGlobalKeyStatus(), out _) != null;
         }
@@ -159,19 +153,14 @@ namespace ReignServer
             return matches[0];
         }
 
-        // One-time upgrade cleanup. Before Reign-only keys existed a bound slot never kept a local value, so a value found
-        // beside a binding before this marker is set is a stale shadow and is cleared once. After that, a local value on a
-        // bound slot is the user's Reign-only key: it is kept in settings.json and the installed vault and overrides the
-        // binding until cleared. Explicitly binding a global key (SetGlobalKeyBinding) still clears it.
-        private static void SanitizeBoundKeySlots(Dictionary<string, object> settings)
+        // Provider keys come only from Global API Keys. A key value left in settings, the installed vault or a settings save
+        // (older builds kept Reign-only keys there) is dropped, never used or migrated. True when a value was removed.
+        internal static bool DropLocalProviderKeys(Dictionary<string, object> settings)
         {
-            var migrations = ReadDictionary(settings, "globalKeyMigrations");
-            if (ReadBool(migrations, BoundShadowCleanupMarker, false)) return;
+            bool removed = false;
             foreach (string slot in GlobalKeySlots)
-                if (HasGlobalKeyBindingEntry(settings, slot) && settings.ContainsKey(slot)) settings[slot] = "";
-            migrations = new Dictionary<string, object>(migrations ?? new Dictionary<string, object>());
-            migrations[BoundShadowCleanupMarker] = true;
-            settings["globalKeyMigrations"] = migrations;
+                if (settings != null && settings.Remove(slot, out object value)) removed |= !string.IsNullOrWhiteSpace(Convert.ToString(value));
+            return removed;
         }
 
         internal static string LlmApiKeySlot(Dictionary<string, object> settings)
@@ -181,42 +170,17 @@ namespace ReignServer
                 : provider == LlmProviderService.NanoGptProvider ? "nanoGptApiKey" : "apiKey";
         }
 
-        // Chat slots confine an unbound local key to the saved custom endpoint or fixed provider origin.
-        // The NanoGPT image slot separately requires a genuine NanoGPT HTTPS destination.
-        private static readonly HashSet<string> OriginBoundLocalKeySlots = new HashSet<string>(StringComparer.Ordinal)
-            { "apiKey", "openRouterApiKey", "ollamaCloudApiKey", "nanoGptApiKey" };
-
-        internal static bool LocalKeyDestinationAllowed(Dictionary<string, object> settings, string slot, string[] destinations)
-        {
-            if (slot == "portraitNanoGptApiKey")
-                return destinations != null && destinations.Length > 0 && destinations.All(PortraitsService.IsNanoGptImageCredentialDestination);
-            if (!OriginBoundLocalKeySlots.Contains(slot)) return true;
-            string expected = GlobalKeyTarget(settings, slot).Origin;
-            return expected != null && destinations != null && destinations.Length > 0
-                && destinations.All(url => NormalizedOrigin(url) == expected);
-        }
-
         // The key for one outbound request, in order:
-        // 1. Reign-only key: a non-empty local value wins over any global key, bound or not. A chat slot's local value is
-        //    withheld ("" = no credential sent) from any destination outside its configured origin, including a malformed
-        //    one, and then nothing else is tried.
-        // 2. Bound global key: every destination must share the bound origin; the current value is resolved each call.
-        // 3. Automatic global key: unbound, enrolled, and exactly one configured store key matching the slot's target
+        // 1. Bound global key: every destination must share the bound origin; the current value is resolved each call.
+        // 2. Automatic global key: unbound, enrolled, and exactly one configured store key matching the slot's target
         //    provider and origin, with every destination at that origin. Resolved each call; never saved as a binding.
-        // 4. Otherwise "".
+        // 3. Otherwise "".
         // Callers must check ProviderKeyUnavailable before dispatch: "" from a bound or automatic global key is a refusal,
         // never "no auth".
         internal static string ProviderSecret(Dictionary<string, object> settings, string slot, params string[] destinations)
         {
             AutoGlobalKeyFailedSlot = null;
             destinations = destinations ?? Array.Empty<string>();
-            string local = ReadString(settings, slot, "");
-            if (!string.IsNullOrWhiteSpace(local))
-            {
-                if (LocalKeyDestinationAllowed(settings, slot, destinations)) return local;
-                OperationsService.LogOperational("provider_key.withheld", new Dictionary<string, object> { ["slot"] = slot, ["outcome"] = "origin_mismatch" });
-                return "";
-            }
             if (HasGlobalKeyBindingEntry(settings, slot)) return BoundProviderSecret(settings, slot, destinations);
             return AutoProviderSecret(settings, slot, destinations);
         }
@@ -433,14 +397,12 @@ namespace ReignServer
             (string Provider, string Origin) target, List<Dictionary<string, object>> keys)
         {
             var binding = GlobalKeyBinding(settings, slot);
-            bool reignOnly = !string.IsNullOrWhiteSpace(ReadString(settings, slot, ""));
             bool bound = HasGlobalKeyBindingEntry(settings, slot);
             var candidates = MatchingGlobalKeys(target, keys);
             // Which key the slot's own requests use now, mirroring ProviderSecret's order. Masked metadata only.
             string source = "none";
             Dictionary<string, object> autoKey = null;
-            if (reignOnly) source = "reign_only";
-            else if (bound) source = "global_bound";
+            if (bound) source = "global_bound";
             else if (candidates.Count == 1 && AutoGlobalKeySelectionAllowed(slot))
             {
                 source = "global_auto";
@@ -450,7 +412,6 @@ namespace ReignServer
             return new Dictionary<string, object>
             {
                 ["slot"] = slot, ["name"] = GlobalKeySlotName(slot), ["provider"] = target.Provider ?? "", ["origin"] = target.Origin ?? "",
-                ["legacy"] = reignOnly,
                 ["source"] = source, ["autoCandidates"] = candidates.Count, ["autoKey"] = autoKey,
                 ["bound"] = bound,
                 ["binding"] = binding == null ? null : new Dictionary<string, object> { ["keyId"] = ReadString(binding, "keyId", ""),
@@ -462,8 +423,7 @@ namespace ReignServer
             };
         }
 
-        // Masked status for API Settings. Every installation may save a Reign-only key for any slot (localKeyWorkflow is
-        // always true); enrolled or bound slots also show the shared-store controls and each slot's current source.
+        // Masked status for API Settings: each slot's current source and the matching global keys it may be bound to.
         internal static Dictionary<string, object> GlobalKeysStatus(string onlySlot = null)
         {
             var settings = LoadSettings();
@@ -474,105 +434,62 @@ namespace ReignServer
             var slots = GlobalKeySlots.Where(slot => onlySlot == null || slot == onlySlot)
                 .Select(slot => GlobalKeyRow(settings, slot, GlobalKeyTarget(settings, slot, catalog), keys)).ToList();
             return new Dictionary<string, object> { ["ok"] = true, ["available"] = available, ["enrolled"] = ReadString(status, "outcome", "") != "not_enrolled",
-                ["localKeyWorkflow"] = true,
                 ["outcome"] = available ? "listed" : ReadString(status, "outcome", "unavailable"), ["slots"] = slots,
                 ["settingsRevision"] = ReadString(settings, "settingsRevision", "") };
         }
 
-        // Explicit per-slot save: create a new global key, rotate the bound key (same UUID, revision CAS) or bind an
-        // existing key. Serialized, checked against the caller's binding snapshot, and only a confirmed global result with
-        // matching metadata changes the local reference; a later local conflict reports saved_not_bound and never retries.
+        // Explicit per-slot choice of one listed global key, needed when several match. Keys are created and edited only in
+        // DwemerDistro. Serialized, checked against the caller's binding snapshot, and only a key with the slot's provider
+        // and origin is recorded; a later local conflict reports saved_not_bound and never retries.
         internal static Dictionary<string, object> SaveGlobalKey(Dictionary<string, object> payload,
-            Func<string, Dictionary<string, object>, string, string, bool, bool> bind = null, Func<Dictionary<string, object>> settingsSource = null)
+            Func<string, Dictionary<string, object>, string, string, bool> bind = null, Func<Dictionary<string, object>> settingsSource = null)
         {
             string slot = ReadString(payload, "slot", ""), mode = ReadString(payload, "mode", "");
-            string secret = ReadString(payload, "secret", "").Trim();
-            payload.Remove("secret");
-            if (!GlobalKeySlots.Contains(slot)) return GlobalKeyFail("invalid");
+            if (!GlobalKeySlots.Contains(slot) || mode != "bind") return GlobalKeyFail("invalid");
             if (!GlobalKeyWriteGate.Wait(TimeSpan.FromSeconds(20))) return GlobalKeyFail("busy");
             try
             {
                 var settings = (settingsSource ?? LoadSettings)();
                 string boundId = BoundKeyId(settings, slot);
                 if (!payload.ContainsKey("expectedKeyId") || ReadString(payload, "expectedKeyId", "") != boundId) return GlobalKeyFail("conflict");
-                // The custom endpoint key belongs to the endpoint the caller sees. An unsaved or stale URL is refused before any
-                // store call, so a key typed for a new endpoint is never filed under (and later sent to) the old one. If the
-                // endpoint changes after this check, the key is filed under the origin the caller confirmed and the binding CAS
-                // below refuses it (saved_not_bound).
+                // The custom endpoint key belongs to the endpoint the caller sees; an unsaved or stale URL is refused before any
+                // store call. If the endpoint changes after this check, the binding CAS below refuses it (saved_not_bound).
                 if (slot == "apiKey" && NormalizedOrigin(ReadString(payload, "expectedApiUrl", "")) != NormalizedOrigin(ReadString(settings, "apiUrl", "")))
                     return GlobalKeyFail("endpoint_changed");
                 var status = GlobalKeyCall("status", new Dictionary<string, object>());
                 if (!ReadBool(status, "ok", false)) return GlobalKeyFail(ReadString(status, "outcome", "unavailable"));
                 var target = GlobalKeyTarget(settings, slot, ReadDictionaryList(status, "providers"));
                 if (target.Provider == null) return GlobalKeyFail("invalid_endpoint");
-                string label = ReadString(payload, "label", "").Trim();
-                if (label.Length == 0) label = "Reign - " + GlobalKeySlotName(slot);
                 string keyId = ReadString(payload, "keyId", "");
-                Dictionary<string, object> reply;
-                if (mode == "create")
-                {
-                    if (secret.Length == 0 || IsMaskedSecretValue(secret)) return GlobalKeyFail("invalid");
-                    reply = GlobalKeyCall("create", new Dictionary<string, object> { ["provider"] = target.Provider, ["label"] = label,
-                        ["origin"] = target.Provider == "custom_openai" ? target.Origin : null, ["secret"] = secret });
-                    var key = ReadDictionary(reply, "key");
-                    keyId = ReadString(key, "key_id", "");
-                    // A created key must be exactly what was asked for; anything else is never bound.
-                    if (ReadBool(reply, "ok", false) && (ReadString(key, "provider", target.Provider) != target.Provider || ReadString(key, "origin", "") != target.Origin))
-                        reply = GlobalKeyFail("unknown");
-                }
-                else if (mode == "rotate")
-                {
-                    if (boundId.Length == 0 || keyId != boundId || ReadString(GlobalKeyBinding(settings, slot), "origin", "") != target.Origin)
-                        return GlobalKeyFail("conflict");
-                    // The stored key itself must still be this slot's provider and origin; another origin's key is never edited.
-                    var current = ReadDictionaryList(status, "keys").FirstOrDefault(k => ReadString(k, "key_id", "") == keyId);
-                    if (current == null) return GlobalKeyFail("missing");
-                    if (ReadString(current, "provider", "") != target.Provider || ReadString(current, "origin", "") != target.Origin) return GlobalKeyFail("wrong_provider");
-                    if (IsMaskedSecretValue(secret)) secret = "";
-                    reply = GlobalKeyCall("edit", new Dictionary<string, object> { ["key_id"] = keyId, ["revision"] = ReadInt(payload, "revision", 0),
-                        ["label"] = label, ["secret"] = secret });
-                    if (ReadBool(reply, "ok", false) && ReadString(ReadDictionary(reply, "key"), "key_id", keyId) != keyId) reply = GlobalKeyFail("unknown");
-                }
-                else if (mode == "bind")
-                {
-                    var match = ReadDictionaryList(status, "keys").FirstOrDefault(k => ReadString(k, "key_id", "") == keyId);
-                    reply = match == null ? GlobalKeyFail("missing")
-                        : ReadString(match, "provider", "") != target.Provider || ReadString(match, "origin", "") != target.Origin ? GlobalKeyFail("wrong_provider")
-                        : new Dictionary<string, object> { ["ok"] = true, ["outcome"] = "bound" };
-                }
-                else return GlobalKeyFail("invalid");
-                // Creating, selecting or replacing the value of a global key is an explicit choice of that key for the slot and
-                // clears its Reign-only key. A rename (rotate with no new value) changes nothing about which key is used.
-                bool clearReignOnlyKey = mode != "rotate" || secret.Length > 0;
-                secret = null;
+                var match = ReadDictionaryList(status, "keys").FirstOrDefault(k => ReadString(k, "key_id", "") == keyId);
+                var reply = match == null ? GlobalKeyFail("missing")
+                    : ReadString(match, "provider", "") != target.Provider || ReadString(match, "origin", "") != target.Origin ? GlobalKeyFail("wrong_provider")
+                    : new Dictionary<string, object> { ["ok"] = true, ["outcome"] = "bound" };
                 InvalidateGlobalKeyStatusCache();
                 string outcome = ReadString(reply, "outcome", "unavailable");
                 OperationsService.LogOperational("global_keys.save", new Dictionary<string, object> { ["slot"] = slot, ["mode"] = mode, ["outcome"] = outcome });
                 if (!ReadBool(reply, "ok", false) || !Guid.TryParse(keyId, out _))
                     return GlobalKeyFail(ReadBool(reply, "ok", false) ? "unknown" : outcome);
                 if (!(bind ?? SetGlobalKeyBinding)(slot, new Dictionary<string, object> { ["keyId"] = keyId, ["provider"] = target.Provider, ["origin"] = target.Origin },
-                        boundId, target.Origin, clearReignOnlyKey))
+                        boundId, target.Origin))
                     return new Dictionary<string, object> { ["ok"] = false, ["outcome"] = "saved_not_bound", ["keyId"] = keyId };
                 return new Dictionary<string, object> { ["ok"] = true, ["outcome"] = outcome, ["keyId"] = keyId };
             }
             finally { GlobalKeyWriteGate.Release(); }
         }
 
-        // Records (or removes) a binding in settings. clearReignOnlyKey (create, bind or a value replacement through Save key)
-        // also clears the slot's Reign-only key; a rename and an unbind leave it in place.
-        private static void ApplyGlobalKeyBinding(Dictionary<string, object> settings, string slot, Dictionary<string, object> binding, bool clearReignOnlyKey)
+        // Records (or removes) a binding in settings.
+        private static void ApplyGlobalKeyBinding(Dictionary<string, object> settings, string slot, Dictionary<string, object> binding)
         {
             var bindings = new Dictionary<string, object>(ReadDictionary(settings, "globalKeyBindings") ?? new Dictionary<string, object>());
             if (binding == null) bindings.Remove(slot);
             else bindings[slot] = binding;
             settings["globalKeyBindings"] = bindings;
-            if (binding != null && clearReignOnlyKey) settings[slot] = "";
         }
 
-        // Records (or removes) a reference only if the slot still has the expected binding and endpoint origin (see
-        // ApplyGlobalKeyBinding for the Reign-only key). The global key is never deleted.
-        private static bool SetGlobalKeyBinding(string slot, Dictionary<string, object> binding, string expectedKeyId, string expectedOrigin,
-            bool clearReignOnlyKey = true)
+        // Records (or removes) a reference only if the slot still has the expected binding and endpoint origin. The global
+        // key is never deleted.
+        private static bool SetGlobalKeyBinding(string slot, Dictionary<string, object> binding, string expectedKeyId, string expectedOrigin)
         {
             try
             {
@@ -581,7 +498,7 @@ namespace ReignServer
                     var settings = LoadSettingsCore();
                     if (BoundKeyId(settings, slot) != (expectedKeyId ?? "")
                         || (expectedOrigin != null && GlobalKeyTarget(settings, slot, null).Origin != expectedOrigin)) return false;
-                    ApplyGlobalKeyBinding(settings, slot, binding, clearReignOnlyKey);
+                    ApplyGlobalKeyBinding(settings, slot, binding);
                     settings["settingsRevision"] = DateTime.UtcNow.ToString("o");
                     Directory.CreateDirectory(Program.DataDir);
                     CampaignFileService.WriteJsonObject(Program.SettingsPath, settings);
@@ -613,13 +530,6 @@ namespace ReignServer
             }
             finally { GlobalKeyWriteGate.Release(); }
         }
-
-        // Policy hook for local provider-key writes through the settings save. A typed key is the user's Reign-only key for
-        // that slot and is accepted whether or not Global API Keys is enrolled and whether or not the slot is bound (it then
-        // overrides the binding). Blank and masked values never reach storage: MergeProviderSettings ignores them. Nothing is
-        // refused today; the parameters are kept for the call site and fixtures.
-        private static string LocalProviderKeyWriteRefusal(Dictionary<string, object> incoming, Dictionary<string, object> settings = null,
-            bool? enrolledForFixture = null) => null;
 
         internal static readonly HashSet<string> GlobalKeyApacheHosts = new HashSet<string>(StringComparer.Ordinal) { "127.0.0.1:8089", "localhost:8089", "[::1]:8089" };
         private static readonly HashSet<string> GlobalKeyDirectHosts = new HashSet<string>(StringComparer.Ordinal) { "127.0.0.1:5101", "localhost:5101", "[::1]:5101" };

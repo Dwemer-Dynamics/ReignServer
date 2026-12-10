@@ -209,7 +209,7 @@ namespace ReignServer
                 || raw.IndexOf("invalid_api_key", StringComparison.OrdinalIgnoreCase) >= 0
                 || raw.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                return "API key missing or rejected. Open Server Diagnostics, save the key, then run Test LLM Key.";
+                return "API key missing or rejected. Add the key in DwemerDistro Global API Keys, then run Test LLM Key.";
             }
 
             return "The AI provider request failed. Open Server Diagnostics and the Audit Viewer for details.";

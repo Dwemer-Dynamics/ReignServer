@@ -42,7 +42,6 @@ namespace ReignServer
                 ["codexExecutable"] = "codex",
                 ["codexHome"] = "",
                 ["apiUrl"] = "https://nano-gpt.com/api/v1/chat/completions",
-                ["apiKey"] = "",
                 ["siteUrl"] = "",
                 ["appTitle"] = "Bannerlord Reign",
                 ["dialogueModel"] = "zai-org/glm-5.2",
@@ -124,12 +123,10 @@ namespace ReignServer
                 ["portraitNanoGptChatCompletionsUrl"] = "https://nano-gpt.com/api/v1/chat/completions",
                 [PortraitsService.LocalModelGenerationsKey] = PortraitsService.DefaultLocalModelGenerationsUrl,
                 [PortraitsService.LocalModelEditsKey] = PortraitsService.DefaultLocalModelEditsUrl,
-                ["portraitNanoGptApiKey"] = "",
                 ["portraitNanoGptImageModel"] = "gpt-image-1.5",
                 ["portraitAtlasGenerateImageUrl"] = "https://api.atlascloud.ai/api/v1/model/generateImage",
                 ["portraitAtlasUploadMediaUrl"] = "https://api.atlascloud.ai/api/v1/model/uploadMedia",
                 ["portraitAtlasPredictionUrlPrefix"] = "https://api.atlascloud.ai/api/v1/model/prediction/",
-                ["portraitAtlasApiKey"] = "",
                 ["portraitAtlasImageModel"] = "xai/grok-imagine-image/edit",
                 ["portraitAtlasWanNegativePrompt"] = PortraitsService.DefaultAtlasWan25NegativePrompt,
                 ["portraitImageStrength"] = 0.75d,
@@ -215,7 +212,7 @@ namespace ReignServer
                 return DefaultSettings();
             }
             bool secretsRecovered = RecoverInstalledSettingsSecrets(settings, !settingsFileExisted);
-            SanitizeBoundKeySlots(settings);
+            bool localKeysDropped = DropLocalProviderKeys(settings);
             bool portraitSettingsChanged = NormalizePortraitImageSettings(settings);
             bool constructionBudgetChanged = CharactersService.NormalizeCharacterConstructionBudget(settings);
             bool memorySettingsChanged = NormalizeMemorySettings(settings);
@@ -224,7 +221,7 @@ namespace ReignServer
             bool codexOptionsChanged = LlmProviderService.NormalizeCodexOptions(settings);
             DialogueService.NormalizePromptCacheSettings(settings);
             DialogueService.NormalizeReasoningSettings(settings);
-            if (!settingsFileExisted || secretsRecovered || portraitSettingsChanged || constructionBudgetChanged || memorySettingsChanged || architectureSettingsChanged || llmProviderSettingsChanged || codexOptionsChanged)
+            if (!settingsFileExisted || secretsRecovered || localKeysDropped || portraitSettingsChanged || constructionBudgetChanged || memorySettingsChanged || architectureSettingsChanged || llmProviderSettingsChanged || codexOptionsChanged)
             {
                 settings["settingsRevision"] = DateTime.UtcNow.ToString("o");
                 Directory.CreateDirectory(Program.DataDir);
@@ -236,12 +233,14 @@ namespace ReignServer
                     ["architectureSettingsChanged"] = architectureSettingsChanged,
                     ["llmProviderSettingsChanged"] = llmProviderSettingsChanged,
                     ["secretsRecovered"] = secretsRecovered,
+                    ["localProviderKeysDropped"] = localKeysDropped,
                     ["settingsFileExisted"] = settingsFileExisted
                 });
             }
             // Reign's local vector worker uses its own loopback port 5102.
             settings["vectorWorkerUrl"] = "http://127.0.0.1:5102";
-            PersistInstalledSettingsSecrets(settings);
+            // Dropped provider keys are also removed from the installed vault (an explicit clear), so none can come back.
+            PersistInstalledSettingsSecrets(settings, localKeysDropped);
             LlmProviderService.ApplySettingsProviderConcurrency(settings);
             return settings;
         }
@@ -314,11 +313,8 @@ namespace ReignServer
                 return TestDict("ok", false, "error", "Existing settings could not be read. The original file was preserved; repair it before saving.");
             }
 
-            // Stale pre-upgrade shadows are cleared from the stored state before the merge, so a Reign-only key in this
-            // save is never mistaken for one.
-            SanitizeBoundKeySlots(settings);
-            string localKeyRefusal = LocalProviderKeyWriteRefusal(incoming, settings);
-            if (localKeyRefusal != null) return TestDict("ok", false, "error", localKeyRefusal, "outcome", "global_keys_required");
+            // Provider keys are never stored here; MergeProviderSettings also ignores any key value in the save.
+            DropLocalProviderKeys(settings);
             string processSettingRefusal = LlmProviderService.OperatorOwnedProcessSettingRefusal(settings, incoming);
             if (processSettingRefusal != null) return TestDict("ok", false, "error", processSettingRefusal, "outcome", "operator_setting_required");
             var storedEconomy = settings.Where(p => Reign.Core.Contracts.Economy.WarEconomyOptions.Switches.ContainsKey(p.Key)
@@ -332,18 +328,6 @@ namespace ReignServer
             {
                 incoming = new Dictionary<string, object>(incoming);
                 incoming.Remove("expectedSettingsRevision");
-            }
-            // A Reign-only custom endpoint key belongs to the API URL the caller saw, exactly like Save key: the save carries
-            // that URL and is refused before anything is stored unless its origin is the endpoint this save leaves in place.
-            if (incoming.ContainsKey("expectedApiUrl"))
-            {
-                string effectiveApiUrl = incoming.ContainsKey("apiUrl") ? ReadString(incoming, "apiUrl", "") : ReadString(settings, "apiUrl", "");
-                string expectedOrigin = NormalizedOrigin(ReadString(incoming, "expectedApiUrl", ""));
-                if (expectedOrigin == null || expectedOrigin != NormalizedOrigin(effectiveApiUrl))
-                    return TestDict("ok", false, "outcome", "endpoint_changed",
-                        "error", "The saved API URL differs from the one shown. Save Changes (or reload) first; nothing was saved.");
-                incoming = new Dictionary<string, object>(incoming);
-                incoming.Remove("expectedApiUrl");
             }
             string previousCodexSettingsIdentity = LlmProviderService.CodexSettingsIdentity(settings);
             string settingsBeforeMerge = Json.Serialize(settings);
@@ -388,7 +372,6 @@ namespace ReignServer
                 if (settingsPathForTests == null) LlmProviderService.ApplySettingsProviderConcurrency(settings);
                 var unchanged=SettingsForUi(settings);unchanged["ok"]=true;unchanged["unchanged"]=true;return unchanged;
             }
-            SanitizeBoundKeySlots(settings);
             settings["settingsRevision"] = DateTime.UtcNow.ToString("o");
             Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
             CampaignFileService.WriteJsonObject(settingsPath, settings);
@@ -623,18 +606,15 @@ namespace ReignServer
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown or non-sensitive key cannot be cleared." };
             }
 
-            // A Reign-only key is cleared first, even on a bound slot, so the slot returns to its global key. Clearing a bound
-            // slot without one unbinds it (the global key stays) and is a key mutation: same guard as the key routes.
-            bool globalSlot = GlobalKeySlots.Contains(key);
-            bool hadReignOnlyKey = false;
-            if (globalSlot)
+            // Provider slots hold no key value, only an optional binding. Clearing a bound slot unbinds it (the global key
+            // stays) and is a key mutation: same guard as the key routes.
+            if (GlobalKeySlots.Contains(key))
             {
                 Dictionary<string, object> current;
                 if (settingsPathForTests == null) current = LoadSettings();
                 else current = ReadSettingsFileForTests(settingsPathForTests);
-                hadReignOnlyKey = !string.IsNullOrWhiteSpace(ReadString(current, key, ""));
-                if (GlobalKeyBinding(current, key) != null && !hadReignOnlyKey)
-                    return request == null || !GlobalKeyRequestAllowed(request) ? GlobalKeyFail("forbidden") : UnbindGlobalKey(new Dictionary<string, object> { ["slot"] = key });
+                if (!HasGlobalKeyBindingEntry(current, key)) return new Dictionary<string, object> { ["ok"] = true, ["outcome"] = "unchanged" };
+                return request == null || !GlobalKeyRequestAllowed(request) ? GlobalKeyFail("forbidden") : UnbindGlobalKey(new Dictionary<string, object> { ["slot"] = key });
             }
             Dictionary<string, object> incoming = new Dictionary<string, object>
             {
@@ -643,12 +623,6 @@ namespace ReignServer
             Dictionary<string, object> result;
             if (settingsPathForTests == null) result = SaveSettings(incoming);
             else lock (SettingsSaveGate) result = SaveSettingsCore(incoming, out _, out _, settingsPathForTests);
-            if (globalSlot && ReadBool(result, "ok", false))
-            {
-                // The explicit clear still runs (it also clears the vault copy); the outcome says whether a key was removed.
-                if (hadReignOnlyKey) result["outcome"] = "local_cleared";
-                else result["outcome"] = "unchanged";
-            }
             OperationsService.LogOperational("settings.clear_key", new Dictionary<string, object> { ["key"] = key });
             return result;
         }
@@ -665,11 +639,11 @@ namespace ReignServer
             return settings;
         }
 
-        // The stored settings as a save would see them (file contents over defaults, one-time shadow cleanup applied).
+        // The stored settings as a save would see them (file contents over defaults, provider key values dropped).
         private static Dictionary<string, object> ReadSettingsFileForTests(string path)
         {
             var settings = ReadSettingsWithDefaults(path);
-            SanitizeBoundKeySlots(settings);
+            DropLocalProviderKeys(settings);
             return settings;
         }
 
@@ -715,7 +689,6 @@ namespace ReignServer
         internal static string SettingsFingerprint(Dictionary<string, object> settings)
         {
             settings = settings ?? LoadSettings();
-            string apiKey = ReadString(settings, LlmApiKeySlot(settings), "");
             return "llmProvider=" + LlmProviderService.NormalizeLlmProvider(ReadString(settings, "llmProvider", LlmProviderService.OpenAiCompatibleProvider))
                 + "|apiUrl=" + LlmProviderService.LlmApiUrl(settings)
                 + "|codexExecutable=" + ReadString(settings, "codexExecutable", "codex")
@@ -723,16 +696,12 @@ namespace ReignServer
                 + "|constructionModel=" + ActionPipelineService.ModelForRequest(settings, "character_construction")
                 + "|constructionMaxTokens=" + ReadInt(settings, "characterConstructionMaxTokens", Program.CharacterConstructionTokenCeiling)
                 + "|apiKeyPresent=" + ProviderKeyConfigured(settings, LlmApiKeySlot(settings), false)
-                + "|apiKeyBinding=" + ReadString(GlobalKeyBinding(settings, LlmApiKeySlot(settings)), "keyId", "")
-                + "|apiKeyLength=" + apiKey.Length;
+                + "|apiKeyBinding=" + ReadString(GlobalKeyBinding(settings, LlmApiKeySlot(settings)), "keyId", "");
         }
 
         internal static Dictionary<string, object> ServerDiagnostics()
         {
             Dictionary<string, object> settings = LoadSettings();
-            string apiKey = ReadString(settings, LlmApiKeySlot(settings), "");
-            string nanoKey = ReadString(settings, "portraitNanoGptApiKey", "");
-            string atlasKey = ReadString(settings, "portraitAtlasApiKey", "");
             FileInfo settingsInfo = File.Exists(Program.SettingsPath) ? new FileInfo(Program.SettingsPath) : null;
             Dictionary<string, object> failed = FailedCharacterSummary(ReadString(settings, "latestCampaignId", ""));
             return new Dictionary<string, object>
@@ -753,8 +722,7 @@ namespace ReignServer
                 ["dialogueModel"] = ActionPipelineService.ModelForRequest(settings, "dialogue"),
                 ["characterConstructionModel"] = ActionPipelineService.ModelForRequest(settings, "character_construction"),
                 ["characterConstructionMaxTokens"] = ReadInt(settings, "characterConstructionMaxTokens", Program.CharacterConstructionTokenCeiling),
-                ["apiKeyPresent"] = !string.IsNullOrWhiteSpace(apiKey),
-                ["apiKeyLength"] = apiKey.Length,
+                ["apiKeyPresent"] = ProviderKeyConfigured(settings, LlmApiKeySlot(settings)),
                 ["portraitProvider"] = ReadString(settings, "portraitProvider", "NanoGPT"),
                 ["portraitNanoGptImageModel"] = ReadString(settings, "portraitNanoGptImageModel", "gpt-image-1.5"),
                 ["portraitAtlasImageModel"] = ReadString(settings, "portraitAtlasImageModel", PortraitsService.DefaultAtlasImageModel),
@@ -763,10 +731,8 @@ namespace ReignServer
                 ["sceneryProvider"] = ReadString(settings, "sceneryProvider", "NanoGPT"),
                 ["sceneryNanoGptImageModel"] = ReadString(settings, "sceneryNanoGptImageModel", "gpt-image-1.5"),
                 ["sceneryAtlasImageModel"] = ReadString(settings, "sceneryAtlasImageModel", PortraitsService.DefaultAtlasImageModel),
-                ["portraitNanoGptKeyPresent"] = !string.IsNullOrWhiteSpace(nanoKey),
-                ["portraitNanoGptKeyLength"] = nanoKey.Length,
-                ["portraitAtlasKeyPresent"] = !string.IsNullOrWhiteSpace(atlasKey),
-                ["portraitAtlasKeyLength"] = atlasKey.Length,
+                ["portraitNanoGptKeyPresent"] = ProviderKeyConfigured(settings, "portraitNanoGptApiKey"),
+                ["portraitAtlasKeyPresent"] = ProviderKeyConfigured(settings, "portraitAtlasApiKey"),
                 ["database"] = ReignPostgreSqlStorage.Diagnostics(),
                 ["failedCharacters"] = failed,
                 ["unresolvedActionDeliveries"] = DialogueService.UnresolvedActionDeliverySummary(LatestCampaignId()),
@@ -799,7 +765,6 @@ namespace ReignServer
                 ["apiUrl"] = LlmProviderService.LlmApiUrl(settings),
                 ["model"] = ReadString(llm, "model", ActionPipelineService.ModelForRequest(settings, requestType)),
                 ["apiKeyPresent"] = ProviderKeyConfigured(settings, LlmApiKeySlot(settings)),
-                ["apiKeyLength"] = ReadString(settings, LlmApiKeySlot(settings), "").Length,
                 ["providerDurationMs"] = ReadLong(llm, "durationMs", 0),
                 ["totalMs"] = timer.ElapsedMilliseconds,
                 ["content"] = ReadString(llm, "content", ""),

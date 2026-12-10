@@ -712,7 +712,7 @@ namespace ReignServer
             if (lowered.Contains("missing_api_key") || lowered.Contains("invalid authentication")
                 || lowered.Contains("invalid_api_key") || lowered.Contains("unauthorized") || lowered.Contains("\"status\":401"))
             {
-                return "The main LLM API key is missing or rejected. Open the Reign Control Center, save the key under Server Diagnostics, then run Test LLM Key.";
+                return "The main LLM API key is missing or rejected. Add the key in DwemerDistro Global API Keys, then run Test LLM Key in the Reign Control Center.";
             }
 
             if (lowered.Contains("forbidden") || lowered.Contains("\"status\":403"))
