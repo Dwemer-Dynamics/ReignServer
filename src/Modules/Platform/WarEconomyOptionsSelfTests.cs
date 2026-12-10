@@ -44,8 +44,8 @@ namespace ReignBetaServer
                 && !originalFields.Keys.Any(EconomyOptions.IsQuietTradeOption)
                 && !EconomyOptions.Defaults.QuietTradeEnabled
                 && EconomyOptions.Defaults.QuietTradeRate(true) == .12 && EconomyOptions.Defaults.QuietTradeRate(false) == .16
-                && EconomyOptions.Defaults.QuietTradeWartimeEnabled && EconomyOptions.Defaults.QuietTravelRankRate == .15
-                && EconomyOptions.Defaults.QuietFreightRebateRate == .03 && EconomyOptions.Defaults.QuietFreightTownDailyCap == 250);
+                && EconomyOptions.Defaults.QuietTradeWartimeEnabled && EconomyOptions.Defaults.QuietTravelRankRate == .25
+                && EconomyOptions.Defaults.QuietFreightRebateRate == .06 && EconomyOptions.Defaults.QuietFreightTownDailyCap == 250);
             foreach (var pair in EconomyOptions.Switches)
             {
                 Check(pair.Key + ".strict", ValidateWarEconomyPatch(settings, TestDict(pair.Key, false)) == ""

@@ -61,14 +61,15 @@ namespace Reign.Core.Contracts.Actions
                 if (journal.CommittedHash != hash) throw new InvalidOperationException("The operation ID already belongs to different terms.");
                 return Receipt(journal, "Existing operation; no resources changed.", now);
             }
-            if (a.State != AgreementState.Accepted || (!a.HasRequiredConsents && !(operatorAuthorized && a.Origin == ActionOrigin.Console)))
+            if (a.State != AgreementState.Accepted || (a.Origin == ActionOrigin.Developer && !operatorAuthorized)
+                || (!a.HasRequiredConsents && !(operatorAuthorized && AgreementRules.IsOperatorOrigin(a.Origin))))
                 throw new InvalidOperationException("The required participants must authorize the exact current terms.");
             var errors = backend.Preflight(a);
             if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
             // Capture every term before the first mutation, including repeated claims on one resource.
             journal.Steps = a.Clauses.Select(c => new AgreementStep { ClauseId = c.Id, Snapshot = backend.Capture(a, c) }).ToList();
             journal.CommittedHash = hash;
-            journal.OperatorAuthorized = operatorAuthorized && a.Origin == ActionOrigin.Console;
+            journal.OperatorAuthorized = operatorAuthorized && AgreementRules.IsOperatorOrigin(a.Origin);
             journal.ArrivalDay = now + Math.Max(0, backend.DeliveryDays(a));
             a.State = AgreementState.Reserved;
             backend.SaveJournal(journal);
@@ -174,14 +175,15 @@ namespace Reign.Core.Contracts.Actions
                 && c.Arguments.TryGetValue("terms.orderId", out var target) && target == orderId
                 && clause != null && c.ActorId == clause.ActorId && c.RecipientId == clause.RecipientId);
             if (cancellation == null || accepted == null || string.IsNullOrWhiteSpace(orderId) || !targetsOrder
-                || cancellation.CommittedHash != accepted.TermsHash() || !accepted.HasBothConsents
+                || cancellation.CommittedHash != accepted.TermsHash()
+                || !(accepted.HasBothConsents || cancellation.OperatorAuthorized && accepted.Origin == ActionOrigin.Developer)
                 || accepted.State != AgreementState.Completed || cancellation.Steps.Count != accepted.Clauses.Count
                 || cancellation.Steps.Count == 0
                 || accepted.Clauses.Any(c => cancellation.Steps.Count(s => s.ClauseId == c.Id) != 1)
                 || cancellation.Steps.Any(s => !s.Reserved || !s.Started || !s.Completed || s.Returned || s.FulfilledInstallments <= 0)
                 || accepted.PlayerId != a.PlayerId || accepted.NpcId != a.NpcId
                 || journal.CommittedHash != a.TermsHash()
-                || !(a.HasRequiredConsents || journal.OperatorAuthorized && a.Origin == ActionOrigin.Console)
+                || !(a.HasRequiredConsents || journal.OperatorAuthorized && AgreementRules.IsOperatorOrigin(a.Origin))
                 || step == null || clause == null || IsAsset(clause) || !step.Reserved || !step.Started || step.Completed || step.Returned)
                 throw new InvalidOperationException("Cancellation requires the exact observed order and completed mutual consent.");
             if (a.State == AgreementState.Cancelled) return Receipt(journal, "Existing mutual cancellation; no resources changed.", now);
@@ -222,7 +224,9 @@ namespace Reign.Core.Contracts.Actions
                 || !term.Arguments.TryGetValue("meetingRevision", out var revision)
                 || revision != meetingRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 || a.PlayerId != b.PlayerId || a.NpcId != b.NpcId || first.ActorId != term.ActorId || first.RecipientId != term.RecipientId
-                || !a.HasRequiredConsents || !b.HasRequiredConsents || original.CommittedHash != a.TermsHash() || control.CommittedHash != b.TermsHash()
+                || !(a.HasRequiredConsents || original.OperatorAuthorized && a.Origin == ActionOrigin.Developer)
+                || !(b.HasRequiredConsents || control.OperatorAuthorized && b.Origin == ActionOrigin.Developer)
+                || original.CommittedHash != a.TermsHash() || control.CommittedHash != b.TermsHash()
                 || before.ClauseId != first.Id || after.ClauseId != term.Id || !before.Reserved || !before.Started || before.Completed || before.Returned
                 || !after.Reserved || !after.Started || after.Returned
                 || (b.State != AgreementState.Waiting && b.State != AgreementState.Completed)

@@ -377,6 +377,7 @@ namespace ReignBetaServer
             "POST exact Ordinal /party-chat/history read",
             "POST exact Ordinal /tavern-house/respond read",
             "POST exact Ordinal /tavern-house/turn-plan read",
+            "POST exact Ordinal /tavern-house/prepare-developer-visit read",
             "POST exact Ordinal /tavern-house/confirm read",
             "POST exact Ordinal /tavern-house/scene read",
             "POST exact Ordinal /tavern-house/close read",

@@ -126,6 +126,28 @@ namespace ReignBetaServer
             finally { CultureInfo.CurrentCulture = priorCulture; }
 
             var remote = Gift(40); Agree(remote); var backend = new AgreementTestBackend { TravelDays = 2 }; var journal = new AgreementJournal { Agreement = remote };
+            var forced = Gift(20);
+            forced.Origin = ActionOrigin.Developer;
+            forced.Channel = AgreementChannel.InPerson;
+            forced.State = AgreementState.Accepted;
+            var developerJournal = new AgreementJournal { Agreement = forced };
+            var developerBackend = new AgreementTestBackend();
+            bool unauthorizedBlocked = false;
+            try { ReignAgreementEngine.Commit(developerJournal, developerBackend, 1); }
+            catch (InvalidOperationException) { unauthorizedBlocked = true; }
+            Check("developer_requires_operator_authority", unauthorizedBlocked && !developerJournal.OperatorAuthorized
+                && developerBackend.Player == 100 && developerBackend.Applies == 0);
+            var developerReceipt = ReignAgreementEngine.Commit(developerJournal, developerBackend, 1, operatorAuthorized: true);
+            var developerReplay = ReignAgreementEngine.Commit(developerJournal, developerBackend, 1, operatorAuthorized: true);
+            var developerPayment = ReignAgreementPaymentFacts.Capture(new[] { developerJournal }, "player", "npc").Rows.SingleOrDefault();
+            Check("developer_applies_once_without_fabricated_consent_and_retains_payment",
+                developerReceipt.State == AgreementState.Completed && developerReplay.State == AgreementState.Completed
+                && developerJournal.OperatorAuthorized && !forced.HasRequiredConsents && forced.NpcAcceptedHash.Length == 0
+                && developerBackend.Player == 80 && developerBackend.Npc == 20 && developerBackend.Applies == 1
+                && developerPayment?.Amount == 20);
+            move.Origin = ActionOrigin.Developer;
+            Check("developer_preserves_conversation_movement_constraints",
+                AgreementRules.Validate(move, ReignActionCatalog.Find, 1).Any(x => x.Contains("movement")));
             ReignAgreementEngine.Commit(journal, backend, 1);
             Check("remote_money_reserved", backend.Player == 60 && backend.Npc == 0 && backend.Escrow == 40 && remote.State == AgreementState.InTransit);
             ReignAgreementEngine.Advance(journal, backend, 2);

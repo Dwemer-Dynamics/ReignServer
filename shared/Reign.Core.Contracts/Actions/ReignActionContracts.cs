@@ -8,7 +8,7 @@ using System.Text;
 namespace Reign.Core.Contracts.Actions
 {
     public enum AgreementState { Draft, Offered, Counteroffered, Accepted, Reserved, InTransit, Waiting, Completed, Rejected, Cancelled, Impossible, RecoveryRequired }
-    public enum ActionOrigin { Conversation, Console, Autonomous, GuardedTest }
+    public enum ActionOrigin { Conversation, Console, Autonomous, GuardedTest, Developer }
     public enum AgreementChannel { Unknown = 0, InPerson = 1, Correspondence = 2 }
     public enum TermTiming { Immediate, OnArrival, OnCondition, Installment }
 
@@ -152,9 +152,12 @@ namespace Reign.Core.Contracts.Actions
 
     public static class AgreementRules
     {
+        public static bool IsOperatorOrigin(ActionOrigin origin) => origin == ActionOrigin.Console || origin == ActionOrigin.Developer;
+
         public static bool IsImmediateInPerson(ActionAgreement agreement) => agreement != null
-            && agreement.Origin == ActionOrigin.Conversation && agreement.Channel == AgreementChannel.InPerson
-            && !string.IsNullOrWhiteSpace(agreement.ConversationId);
+            && agreement.Channel == AgreementChannel.InPerson
+            && (agreement.Origin == ActionOrigin.Developer || agreement.Origin == ActionOrigin.Conversation
+                && !string.IsNullOrWhiteSpace(agreement.ConversationId));
         // A completed native journal permits confirmation of the original terms,
         // never a new delivery or caller-supplied consent. Callers bind the draft
         // to their independently observed conversation before comparing hashes.
@@ -226,8 +229,9 @@ namespace Reign.Core.Contracts.Actions
                     || c.IntervalDays != 0 || c.ConditionKind.Length != 0 || c.Timing != TermTiming.Immediate))
                     errors.Add("A declaration is submitted when sent and cannot be scheduled or conditional.");
             }
+            bool conversationTerms = a.Origin == ActionOrigin.Conversation || a.Origin == ActionOrigin.Developer;
             if (a.Clauses.Any(c => c.ActionId == RulerInfluenceActionId)
-                && (a.Origin != ActionOrigin.Conversation || a.Channel == AgreementChannel.Correspondence))
+                && (!conversationTerms || a.Channel == AgreementChannel.Correspondence))
                 errors.Add("Appeal directly to the ruler in conversation.");
             foreach (var c in a.Clauses)
             {
@@ -239,23 +243,23 @@ namespace Reign.Core.Contracts.Actions
                 errors.AddRange(ReignSpouseSeparation.Validate(a, c));
                 if (c.ActionId == ReignNegotiatedRelease.ActionId && !ReignNegotiatedRelease.ValidParties(a, c))
                     errors.Add("Ask the present captor for an immediate, in-person release to you.");
-                if (a.Origin == ActionOrigin.Conversation && !definition.ConversationEligible) errors.Add("This action is available only to an operator.");
-                if (a.Origin == ActionOrigin.Conversation && definition.ConversationEligible
+                if (conversationTerms && !definition.ConversationEligible) errors.Add("This action is available only to an operator.");
+                if (conversationTerms && definition.ConversationEligible
                     && !ReignActionConversationPolicy.Allows(definition, c.ActorId == a.PlayerId))
                     errors.Add("This action cannot be performed in the selected conversation direction.");
                 if (c.ActorId != a.PlayerId && c.ActorId != a.NpcId) errors.Add("The acting person must participate in this agreement.");
                 if (c.RecipientId != a.PlayerId && c.RecipientId != a.NpcId) errors.Add("The recipient must participate in this agreement.");
                 if (c.ActorId == c.RecipientId) errors.Add("An action must be between the two distinct participants.");
-                if (a.Origin == ActionOrigin.Conversation && c.Arguments.Any(kv =>
+                if (conversationTerms && c.Arguments.Any(kv =>
                     !ReignActionConversationPolicy.AllowsParticipantSelection(c.ActionId, kv.Key, kv.Value, c.ActorId, c.RecipientId)))
                     errors.Add("This action requires a distinct, eligible target from this conversation.");
                 if (c.ActionId == "pledge_rebellion_support" && (c.ActorId != a.NpcId || c.RecipientId != a.PlayerId))
                     errors.Add("The approached lord pledges support to the player; use Join rebellion for the player's allegiance.");
-                if (a.Origin == ActionOrigin.Conversation && c.ActionId == "marriage_alliance"
+                if (conversationTerms && c.ActionId == "marriage_alliance"
                     && (c.Arguments.TryGetValue("terms.marriageHero1StringId", out string? spouseOne) && spouseOne != c.ActorId
                         || c.Arguments.TryGetValue("terms.marriageHero2StringId", out string? spouseTwo) && spouseTwo != c.RecipientId))
                     errors.Add("Personal marriage must name the two consenting participants exactly.");
-                if (definition.MovesActor && c.ActorId == a.PlayerId && a.Origin == ActionOrigin.Conversation) errors.Add("The player controls their own movement.");
+                if (definition.MovesActor && c.ActorId == a.PlayerId && conversationTerms) errors.Add("The player controls their own movement.");
                 if (c.DurationDays > 0 && definition.DurationParameter.Length == 0) errors.Add("This action has no duration term.");
                 if (c.DurationDays > 0 && c.Arguments.TryGetValue(definition.DurationParameter, out string? durationValue)
                     && (!double.TryParse(durationValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double duration)
@@ -288,7 +292,7 @@ namespace Reign.Core.Contracts.Actions
                 foreach (var key in c.Arguments.Keys)
                     if (!definition.Parameters.Any(p => p.Key == key)) errors.Add("Unknown parameter: " + key);
             }
-            errors.AddRange(TavernHouseVisitAction.Validate(a));
+            errors.AddRange(TavernHouseVisitAction.Validate(a, allowDeveloper: a.Origin == ActionOrigin.Developer));
             foreach (var group in a.Clauses.Where(c => c.ActionId == "government.support_vote")
                 .GroupBy(c => c.ActorId + "\n" + (c.Arguments.TryGetValue("businessId", out var id) ? id : "")))
                 if (group.Select(c => c.Arguments.TryGetValue("optionId", out var option) ? option : "").Distinct(StringComparer.Ordinal).Count() > 1)

@@ -257,7 +257,9 @@ PostgreSQL full-text search. See
 
 ## Linux / WSL deployment
 
-The server runs in its own `ReignServer` WSL distro (Debian):
+By default the server runs inside the launcher's DwemerDistro WSL distro, where DwemerDistro Core's `ddistro_server`
+(install/update/repair) and `ddistro_reign` (lifecycle, activation, rollback) manage it and distro startup starts an
+activated Reign. The alternative layout is a dedicated `ReignServer` WSL distro (Debian) using this repository's controls:
 
 - `scripts/reignctl` (installed to `/usr/local/bin/reignctl`) owns the lifecycle: `start`, `stop`, `status`,
   `prepare` (pinned dependencies and models), `activate` / `rollback`, `rollback-list`, `repair-permissions`,
