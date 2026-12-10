@@ -5,7 +5,7 @@ description: Build, deploy, and update the local Reign Bannerlord client and Rei
 
 # Reign local deployment
 
-This procedure applies to the alternative dedicated `ReignServer` WSL distro. In the default layout Reign runs inside the launcher's DwemerDistro distro, where DwemerDistro Core's `ddistro_server install|update|repair reign` and `ddistro_reign` own installation, activation and lifecycle, and distro startup starts an activated Reign; `Deploy-LocalWsl.ps1` does not target that layout.
+This procedure applies to the alternative dedicated `ReignServer` WSL distro. In the default layout Reign runs inside the launcher's DwemerDistro distro, where DwemerDistro Core's `ddistro_server install|update|repair reign` and the server's `scripts/distro-service.sh` hook own installation, activation and lifecycle, and distro startup starts an activated Reign; `Deploy-LocalWsl.ps1` does not target that layout.
 
 Use the paired Reign and ReignServer checkouts. Read their AGENTS.md, confirm origins and dirty work, and run `scripts/Connect-Repositories.ps1` only if the required sibling junctions are absent. Server-owned source belongs in ReignServer.
 

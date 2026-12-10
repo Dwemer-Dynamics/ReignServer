@@ -5,7 +5,7 @@ description: Deploy or update only ReignServer inside its own ReignServer WSL di
 
 # ReignServer WSL deployment
 
-This procedure applies to the alternative dedicated `ReignServer` WSL distro. In the default layout Reign runs inside the launcher's DwemerDistro distro, where DwemerDistro Core's `ddistro_server install|update|repair reign` and `ddistro_reign` own installation, activation and lifecycle, and distro startup starts an activated Reign; `Deploy-LocalWsl.ps1` does not target that layout.
+This procedure applies to the alternative dedicated `ReignServer` WSL distro. In the default layout Reign runs inside the launcher's DwemerDistro distro, where DwemerDistro Core's `ddistro_server install|update|repair reign` and the server's `scripts/distro-service.sh` hook own installation, activation and lifecycle, and distro startup starts an activated Reign; `Deploy-LocalWsl.ps1` does not target that layout.
 
 When installation must leave services stopped, pass `-LeaveStopped`. It preserves artifact and inventory verification and suppresses service startup during success and recovery. Skip live health and stop/start checks in this mode and report them as deferred. Never launch Bannerlord.
 
