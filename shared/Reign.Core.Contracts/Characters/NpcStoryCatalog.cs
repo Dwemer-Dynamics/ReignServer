@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     /// <summary>Authored experiences. Locations and names are bindings, not extra catalogue entries.</summary>
     public static class NpcStoryCatalog

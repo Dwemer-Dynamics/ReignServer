@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {
@@ -106,7 +106,7 @@ namespace ReignBetaServer
             add("installed_all_campaign_roster", string.IsNullOrWhiteSpace(ReadString(installed, "error", ""))
                 && installedModules.ContainsKey("SandBox") && installedModules["SandBox"] > 0
                 && installedModules.ContainsKey("NavalDLC") && installedModules["NavalDLC"] > 0
-                && installedModules.ContainsKey("ReignBeta") && installedModules["ReignBeta"] > 0,
+                && installedModules.ContainsKey("Reign") && installedModules["Reign"] > 0,
                 "The default roster merges fixed adult NPCs from Native/Sandbox, War Sails, and Reign module data.");
             add("campaign_independent_roster", ReadString(installed, "campaignId", "") == "installed_module_roster"
                 && !ReadDictionaryList(installed, "heroes").Any(x => ReadString(x, "heroStringId", "").Equals("main_hero", StringComparison.OrdinalIgnoreCase)),

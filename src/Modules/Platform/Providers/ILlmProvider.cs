@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>
     /// One chat-completion provider behind <see cref="LlmProviderService"/>'s transport (the provider drivers, like

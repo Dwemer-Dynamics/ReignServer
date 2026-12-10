@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {
@@ -29,7 +29,7 @@ namespace ReignBetaServer
 
             string sandboxData = Path.Combine(modulesRoot, "SandBox", "ModuleData");
             string navalData = Path.Combine(modulesRoot, "NavalDLC", "ModuleData");
-            string reignData = Path.Combine(modulesRoot, "ReignBeta", "ModuleData");
+            string reignData = Path.Combine(modulesRoot, "Reign", "ModuleData");
             List<string> sourceFiles = new[]
             {
                 Path.Combine(sandboxData, "lords.xml"), Path.Combine(sandboxData, "heroes.xml"),
@@ -175,7 +175,7 @@ namespace ReignBetaServer
                 };
                 addModule("SandBox", Path.Combine(sandboxData, "lords.xml"), Path.Combine(sandboxData, "heroes.xml"), "native_sandbox");
                 addModule("NavalDLC", Path.Combine(navalData, "naval_lords.xml"), Path.Combine(navalData, "heroes.xml"), "war_sails");
-                addModule("ReignBeta", Path.Combine(reignData, "reign_court_lords.xml"), Path.Combine(reignData, "reign_court_heroes.xml"), "reign_court");
+                addModule("Reign", Path.Combine(reignData, "reign_court_lords.xml"), Path.Combine(reignData, "reign_court_heroes.xml"), "reign_court");
 
                 List<Dictionary<string, object>> kingdomRows = kingdoms.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(pair =>
                 {

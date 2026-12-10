@@ -142,7 +142,7 @@ public partial class MainWindow : Window
         var warSailsCount = _characters.Count(character =>
             character.SourceModule.Equals("NavalDLC", StringComparison.OrdinalIgnoreCase));
         var reignCount = _characters.Count(character =>
-            character.SourceModule.Equals("ReignBeta", StringComparison.OrdinalIgnoreCase));
+            character.SourceModule.Equals("Reign", StringComparison.OrdinalIgnoreCase));
         CharacterCountText.Text =
             $"{_filteredCharacters.Count:N0} of {_characters.Count:N0} characters  |  " +
             $"Native {nativeCount:N0}  |  War Sails {warSailsCount:N0}  |  Reign {reignCount:N0}";
@@ -766,7 +766,7 @@ public partial class MainWindow : Window
                 installedSharedRoot: Path.Combine(
                     _gameRoot,
                     "Modules",
-                    "ReignBeta",
+                    "Reign",
                     "PortraitCache",
                     "_shared"),
                 renderProfile: renderProfile);

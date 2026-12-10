@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class ActionPipelineService
     {
@@ -164,7 +164,7 @@ namespace ReignBetaServer
                 && !ReadString(record, "serverActionId", "").StartsWith("pa_", StringComparison.Ordinal))
             {
                 string turn = FirstNonEmpty(ReadFirstString(DialogueService._playerActionTurn, "sceneTurnId", "turnId", "requestId"), OperationsService.EnsureCorrelationId(DialogueService._playerActionTurn));
-                record["serverActionId"] = "da_" + ReignBeta.Shared.Dialogue.PlayerActionRules.Hash(campaignId + "|" + DialogueService.ContinuityTimeline(DialogueService._playerActionTurn)
+                record["serverActionId"] = "da_" + Reign.Shared.Dialogue.PlayerActionRules.Hash(campaignId + "|" + DialogueService.ContinuityTimeline(DialogueService._playerActionTurn)
                     + "|" + turn + "|" + ReadString(record, "command", "") + "|" + ReadString(record, "actorHeroStringId", "") + "|" + ReadString(record, "targetHeroStringId", "")).Substring(0, 48);
                 record["actionId"] = record["serverActionId"];
             }

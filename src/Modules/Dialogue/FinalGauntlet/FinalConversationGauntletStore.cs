@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class FinalGauntletStore
     {

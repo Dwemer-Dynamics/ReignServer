@@ -11,7 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class VerificationService
     {

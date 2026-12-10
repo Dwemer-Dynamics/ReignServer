@@ -7,7 +7,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

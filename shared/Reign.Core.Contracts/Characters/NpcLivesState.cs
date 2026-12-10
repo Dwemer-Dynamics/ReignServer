@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     public sealed class NpcLifeFact
     {

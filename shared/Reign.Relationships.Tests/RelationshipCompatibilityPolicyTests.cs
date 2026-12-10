@@ -1,5 +1,5 @@
 using Reign.Relationships;
-using ReignBeta.Shared;
+using Reign.Shared;
 
 namespace Reign.Relationships.Tests;
 

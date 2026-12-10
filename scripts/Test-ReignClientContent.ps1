@@ -6,15 +6,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath $Workspace).Path
-$sourceModule = Join-Path $workspaceRoot 'ReignBeta'
+$sourceModule = Join-Path $workspaceRoot 'Reign'
 $shipped = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache')
 $authoring = @('artwork','Core','docs','src','Testing','tools')
 $known = @($shipped) + @($authoring)
 $unknown = @(Get-ChildItem -LiteralPath $sourceModule -Directory | Where-Object { $_.Name -notin $known -and $_.Name -notin @('bin','obj','staging','server') })
-if ($unknown.Count) { throw "Unclassified ReignBeta directories: $($unknown.Name -join ', ')" }
+if ($unknown.Count) { throw "Unclassified Reign directories: $($unknown.Name -join ', ')" }
 foreach ($directory in $shipped) {
     if (-not (Test-Path -LiteralPath (Join-Path $sourceModule $directory) -PathType Container)) {
-        throw "Required shipped ReignBeta directory is missing: $directory"
+        throw "Required shipped Reign directory is missing: $directory"
     }
 }
 
@@ -45,19 +45,19 @@ foreach ($entry in $tavernEntries) {
     }
 }
 
-$tracked = @(& git -C $workspaceRoot ls-files -- 'ReignBeta/GUI' 'ReignBeta/ModuleData' 'ReignBeta/EventArt' 'ReignBeta/TavernArt' 'ReignBeta/Videos' 'ReignBeta/PortraitCache')
+$tracked = @(& git -C $workspaceRoot ls-files -- 'Reign/GUI' 'Reign/ModuleData' 'Reign/EventArt' 'Reign/TavernArt' 'Reign/Videos' 'Reign/PortraitCache')
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect tracked shipped client content.' }
 $trackedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($path in $tracked) { [void]$trackedSet.Add($path.Replace('\','/')) }
 foreach ($directory in $shipped) {
     $source = Join-Path $sourceModule $directory
     foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
-        $relative = 'ReignBeta/' + [IO.Path]::GetRelativePath($sourceModule,$file.FullName).Replace('\','/')
+        $relative = 'Reign/' + [IO.Path]::GetRelativePath($sourceModule,$file.FullName).Replace('\','/')
         if (-not $trackedSet.Contains($relative)) { throw "Shipped client file is not tracked: $relative" }
     }
 }
 foreach ($path in $trackedSet) {
-    $relative = $path.Substring('ReignBeta/'.Length).Replace('/','\')
+    $relative = $path.Substring('Reign/'.Length).Replace('/','\')
     $source = Join-Path $sourceModule $relative
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Tracked client content is missing: $path" }
     if ($StagedModule) {
@@ -76,7 +76,7 @@ foreach ($path in $trackedSet) {
 if ($StagedModule) {
     $stageFiles = @(foreach ($directory in $shipped) {
         Get-ChildItem -LiteralPath (Join-Path $StagedModule $directory) -File -Recurse | ForEach-Object {
-            'ReignBeta/' + [IO.Path]::GetRelativePath($StagedModule,$_.FullName).Replace('\','/')
+            'Reign/' + [IO.Path]::GetRelativePath($StagedModule,$_.FullName).Replace('\','/')
         }
     })
     foreach ($path in $stageFiles) { if (-not $trackedSet.Contains($path)) { throw "Unexpected staged client content: $path" } }

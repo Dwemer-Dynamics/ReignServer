@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     /// <summary>Suppresses settlement-entry commerce only for a synchronously relocated party.</summary>
     public sealed class NpcPartyRelocationScope : IDisposable

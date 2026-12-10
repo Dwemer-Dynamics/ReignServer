@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using AIPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {

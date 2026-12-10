@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Reign.Core.Contracts.Actions;
 using Reign.Relationships;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {
@@ -86,53 +86,225 @@ namespace ReignBetaServer
                     if(!SnapshotMarriageEligible(a,b)||MarriagePairAlreadyActive(c,timeline,aid,bid))continue;
                     eligiblePairs++;
                     var other=clans.FirstOrDefault(x=>ReadString(x,"clanId","")==ReadString(b,"clanId","")); if(other==null)continue;
-                    var quote=MarriageQuote(campaign,a,b,clan,other,kingdoms,year); if(quote==null)continue;
                     var otherLeader=nobles.FirstOrDefault(x=>ReadString(x,"heroStringId","")==ReadString(other,"leaderId",""))??new Dictionary<string,object>();
-                    double multiplier=ArrangedMarriageCourtshipMultiplier(c,aid,bid,day);
-                    string otherLeaderId = ReadString(other,"leaderId","");
-                    int houseA = houseDecisions.Adjustment(leaderId,ReadString(other,"clanId",""),bid);
-                    double approvalA=DynasticMarriageScore(clan,other,leader,a,b)*multiplier
-                        + (houseDecisions.Attitude(leaderId,bid) ?? 0)/5d + houseA;
-                    if(approvalA<25)continue;
-                    int houseB = houseDecisions.Adjustment(otherLeaderId,clanId,aid);
-                    double approvalB=DynasticMarriageScore(other,clan,otherLeader,b,a)*multiplier
-                        + (houseDecisions.Attitude(otherLeaderId,aid) ?? 0)/5d + houseB;
-                    int fee=ReadInt(quote,"fee",0); string payer=ReadString(quote,"payerId","");
-                    var payerClan=ReadString(clan,"leaderId","")==payer?clan:other;
-                    double available=ReadDouble(payerClan,"leaderGold",ReadDouble(payerClan,"gold",0))-ReservedMarriageGold(c,timeline,payer);
-                    string refusal=playerLetters && ReadBool(other,"isPlayerClan",false) ? "" : approvalB<25?"approval_too_low":available<fee?"insufficient_funds":"";
-                    var refusalTerms=new Dictionary<string,object>(quote);
-                    if(!ReadBool(quote,"royalException",false))refusalTerms.Remove("nativeYear");
-                    string signature=Json.Serialize(new object[]{timeline,leaderId,ReadString(other,"leaderId",""),aid,bid,refusalTerms,approvalB>=25,available>=fee});
-                    string key=Convert.ToBase64String(System.Security.Cryptography.SHA256.Create().ComputeHash(System.Text.Encoding.UTF8.GetBytes(signature)));
-                    if(refusal!=""&&RelationshipsStore.SelectArrangedMarriageRefusals(c, new Dictionary<string,object>{{"k",key},{"t",timeline}}).Any())continue;
-                    if(ReadBool(quote,"royalException",false)&&RoyalMarriageReserved(c,timeline,a,b,year))continue;
-                    choices.Add(new Dictionary<string,object>{{"a",a},{"b",b},{"other",other},{"otherLeader",otherLeader},{"quote",quote},
-                        {"approvalA",approvalA},{"approvalB",approvalB},{"houseA",houseA},{"houseB",houseB},{"rank",ArrangedMarriagePolicy.Rank(approvalA,approvalB,ReadInt(clan,"tier",0),ReadInt(other,"tier",0),ReadInt(quote,"fiefsA",0),ReadInt(quote,"fiefsB",0))},
-                        {"sum",approvalA+approvalB},{"gap",Math.Abs(ReadInt(clan,"tier",0)-ReadInt(other,"tier",0))},{"ids",aid+"|"+bid},{"refusal",refusal},{"refusalKey",key}});
+                    var choice = EvaluateArrangedChoice(c, campaign, timeline, day, year, kingdoms, clan, leader,
+                        a, other, otherLeader, b, houseDecisions, playerLetters);
+                    if (choice != null) choices.Add(choice);
                 }
-                var chosen=choices.OrderByDescending(x=>ReadDouble(x,"rank",0)).ThenByDescending(x=>ReadDouble(x,"sum",0)).ThenBy(x=>ReadInt(x,"gap",0)).ThenBy(x=>ReadString(x,"ids",""),StringComparer.Ordinal).FirstOrDefault();
+                var chosen = RankArrangedChoices(choices).FirstOrDefault();
                 if(chosen==null)continue;
-                var first=ReadDictionary(chosen,"a");var second=ReadDictionary(chosen,"b");var targetClan=ReadDictionary(chosen,"other");
-                var terms=ReadDictionary(chosen,"quote");double scoreA=ReadDouble(chosen,"approvalA",0),scoreB=ReadDouble(chosen,"approvalB",0);
-                string why=ReadString(chosen,"refusal","");
-                bool player=ReadBool(clan,"isPlayerClan",false)||ReadBool(targetClan,"isPlayerClan",false);
-                bool diplomatic=ReadString(clan,"kingdomId","")!=ReadString(targetClan,"kingdomId","")&&(ReadBool(clan,"isRulingClan",false)||ReadBool(targetClan,"isRulingClan",false));
-                var detail=new Dictionary<string,object>{{"leaderAApproval",scoreA},{"leaderBApproval",scoreB},{"compelled",true},{"marriageTerms",terms},{"refusalReason",why},{"refusalKey",ReadString(chosen,"refusalKey","")},{"diplomaticPackageRequired",diplomatic}};
-                detail["leaderAHouseAdjustment"]=ReadInt(chosen,"houseA",0);
-                detail["leaderBHouseAdjustment"]=ReadInt(chosen,"houseB",0);
-                CreateMarriageEvaluation(c,campaign,timeline,"arranged",why!=""?"refused":player?(playerLetters?"player_offer_pending":"player_court_pending"):diplomatic?"awaiting_diplomacy":"approved",day,first,second,clan,targetClan,Math.Min(scoreA,scoreB),
-                    ArrangedMarriageResentment(first,second,leader,scoreA),ArrangedMarriageResentment(second,first,ReadDictionary(chosen,"otherLeader"),scoreB),detail);
-                proposals++; if(why!="")refused++;
+                RecordArrangedChoice(c, campaign, timeline, day, clan, leader, chosen, playerLetters);
+                proposals++; if(ReadString(chosen,"refusal","")!="")refused++;
                 }
                 finally { maxLeaderMs=Math.Max(maxLeaderMs,leaderTimer.ElapsedMilliseconds); }
             }
+            var supplemental = playerLetters ? TrySupplementalPlayerOffer(c, campaign, timeline, day, period, year,
+                payload, nobles, clans, kingdoms, ref houseDecisions) : null;
+            if (supplemental != null && ReadString(supplemental, "status", "") == "queued") proposals++;
             var performance=TestDict("campaignId",campaign,"timelineId",timeline,"periodIndex",period,
                 "durationMs",stageTimer.ElapsedMilliseconds,"maxLeaderMs",maxLeaderMs,
                 "candidatePairs",candidatePairs,"eligiblePairs",eligiblePairs,"leaderRolls",rolls);
             // Log measured work, without copying snapshots or candidate details.
             try { OperationsService.LogOperational("relationships.arranged_marriage_performance",performance); } catch { }
-            return new Dictionary<string,object>{{"arrangedCreated",proposals},{"leaderRolls",rolls},{"periodIndex",period},{"refused",refused},{"policyVersion",ArrangedMarriagePolicy.Version}};
+            var result = TestDict("arrangedCreated", proposals, "leaderRolls", rolls, "periodIndex", period,
+                "refused", refused, "policyVersion", ArrangedMarriagePolicy.Version);
+            if (supplemental != null) result["playerOfferSupplement"] = supplemental;
+            return result;
+        }
+
+        private static IOrderedEnumerable<Dictionary<string, object>> RankArrangedChoices(IEnumerable<Dictionary<string, object>> choices)
+            => choices.OrderByDescending(choice => ReadDouble(choice, "rank", 0))
+                .ThenByDescending(choice => ReadDouble(choice, "sum", 0))
+                .ThenBy(choice => ReadInt(choice, "gap", 0))
+                .ThenBy(choice => ReadString(choice, "ids", ""), StringComparer.Ordinal);
+
+        private static Dictionary<string, object> EvaluateArrangedChoice(ReignDbConnection connection, string campaign,
+            string timeline, double day, int year, List<Dictionary<string, object>> kingdoms, Dictionary<string, object> clan,
+            Dictionary<string, object> leader, Dictionary<string, object> first, Dictionary<string, object> other,
+            Dictionary<string, object> otherLeader, Dictionary<string, object> second,
+            ReputationService.HouseDecisionContext houseDecisions, bool playerLetters)
+        {
+            var quote = MarriageQuote(campaign, first, second, clan, other, kingdoms, year);
+            if (quote == null) return null;
+
+            string firstId = ReadString(first, "heroStringId", ""), secondId = ReadString(second, "heroStringId", "");
+            string leaderId = ReadString(clan, "leaderId", ""), otherLeaderId = ReadString(other, "leaderId", "");
+            double multiplier = ArrangedMarriageCourtshipMultiplier(connection, firstId, secondId, day);
+            int houseA = houseDecisions.Adjustment(leaderId, ReadString(other, "clanId", ""), secondId);
+            double approvalA = DynasticMarriageScore(clan, other, leader, first, second) * multiplier
+                + (houseDecisions.Attitude(leaderId, secondId) ?? 0) / 5d + houseA;
+            if (approvalA < 25) return null;
+
+            int houseB = houseDecisions.Adjustment(otherLeaderId, ReadString(clan, "clanId", ""), firstId);
+            double approvalB = DynasticMarriageScore(other, clan, otherLeader, second, first) * multiplier
+                + (houseDecisions.Attitude(otherLeaderId, firstId) ?? 0) / 5d + houseB;
+            int fee = ReadInt(quote, "fee", 0);
+            string payer = ReadString(quote, "payerId", "");
+            var payerClan = leaderId == payer ? clan : other;
+            double available = ReadDouble(payerClan, "leaderGold", ReadDouble(payerClan, "gold", 0))
+                - ReservedMarriageGold(connection, timeline, payer);
+            string refusal = playerLetters && ReadBool(other, "isPlayerClan", false) ? ""
+                : approvalB < 25 ? "approval_too_low" : available < fee ? "insufficient_funds" : "";
+            var refusalTerms = new Dictionary<string, object>(quote);
+            if (!ReadBool(quote, "royalException", false)) refusalTerms.Remove("nativeYear");
+            string signature = Json.Serialize(new object[] { timeline, leaderId, otherLeaderId, firstId, secondId, refusalTerms, approvalB >= 25, available >= fee });
+            string key = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(signature)));
+            if (refusal != "" && RelationshipsStore.SelectArrangedMarriageRefusals(connection, TestDict("k", key, "t", timeline)).Any())
+                return null;
+            if (ReadBool(quote, "royalException", false) && RoyalMarriageReserved(connection, timeline, first, second, year))
+                return null;
+
+            int tierA = ReadInt(clan, "tier", 0), tierB = ReadInt(other, "tier", 0);
+            return TestDict("a", first, "b", second, "other", other, "otherLeader", otherLeader, "quote", quote,
+                "approvalA", approvalA, "approvalB", approvalB, "houseA", houseA, "houseB", houseB,
+                "rank", ArrangedMarriagePolicy.Rank(approvalA, approvalB, tierA, tierB, ReadInt(quote, "fiefsA", 0), ReadInt(quote, "fiefsB", 0)),
+                "sum", approvalA + approvalB, "gap", Math.Abs(tierA - tierB), "ids", firstId + "|" + secondId,
+                "refusal", refusal, "refusalKey", key);
+        }
+
+        private static void RecordArrangedChoice(ReignDbConnection connection, string campaign, string timeline,
+            double day, Dictionary<string, object> clan, Dictionary<string, object> leader,
+            Dictionary<string, object> choice, bool playerLetters)
+        {
+            var first = ReadDictionary(choice, "a");
+            var second = ReadDictionary(choice, "b");
+            var targetClan = ReadDictionary(choice, "other");
+            double scoreA = ReadDouble(choice, "approvalA", 0), scoreB = ReadDouble(choice, "approvalB", 0);
+            string refusal = ReadString(choice, "refusal", "");
+            bool player = ReadBool(clan, "isPlayerClan", false) || ReadBool(targetClan, "isPlayerClan", false);
+            bool diplomatic = ReadString(clan, "kingdomId", "") != ReadString(targetClan, "kingdomId", "")
+                && (ReadBool(clan, "isRulingClan", false) || ReadBool(targetClan, "isRulingClan", false));
+            var detail = TestDict("leaderAApproval", scoreA, "leaderBApproval", scoreB, "compelled", true,
+                "marriageTerms", ReadDictionary(choice, "quote"), "refusalReason", refusal,
+                "refusalKey", ReadString(choice, "refusalKey", ""), "diplomaticPackageRequired", diplomatic,
+                "leaderAHouseAdjustment", ReadInt(choice, "houseA", 0), "leaderBHouseAdjustment", ReadInt(choice, "houseB", 0));
+            string status = refusal != "" ? "refused"
+                : player ? (playerLetters ? "player_offer_pending" : "player_court_pending")
+                : diplomatic ? "awaiting_diplomacy" : "approved";
+            CreateMarriageEvaluation(connection, campaign, timeline, "arranged", status, day, first, second, clan, targetClan,
+                Math.Min(scoreA, scoreB), ArrangedMarriageResentment(first, second, leader, scoreA),
+                ArrangedMarriageResentment(second, first, ReadDictionary(choice, "otherLeader"), scoreB), detail);
+        }
+
+        private static Dictionary<string, object> TrySupplementalPlayerOffer(ReignDbConnection connection, string campaign,
+            string timeline, double snapshotDay, long period, int year, Dictionary<string, object> payload,
+            List<Dictionary<string, object>> nobles, List<Dictionary<string, object>> clans,
+            List<Dictionary<string, object>> kingdoms, ref ReputationService.HouseDecisionContext houseDecisions)
+        {
+            var context = ReadDictionary(payload, "playerOfferContext");
+            if (context == null) return null;
+            double liveDay = ReadDouble(context, "worldDay", -1d);
+            if (ReadString(context, "timelineId", "") != timeline || !double.IsFinite(liveDay) || liveDay < snapshotDay
+                || ArrangedMarriagePolicy.Period(liveDay) != period)
+                return TestDict("status", "stale_snapshot");
+
+            // The client owns open offers. Cover the interval before it has received a queued action too.
+            if (ReadBool(context, "hasOutstandingOffer", true)
+                || RelationshipsStore.SelectUndeliveredPlayerMarriageOffers(connection).Any(row =>
+                    RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), timeline)))
+                return TestDict("status", "outstanding_offer");
+
+            string playerId = ReadString(payload, "playerId", "");
+            string playerClanId = ReadString(payload, "playerClanId", "");
+            var playerClan = clans.FirstOrDefault(clan => ReadBool(clan, "isPlayerClan", false)
+                && ReadString(clan, "clanId", "") == playerClanId);
+            if (playerClan == null || string.IsNullOrWhiteSpace(playerId)) return TestDict("status", "no_player_clan");
+
+            double playerRenown = ReadDouble(playerClan, "renown", 0);
+            double ceiling = ArrangedMarriagePolicy.PlayerOfferWeeklyCeiling(playerRenown);
+            // This stream is independent of NPC rolls and stable across a reload of the same week.
+            string seed = campaign + "|player-marriage-offer-v1|" + period.ToString(CultureInfo.InvariantCulture);
+            double roll = StableUnit(seed + "|offer");
+            if (roll >= ceiling) return TestDict("status", "missed_ceiling", "renown", playerRenown, "roll", roll, "chance", ceiling);
+
+            string playerLeaderId = ReadString(playerClan, "leaderId", "");
+            var playerLeader = nobles.FirstOrDefault(hero => ReadString(hero, "heroStringId", "") == playerLeaderId)
+                ?? new Dictionary<string, object>();
+            var unmarriedByClan = nobles.Where(hero => ReadString(hero, "spouseId", "") == "")
+                .ToLookup(hero => ReadString(hero, "clanId", ""), StringComparer.Ordinal);
+            var recipients = unmarriedByClan[playerClanId].ToList();
+            if (recipients.Count == 0) return TestDict("status", "no_candidates");
+
+            var hostileClans = new HashSet<string>(ReadStringList(context, "hostileClanIds"), StringComparer.Ordinal);
+            var coolingPairs = ReadDictionaryList(context, "coolingPairs").Select(pair =>
+                (ReadString(pair, "recipientId", ""), ReadString(pair, "prospectId", ""))).ToHashSet();
+            var activePairs = RelationshipsStore.SelectActivePlayerClanMarriagePairs(connection, TestDict("timeline", timeline, "clan", playerClanId))
+                .Select(pair => AmbientPairKey(ReadString(pair, "hero_a_id", ""), ReadString(pair, "hero_b_id", "")))
+                .ToHashSet(StringComparer.Ordinal);
+            var reservedHeroes = WorldSimulationService.TableExists(connection, "relationship_marriage_reservations")
+                ? RelationshipsStore.SelectRelationshipMarriageReservations2(connection)
+                    .Select(row => ReadString(row, "hero_id", "")).ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            houseDecisions ??= new(connection, campaign, timeline, snapshotDay,
+                clans.Select(clan => ReadString(clan, "leaderId", "")),
+                true, unmarriedByClan.SelectMany(group => group.Select(hero => ReadString(hero, "heroStringId", ""))));
+
+            var playerChoices = new List<(Dictionary<string, object> Choice, Dictionary<string, object> Clan,
+                Dictionary<string, object> Leader, int Band, double Weight)>();
+            var familyChoices = new List<(Dictionary<string, object> Choice, Dictionary<string, object> Clan,
+                Dictionary<string, object> Leader, int Band, double Weight)>();
+
+            foreach (var proposer in clans)
+            {
+                string proposerId = ReadString(proposer, "clanId", "");
+                if (proposerId.Length == 0 || proposerId == playerClanId || hostileClans.Contains(proposerId)) continue;
+                string leaderId = ReadString(proposer, "leaderId", "");
+                var leader = nobles.FirstOrDefault(hero => ReadString(hero, "heroStringId", "") == leaderId
+                    && ReadString(hero, "clanId", "") == proposerId && ReadBool(hero, "isAlive", false));
+                if (leader == null) continue;
+                var choices = new List<Dictionary<string, object>>();
+                foreach (var prospect in unmarriedByClan[proposerId])
+                foreach (var recipient in recipients)
+                {
+                    string prospectId = ReadString(prospect, "heroStringId", "");
+                    string recipientId = ReadString(recipient, "heroStringId", "");
+                    if (coolingPairs.Contains((recipientId, prospectId)) || reservedHeroes.Contains(prospectId)
+                        || reservedHeroes.Contains(recipientId) || !SnapshotMarriageEligible(prospect, recipient)
+                        || activePairs.Contains(AmbientPairKey(prospectId, recipientId))) continue;
+                    var choice = EvaluateArrangedChoice(connection, campaign, timeline, snapshotDay, year, kingdoms, proposer,
+                        leader, prospect, playerClan, playerLeader, recipient, houseDecisions, true);
+                    if (choice != null) choices.Add(choice);
+                }
+
+                double ratio = ArrangedMarriagePolicy.PlayerOfferRenownRatio(playerRenown, ReadDouble(proposer, "renown", 0));
+                int band = ArrangedMarriagePolicy.PlayerOfferSenderBand(ratio);
+                double weight = ArrangedMarriagePolicy.PlayerOfferSenderWeight(ratio);
+                var ordered = RankArrangedChoices(choices).ToList();
+                var playerChoice = ordered.FirstOrDefault(choice => ReadString(ReadDictionary(choice, "b"), "heroStringId", "") == playerId);
+                var familyChoice = ordered.FirstOrDefault(choice => ReadString(ReadDictionary(choice, "b"), "heroStringId", "") != playerId);
+                if (playerChoice != null) playerChoices.Add((playerChoice, proposer, leader, band, weight));
+                if (familyChoice != null) familyChoices.Add((familyChoice, proposer, leader, band, weight));
+            }
+
+            if (playerChoices.Count == 0 && familyChoices.Count == 0) return TestDict("status", "no_candidates");
+            bool forPlayer = familyChoices.Count == 0
+                || playerChoices.Count != 0 && StableUnit(seed + "|recipient") < 0.5d;
+            var pool = forPlayer ? playerChoices : familyChoices;
+            var representatives = pool.GroupBy(entry => entry.Band).OrderBy(group => group.Key)
+                .Select(group =>
+                {
+                    var leading = RankArrangedChoices(group.Select(entry => entry.Choice)).First();
+                    return group.First(entry => ReferenceEquals(entry.Choice, leading));
+                }).ToList();
+            double chance = ceiling * representatives.Max(entry => entry.Weight);
+            var result = TestDict("status", "missed", "periodIndex", period, "eligibleSendingClans", pool.Count,
+                "renown", playerRenown, "chance", chance, "roll", roll, "recipientGroup", forPlayer ? "player" : "clan");
+            if (roll >= chance) return result;
+
+            double selection = StableUnit(seed + "|sender") * representatives.Sum(entry => entry.Weight);
+            var winner = representatives.Last();
+            foreach (var entry in representatives)
+            {
+                selection -= entry.Weight;
+                if (selection >= 0) continue;
+                winner = entry;
+                break;
+            }
+            RecordArrangedChoice(connection, campaign, timeline, liveDay, winner.Clan, winner.Leader, winner.Choice, true);
+            result["status"] = "queued";
+            result["senderClanId"] = ReadString(winner.Clan, "clanId", "");
+            result["recipientId"] = ReadString(ReadDictionary(winner.Choice, "b"), "heroStringId", "");
+            return result;
         }
 
         private static double ReservedMarriageGold(ReignDbConnection c,string timeline,string payer)
@@ -584,6 +756,7 @@ namespace ReignBetaServer
                             TestDict("worldDay",21d,"timelineId","diplomatic_fixture",
                                 "sharedActivityGeneration",ReadString(diplomaticScope,"sharedActivityGeneration","")))));
                 RunNativeDiplomaticMarriageReportSelfTests(c, campaign, paidQuote, Check);
+                RunSupplementalPlayerMarriageOfferSelfTests(c, campaign, Check);
                 Check("divorce_waits_for_timeline_before_relationship_ownership", DivorceWaitsForTimelineBeforeRelationshipOwnership(c, campaign));
                 Check("cold_save_sync_state_read_does_not_wait_for_file_lock", ColdSaveSyncStateReadAvoidsFileLock(campaign));
                 // An older snapshot must be inspected as it is, with no stale
@@ -610,6 +783,86 @@ namespace ReignBetaServer
                 PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
             }
             return results;
+        }
+
+        private static void RunSupplementalPlayerMarriageOfferSelfTests(ReignDbConnection connection, string campaign,
+            Action<string, bool> check)
+        {
+            var rates = new[] { (0d, .20d), (350d, .35d), (900d, .50d), (2350d, .65d), (6150d, .75d), (9000d, .75d) };
+            check("player_offer_renown_anchors", rates.All(point =>
+                Math.Abs(ArrangedMarriagePolicy.PlayerOfferWeeklyCeiling(point.Item1) - point.Item2) < 1e-9d));
+            check("player_offer_relative_renown",
+                ArrangedMarriagePolicy.PlayerOfferRenownRatio(0d, 150d) == 1d
+                && ArrangedMarriagePolicy.PlayerOfferSenderWeight(1.5d) == 1d
+                && Math.Abs(ArrangedMarriagePolicy.PlayerOfferSenderWeight(3d) - 1d / 3d) < 1e-9d
+                && ArrangedMarriagePolicy.PlayerOfferSenderWeight(8d) == 0.1d);
+
+            Dictionary<string, object> Hero(string id, string clan, bool female)
+                => TestDict("heroStringId", id, "clanId", clan, "isAlive", true, "age", 25d,
+                    "isFemale", female, "spouseId", "", "nativeCanMarry", true, "nativeMarriageClanSuitable", true);
+            int week = Enumerable.Range(20, 1000).First(period =>
+                StableUnit(campaign + "|player-marriage-offer-v1|" + period.ToString(CultureInfo.InvariantCulture) + "|offer") < .02d);
+
+            Dictionary<string, object> Input(string scenario, string kingdom, string playerKingdom = "home",
+                bool mainHeroCanMarry = true, bool hostile = false, bool cooling = false, bool outstanding = false,
+                double senderRenown = 100d, double playerRenown = 100d, bool stale = false, int? weekOverride = null)
+            {
+                int period = weekOverride ?? week;
+                string timeline = "bonus_" + scenario;
+                double day = period * 7d;
+                string sender = Enumerable.Range(1, 1000).Select(i => "bonus_sender_" + i).First(id =>
+                    StableUnit(campaign + "|" + timeline + "|marriage|" + period + "|" + id) > .05d);
+                var recipient = Hero(mainHeroCanMarry ? "bonus_player" : "bonus_relative", "bonus_player_clan", false);
+                var clans = new List<Dictionary<string, object>>
+                {
+                    TestDict("clanId", "bonus_player_clan", "leaderId", "bonus_player", "isPlayerClan", true,
+                        "kingdomId", playerKingdom, "renown", playerRenown, "tier", 1, "fiefCount", 0, "cultureId", "empire"),
+                    TestDict("clanId", "bonus_foreign", "leaderId", sender, "kingdomId", kingdom,
+                        "renown", senderRenown, "tier", 1, "fiefCount", 0, "cultureId", "empire")
+                };
+                var heroes = new List<Dictionary<string, object>> { recipient, Hero(sender, "bonus_foreign", false), Hero("bonus_prospect", "bonus_foreign", true) };
+                return TestDict("campaignId", campaign, "timelineId", timeline, "worldDay", day, "nativeYear", 1090,
+                    "playerId", "bonus_player", "playerClanId", "bonus_player_clan", "playerMarriageLetters", true,
+                    "clans", clans, "nobles", heroes, "playerOfferContext", TestDict("timelineId", timeline,
+                        "worldDay", stale ? day + 7d : day, "hasOutstandingOffer", outstanding,
+                        "hostileClanIds", hostile ? new[] { "bonus_foreign" } : Array.Empty<string>(),
+                        "coolingPairs", cooling ? new[] { TestDict("recipientId", ReadString(recipient, "heroStringId", ""), "prospectId", "bonus_prospect") }
+                            : Array.Empty<Dictionary<string, object>>()));
+            }
+            Dictionary<string, object> Result(Dictionary<string, object> input)
+                => ReadDictionary(ReadDictionary(RunRelationshipDirector(input, false), "marriage"), "playerOfferSupplement");
+
+            foreach (string kingdom in new[] { "home", "neutral_east", "neutral_west", "" })
+            {
+                string label = kingdom.Length == 0 ? "independent" : kingdom;
+                var input = Input(label, kingdom, playerKingdom: label == "independent" ? "" : "home");
+                var outcome = Result(input);
+                string timeline = ReadString(input, "timelineId", "");
+                var matchingActions = RelationshipsStore.SelectUndeliveredPlayerMarriageOffers(connection).Where(row =>
+                    RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), timeline)).ToList();
+                var action = matchingActions.Count == 1
+                    ? TryParseJsonObject(ReadString(matchingActions[0], "payload_json", "{}")) : null;
+                check("player_offer_realm_" + label, ReadString(outcome, "status", "") == "queued"
+                    && ReadString(outcome, "recipientId", "") == "bonus_player"
+                    && ReadString(action, "leaderAId", "").StartsWith("bonus_sender_", StringComparison.Ordinal));
+                check("player_offer_retry_" + label, ReadBool(RunRelationshipDirector(input, false), "idempotent", false)
+                    && RelationshipsStore.SelectUndeliveredPlayerMarriageOffers(connection).Count(row =>
+                    RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), timeline)) == 1);
+            }
+
+            check("player_offer_clan_member", ReadString(Result(Input("relative", "neutral_east", mainHeroCanMarry: false)), "recipientId", "") == "bonus_relative");
+            check("player_offer_hostile", ReadString(Result(Input("hostile", "neutral_west", hostile: true)), "status", "") == "no_candidates");
+            check("player_offer_pair_cooldown", ReadString(Result(Input("cooldown", "neutral_east", cooling: true)), "status", "") == "no_candidates");
+            check("player_offer_waits_for_existing", ReadString(Result(Input("outstanding", "neutral_east", outstanding: true)), "status", "") == "outstanding_offer");
+            check("player_offer_skips_backlog", ReadString(Result(Input("stale", "neutral_east", stale: true)), "status", "") == "stale_snapshot");
+            int eliteWeek = Enumerable.Range(20, 1000).First(period =>
+            {
+                double roll = StableUnit(campaign + "|player-marriage-offer-v1|" + period.ToString(CultureInfo.InvariantCulture) + "|offer");
+                return roll >= .02d && roll < .20d;
+            });
+            var elite = Result(Input("elite_only", "neutral_west", senderRenown: 6150d, playerRenown: 0d, weekOverride: eliteWeek));
+            check("player_offer_elite_penalty_survives_single_sender", ReadString(elite, "status", "") == "missed"
+                && Math.Abs(ReadDouble(elite, "chance", 0d) - .02d) < 1e-9d);
         }
 
         private static void RunNativeDiplomaticMarriageReportSelfTests(ReignDbConnection connection, string campaign,

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>Reign.Core.Contracts</AssemblyName>
-    <RootNamespace>ReignBeta.Shared</RootNamespace>
+    <RootNamespace>Reign.Shared</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

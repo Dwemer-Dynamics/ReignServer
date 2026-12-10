@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using Reign.Core.Contracts.Government;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

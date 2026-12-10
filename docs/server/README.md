@@ -9,7 +9,7 @@ How the server is composed (entry point, router, campaign gate, storage, verific
 self-tests.
 
 The native world-history database and claim-verification contract are documented in the client repository (link requires the paired sibling checkout) at
-[ReignBeta/docs/WorldHistory.md](../../../Reign/ReignBeta/docs/WorldHistory.md).
+[Reign/docs/WorldHistory.md](../../../Reign/Reign/docs/WorldHistory.md).
 The offline, live-LLM, and Bannerlord verification tiers are documented in [VerificationLab.md](VerificationLab.md).
 The canonical agent-facing testing catalog, autonomous campaign procedure, save
 safety rules, and restart recovery contract are documented in
@@ -56,7 +56,7 @@ verification without starting the web server through the Reign MCP
 
 Drive a loaded campaign without MCM or screen automation with the Windows
 `ReignLiveTest.exe` controller from the same successful validation run (or the
-guarded MCP campaign-test tools). The retired `ReignBeta\server\app` path is
+guarded MCP campaign-test tools). The retired `Reign\server\app` path is
 not used:
 
 ```powershell

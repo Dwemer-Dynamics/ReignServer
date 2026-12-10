@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsStore
     {
@@ -14,6 +14,23 @@ namespace ReignBetaServer
         {
             ReignDatabase.ExecuteSql(connection, @"INSERT INTO marriage_leader_rolls(roll_id,timeline_id,period_index,leader_id,clan_id,world_day,chance,roll,urgency,status,payload_json,created_ts)
 VALUES($id,$t,$p,$l,$clan,$day,$chance,$roll,$u,$status,'{}',$ts);", parameters, transaction);
+        }
+
+        internal static List<Dictionary<string, object>> SelectActivePlayerClanMarriagePairs(ReignDbConnection connection,
+            Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"
+SELECT hero_a_id, hero_b_id FROM marriage_evaluations
+WHERE timeline_id=$timeline AND (clan_a_id=$clan OR clan_b_id=$clan)
+  AND status IN ('evaluating','approved','player_court_pending','player_offer_pending','wedding_pending','awaiting_diplomacy','recovery','executed');",
+                parameters);
+        }
+
+        internal static List<Dictionary<string, object>> SelectUndeliveredPlayerMarriageOffers(ReignDbConnection connection)
+        {
+            return ReignDatabase.QuerySql(connection, @"
+SELECT payload_json FROM relationship_director_actions
+WHERE action_type='player_marriage_offer' AND status IN ('pending','claimed');");
         }
 
         internal static List<Dictionary<string, object>> SelectArrangedMarriageRefusals(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

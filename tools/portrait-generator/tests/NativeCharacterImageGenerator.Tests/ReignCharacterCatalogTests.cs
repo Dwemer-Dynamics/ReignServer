@@ -16,7 +16,7 @@ public sealed class ReignCharacterCatalogTests
             WriteCampaign(testRoot, "requested-campaign", "requested_hero");
             WriteCampaign(testRoot, "newest-campaign", "wrong_hero");
             string campaignsRoot = Path.Combine(
-                testRoot, "Modules", "ReignBeta", "server", "app", "data", "campaigns");
+                testRoot, "Modules", "Reign", "server", "app", "data", "campaigns");
             Directory.SetLastWriteTimeUtc(
                 Path.Combine(campaignsRoot, "requested-campaign"),
                 DateTime.UtcNow.AddHours(-1));
@@ -50,7 +50,7 @@ public sealed class ReignCharacterCatalogTests
         string runtimeDataRoot = Path.Combine(testRoot, "runtime-data");
         try
         {
-            Directory.CreateDirectory(Path.Combine(testRoot, "Modules", "ReignBeta"));
+            Directory.CreateDirectory(Path.Combine(testRoot, "Modules", "Reign"));
             WriteCampaign(testRoot, "active-campaign", "legacy_hero");
             WriteCampaignAtDataRoot(runtimeDataRoot, "active-campaign", "runtime_hero");
 
@@ -76,7 +76,7 @@ public sealed class ReignCharacterCatalogTests
     private static void WriteCampaign(string gameRoot, string campaignId, string heroId)
     {
         string dataRoot = Path.Combine(
-            gameRoot, "Modules", "ReignBeta", "server", "app", "data");
+            gameRoot, "Modules", "Reign", "server", "app", "data");
         WriteCampaignAtDataRoot(dataRoot, campaignId, heroId);
     }
 

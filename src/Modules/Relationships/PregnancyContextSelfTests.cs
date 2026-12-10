@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Reign.Core.Contracts.Family;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

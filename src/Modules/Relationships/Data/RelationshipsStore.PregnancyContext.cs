@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsStore
     {

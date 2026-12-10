@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using ReignBeta.Shared.Dialogue;
+using Reign.Shared.Dialogue;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

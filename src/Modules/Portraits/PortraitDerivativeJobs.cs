@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using AIPortraits;
 using ReignPortraits;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PortraitsService
     {
@@ -604,7 +604,7 @@ namespace ReignBetaServer
                     "The saved Vaminesa receipt's 8.89481008% face passes the one shared client/server gate without regenerating its image.");
                 string compositionSourceRoot = VerificationService.FindVerificationSourceRoot();
                 string compositionClientSource = string.IsNullOrEmpty(compositionSourceRoot) ? "" :
-                    VerificationSourceLocator.ReadClientTypeSourceText(Path.Combine(compositionSourceRoot, "ReignBeta"), "PortraitCache");
+                    VerificationSourceLocator.ReadClientTypeSourceText(Path.Combine(compositionSourceRoot, "Reign"), "PortraitCache");
                 AddPortraitDerivativeTest(rows, "composition_client_shared_gate_wiring",
                     compositionClientSource.Contains("PortraitDerivativeCore.PortraitCompositionError(product.FaceFocus)")
                     && !compositionClientSource.Contains("product.FaceFocus.Height <")

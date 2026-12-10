@@ -1,7 +1,7 @@
 {
   "schema": "reign-release-v1",
-  "version": "1.0.2",
-  "releaseSequence": 4,
+  "version": "1.0.3",
+  "releaseSequence": 5,
   "protocolVersion": 1,
   "contentVersion": "2026.09.14",
   "runtimeVersion": "2026.09.14",
@@ -12,7 +12,7 @@
   },
   "development": "local",
   "sourceOwnership": {
-    "Reign": ["ReignBeta", "BannerlordEditorMcp", "ReignMcp", "docs", "tests", ".codex"],
+    "Reign": ["Reign", "BannerlordEditorMcp", "ReignMcp", "docs", "tests", ".codex"],
     "ReignServer": ["ReignServer.csproj", "src", "ui", "prompts", "profiles", "database", "services", "shared", "tests", "tools", "scripts", "release", "resources", "docs"]
   },
   "supportedPlatform": { "os": "Windows 11", "architecture": "x64", "gameStore": "Steam", "bannerlordVersion": "v1.5.7" },
@@ -51,7 +51,7 @@
     }
   },
   "installation": {
-    "moduleIdentity": "ReignBeta",
+    "moduleIdentity": "Reign",
     "record": "%USERPROFILE%/.reign/installation.json",
     "serverMode": "dwemerdistro-wsl",
     "serverPort": 8089,

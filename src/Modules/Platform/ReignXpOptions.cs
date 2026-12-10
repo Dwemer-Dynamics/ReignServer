@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Reign.Core.Contracts.Dialogue;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

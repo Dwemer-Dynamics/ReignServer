@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Records the campaigns created while a scope (a verification run) is active, so that its
     // cleanup drops only what it created. Creations made by this process with no scope at all

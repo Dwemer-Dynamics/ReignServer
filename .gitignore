@@ -19,11 +19,11 @@
 **/PortraitCache/
 
 # Runtime installation, deployment, campaign, and backup state
-/ReignBeta/staging/
-/ReignBeta/server/
-/ReignBetaServer/app/
-/ReignBetaServer/data/
-/ReignBetaServer/logs/
+/Reign/staging/
+/Reign/server/
+/ReignServer/app/
+/ReignServer/data/
+/ReignServer/logs/
 /server/app/data/logs/
 **/deployment-backups/
 **/verification_contracts/
@@ -65,8 +65,8 @@
 *.log
 *.tmp
 *.bak
-/reignbeta_*_stdout.txt
-/reignbeta_*_stderr.txt
+/reign_*_stdout.txt
+/reign_*_stderr.txt
 /test-results-*.txt
 
 # Generated root packaging artifact containing a machine-local absolute path
@@ -74,7 +74,7 @@
 
 /release/payloads/
 /release/output/
-/ReignBeta/
+/Reign/
 /ReignMcp/
 
 # DwemerDistro local application and persistent state

@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using SkiaSharp;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Decode provider images on Linux without the Windows GDI+ dependency.
     internal static class LinuxImageCodec

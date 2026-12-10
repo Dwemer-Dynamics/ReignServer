@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>The local Codex app-server subscription (see CodexAppServerProvider.cs and CodexRuntime*.cs).</summary>
     internal sealed class CodexSubscriptionChatProvider : ILlmProvider

@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     /// <summary>
     /// The registered chat providers in selection order. The Codex subscription provider is chosen whenever the

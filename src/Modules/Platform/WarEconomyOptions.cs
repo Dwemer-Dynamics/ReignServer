@@ -6,7 +6,7 @@ using System.Net;
 using System.Text;
 using EconomyOptions = Reign.Core.Contracts.Economy.WarEconomyOptions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class SettingsService
     {

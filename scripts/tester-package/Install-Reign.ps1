@@ -53,7 +53,7 @@ function Assert-ReignPackage([string]$Root) {
     $expected = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     [void]$expected.Add('package-manifest.json')
     foreach ($entry in $manifest.files) {
-        foreach($prefix in @('ReignBeta/','portrait-helper/','server/','server-support/')){
+        foreach($prefix in @('Reign/','portrait-helper/','server/','server-support/')){
             if($entry.path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and -not $entry.path.StartsWith($prefix,[StringComparison]::Ordinal)){throw 'Incorrect payload path case.'}
         }
         $path = Resolve-ReignMember $Root $entry.path
@@ -69,8 +69,8 @@ function Assert-ReignPackage([string]$Root) {
             if (-not $expected.Contains($relative)) { throw "Unexpected package file: $relative" }
         }
     }
-    foreach ($required in @('reign-server-image.tar','server/reign-linux-artifact.json','ReignBeta/SubModule.xml',
-        'ReignBeta/bin/Win64_Shipping_Client/ReignBeta.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
+    foreach ($required in @('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
+        'Reign/bin/Win64_Shipping_Client/Reign.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
         'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
         'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')) {
         if (@($manifest.files | Where-Object {$_.path -ceq $required}).Count -ne 1) { throw "Required payload missing: $required" }
@@ -111,7 +111,7 @@ function ConvertTo-ReignWsl([string]$Path) {
 function Assert-ReignGame([string]$Root, [string]$Package) {
     $Root = Assert-ReignLocalPath $Root
     if (-not (Test-Path -LiteralPath "$Root\bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll" -PathType Leaf)) { throw 'Select your complete Steam Bannerlord installation.' }
-    $reign=[xml]::new();$reign.XmlResolver=$null;$reign.Load("$Package\ReignBeta\SubModule.xml")
+    $reign=[xml]::new();$reign.XmlResolver=$null;$reign.Load("$Package\Reign\SubModule.xml")
     $required = @($reign.Module.DependedModuleMetadatas.DependedModuleMetadata | Where-Object { $_.optional -ne 'true' })
     $moduleFiles = @()
     foreach ($rootPath in @((Join-Path $Root 'Modules'),(Join-Path (Split-Path (Split-Path $Root)) 'workshop\content\261550'))) {
@@ -134,7 +134,7 @@ function Assert-ReignGame([string]$Root, [string]$Package) {
         if (($dependency.id -in @('Native','SandBoxCore','Sandbox') -and $actual -ne $minimum) -or $actual -lt $minimum) { throw "Incompatible module version: $($dependency.id)." }
     }
     if (@($modules | Where-Object { $_.id -eq 'ArenaOverhaul' }).Count) { throw 'Remove/disable the separate Arena Overhaul installation before using the bundled Reign version. No module was moved.' }
-    if (@($modules | Where-Object { $_.id -eq 'ReignBeta' -and $_.path -ne "$Root\Modules\ReignBeta\SubModule.xml" }).Count) { throw 'A second ReignBeta module was found.' }
+    if (@($modules | Where-Object { $_.id -eq 'Reign' -and $_.path -ne "$Root\Modules\Reign\SubModule.xml" }).Count) { throw 'A second Reign module was found.' }
     return $Root
 }
 function Copy-ReignPayload([string]$Package,[string]$Prefix,[string]$Destination,$Manifest) {
@@ -219,7 +219,7 @@ try {
         $parent=Split-Path -Parent $checkPath;if($parent -eq $checkPath){break};$checkPath=$parent
     }
     if ($drive.AvailableFreeSpace -lt 24GB) { throw 'Keep at least 24 GB free for the server image, database and recovery.' }
-    $moduleBytes=($manifest.files | Where-Object {$_.path.StartsWith('ReignBeta/',[StringComparison]::Ordinal)} | Measure-Object bytes -Sum).Sum
+    $moduleBytes=($manifest.files | Where-Object {$_.path.StartsWith('Reign/',[StringComparison]::Ordinal)} | Measure-Object bytes -Sum).Sum
     $gameDrive=New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($game))
     if($gameDrive.AvailableFreeSpace -lt ($moduleBytes+1GB)){throw 'The game drive needs room for the complete staged module plus 1 GB reserve.'}
     $gamePrefix = $game + '\'
@@ -229,7 +229,7 @@ try {
     $previous = if (Test-Path -LiteralPath $ownerPath) { Get-Content -LiteralPath $ownerPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
     $journal = if (Test-Path -LiteralPath $journalPath) { Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
     if($journal -and ($journal.schema -cne 'reign-tester-transaction-v1' -or $journal.ownerId -cnotmatch '^[a-f0-9]{32}$' -or $journal.windowsUserSid -cne $windowsSid -or $journal.distro -cne $Distro -or $journal.gameRoot -ine $game -or $journal.installationFile -ine $InstallationFile)){throw 'Recovery journal identity differs from this installation request.'}
-    $module = Join-Path $game 'Modules\ReignBeta'
+    $module = Join-Path $game 'Modules\Reign'
     & "$env:SystemRoot\System32\wsl.exe" --status | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Install/enable WSL 2 and restart Windows before installing Reign.'}
     $registrations = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object {$_.DistributionName -and $_.BasePath})
@@ -240,13 +240,13 @@ try {
         $oldManifest=Get-Content -LiteralPath (Join-Path $InstallRoot 'installed-package-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if([string]::CompareOrdinal($manifest.qualification.validationRun,$oldManifest.qualification.validationRun) -lt 0){throw 'An older package cannot downgrade an installed tester build.'}
         if($Resume -and $journal -and $journal.phase -ceq 'activating-module' -and -not (Test-Path -LiteralPath $module)) {
-            Assert-ReignCopiedPayload 'ReignBeta/' (Join-Path $game ".reign-tester\before-$packageId") $oldManifest
+            Assert-ReignCopiedPayload 'Reign/' (Join-Path $game ".reign-tester\before-$packageId") $oldManifest
         } elseif($Resume -and $journal -and $journal.phase -ceq 'activating-module') {
-            try { Assert-ReignCopiedPayload 'ReignBeta/' $module $manifest }
-            catch { Assert-ReignCopiedPayload 'ReignBeta/' $module $oldManifest }
-        } else { Assert-ReignCopiedPayload 'ReignBeta/' $module $oldManifest }
+            try { Assert-ReignCopiedPayload 'Reign/' $module $manifest }
+            catch { Assert-ReignCopiedPayload 'Reign/' $module $oldManifest }
+        } else { Assert-ReignCopiedPayload 'Reign/' $module $oldManifest }
     } elseif (((Test-Path -LiteralPath $InstallationFile) -or (Test-Path -LiteralPath $module)) -and -not ($Resume -and $journal)) { throw 'An existing Reign installation was preserved. This installer cannot adopt a legacy/developer installation.' }
-    if(-not $previous -and $Resume -and $journal -and (Test-Path -LiteralPath $module)){Assert-ReignCopiedPayload 'ReignBeta/' $module $manifest}
+    if(-not $previous -and $Resume -and $journal -and (Test-Path -LiteralPath $module)){Assert-ReignCopiedPayload 'Reign/' $module $manifest}
     if(Test-Path -LiteralPath $InstallationFile){
         $ownedRecord=Get-Content -LiteralPath $InstallationFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $expectedOwner=if($previous){$previous.ownerId}elseif($journal){$journal.ownerId}else{''}
@@ -280,7 +280,7 @@ try {
     New-Item -ItemType Directory -Path $deploymentRoot -Force | Out-Null
     $stage = Join-Path $deploymentRoot "stage-$packageId"
     $backup = Join-Path $deploymentRoot "before-$packageId"
-    Copy-ReignPayloadAtomic $package 'ReignBeta/' $stage $manifest
+    Copy-ReignPayloadAtomic $package 'Reign/' $stage $manifest
     $helper = Join-Path $InstallRoot "helpers\$packageId"
     Copy-ReignPayloadAtomic $package 'portrait-helper/' $helper $manifest
     # Copy only server installation inputs to the chosen local server drive. The
@@ -331,7 +331,7 @@ try {
     $journal.phase='activating-module'; Write-ReignJson $journalPath $journal
     $alreadyActivated=$false
     if($Resume -and (Test-Path -LiteralPath $module)) {
-        try { Assert-ReignCopiedPayload 'ReignBeta/' $module $manifest; $alreadyActivated=$true } catch {}
+        try { Assert-ReignCopiedPayload 'Reign/' $module $manifest; $alreadyActivated=$true } catch {}
     }
     if ((Test-Path -LiteralPath $module) -and -not $alreadyActivated) {
         if (Test-Path -LiteralPath $backup) { throw 'Existing module backup needs recovery review. It was preserved with the staged/current modules.' }

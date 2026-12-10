@@ -1,4 +1,4 @@
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     // Shared by the native SaveAs gate and the external checkpoint controller.
     public static class NpcLivesCheckpointPolicy

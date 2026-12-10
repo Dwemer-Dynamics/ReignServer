@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using Npgsql;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

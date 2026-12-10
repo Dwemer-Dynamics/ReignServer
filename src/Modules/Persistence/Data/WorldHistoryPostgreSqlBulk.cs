@@ -5,7 +5,7 @@ using System.Linq;
 using Npgsql;
 using NpgsqlTypes;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PersistenceService
     {

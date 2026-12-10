@@ -5,10 +5,10 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using Reign.Core.Contracts.Dialogue;
-using ReignBeta.Shared;
-using ReignBeta.Shared.Characters;
+using Reign.Shared;
+using Reign.Shared.Characters;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {

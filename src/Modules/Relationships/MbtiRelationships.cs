@@ -10,9 +10,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 using Reign.Relationships;
-using ReignBeta.Shared;
+using Reign.Shared;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

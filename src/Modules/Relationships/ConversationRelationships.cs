@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using TerminalActionReportProtocol = Reign.Core.Contracts.Actions.TerminalActionReportProtocol;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class RelationshipsService
     {

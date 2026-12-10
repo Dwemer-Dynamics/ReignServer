@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class WorldSimulationService
     {
@@ -171,7 +171,7 @@ namespace ReignBetaServer
                             "characterInitialization", TestDict("notableBackgroundReady", false),
                             "executionIdentity", TestDict("schemaVersion", LiveTestExecutionObservationVersion,
                                 "clientProcessInstanceId", process,
-                                "moduleIds", TestDict("ReignBeta", Guid.NewGuid().ToString("D")))));
+                                "moduleIds", TestDict("Reign", Guid.NewGuid().ToString("D")))));
 
                         bool blocksOrdinary = !Ok(LiveTestRunStartApi(TestDict("campaignId", campaign,
                             "gameInstanceId", instance, "mode", "passive_world",
@@ -293,7 +293,7 @@ namespace ReignBetaServer
             {
                 ["leaseId"] = "execution-lease",
                 ["clientProcessInstanceId"] = process,
-                ["clientModuleIds"] = TestDict("ReignBeta", "103843aa-4a34-41fb-a155-6fd7188293db"),
+                ["clientModuleIds"] = TestDict("Reign", "103843aa-4a34-41fb-a155-6fd7188293db"),
                 ["executionRetryGeneration"] = 0
             };
             var command = TestDict("commandId", "observe", "leaseId", "execution-lease",
@@ -318,7 +318,7 @@ namespace ReignBetaServer
             add("execution_observation_json_binding",
                 IsLiveTestExecutionEvidenceRun(storedRun) && MatchesLiveTestCommandTransport(storedRun, storedCommand, decodedReport)
                 && ReadString(evidence, "status", "") == "pending_artifact_review"
-                && ReadString(ReadDictionary(issuedEvidence, "clientModuleIds"), "ReignBeta", "")
+                && ReadString(ReadDictionary(issuedEvidence, "clientModuleIds"), "Reign", "")
                     == "103843aa-4a34-41fb-a155-6fd7188293db",
                 "Persisted native observations preserve the exact issued module and scope for later artifact review.");
 
@@ -594,7 +594,7 @@ namespace ReignBetaServer
             var runtime = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "activeSaveName", "ReignTest_Court_Current",
                 "playerHeroId", "ruler", "saveSync", TestDict("timelineId", "main"), "executionIdentity",
                 TestDict("schemaVersion", LiveTestExecutionObservationVersion, "clientProcessInstanceId", process,
-                    "moduleIds", TestDict("ReignBeta", "00000000-0000-0000-0000-000000000001")));
+                    "moduleIds", TestDict("Reign", "00000000-0000-0000-0000-000000000001")));
             var wire = TestDict("campaignId", "owned", "gameInstanceId", "loaded-game", "runId", run["runId"],
                 "commandId", command["commandId"], "phase", phase, "leaseId", lease, "clientProcessInstanceId", process);
             bool Allows(string status, bool result = false, DateTimeOffset? at = null, string observedArm = arm)
@@ -707,7 +707,7 @@ namespace ReignBetaServer
                         "playerHeroId", "ruler", "activeSaveName", "ReignTest_Court_Current", "saveSync", TestDict("timelineId", "main"),
                         "characterInitialization", TestDict("notableBackgroundReady", true),
                         "executionIdentity", TestDict("schemaVersion", LiveTestExecutionObservationVersion, "clientProcessInstanceId", actor,
-                            "moduleIds", TestDict("ReignBeta", "10000000-0000-0000-0000-000000000001"))));
+                            "moduleIds", TestDict("Reign", "10000000-0000-0000-0000-000000000001"))));
                 Pulse(game, process);
 
                 string Start(string instance = game, string paidPhase = phase, string savePoint = point)
@@ -2373,7 +2373,7 @@ namespace ReignBetaServer
                 "The named recipient owns the durable benefit, witnesses retain independent proportionate reactions, and a later coercive demand links and diminishes appreciation.");
 
             string sourceRoot = VerificationService.FindVerificationSourceRoot();
-            string clientSourceRoot = string.IsNullOrWhiteSpace(sourceRoot) ? "" : Path.Combine(sourceRoot, "ReignBeta");
+            string clientSourceRoot = string.IsNullOrWhiteSpace(sourceRoot) ? "" : Path.Combine(sourceRoot, "Reign");
             Func<string, string> serverSourcePath = fileName => string.IsNullOrWhiteSpace(sourceRoot)
                 ? "" : VerificationSourceLocator.ResolveUnique(Path.Combine(sourceRoot, "ReignServer"), fileName, "src");
             Func<string, string> serverSplitSource = fileName => string.IsNullOrWhiteSpace(sourceRoot)
@@ -2477,7 +2477,7 @@ namespace ReignBetaServer
                 "wilderness_group_fixture",
                 wildernessGroupFixture,
                 "Focused wilderness qualification requests two eligible production party participants and refuses to grade a single-NPC event as a group.");
-            bool typedInjectedParity = socialVmSource.Contains("await SendLineAsync(InputText, string.Empty, ActionDraft == null ? null : ReignBeta.Actions.ReignActionService.Copy(ActionDraft));")
+            bool typedInjectedParity = socialVmSource.Contains("await SendLineAsync(InputText, string.Empty, ActionDraft == null ? null : Reign.Client.Actions.ReignActionService.Copy(ActionDraft));")
                 && socialVmSource.Contains("SendAutomationLineAsync(string text, string correlationId) => SendLineAsync(text, correlationId, null);")
                 && socialVmSource.Contains("SendLineAsync(string text, string correlationId, Reign.Core.Contracts.Actions.ActionAgreement actionDraft)")
                 // The send keeps its copied draft and now also carries the screen's load ownership token.

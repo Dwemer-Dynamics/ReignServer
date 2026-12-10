@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class CharactersService
     {
@@ -901,8 +901,8 @@ Return exactly this JSON shape:
                 background["nativeTextPreserved"] = true;
                 if (role.Length > 0)
                 {
-                    generatedSummary = ReignBeta.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedSummary, role);
-                    generatedPublic = ReignBeta.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedPublic, role);
+                    generatedSummary = Reign.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedSummary, role);
+                    generatedPublic = Reign.Shared.Characters.TavernHouseDescriptions.GeneratedPublicText(generatedPublic, role);
                 }
                 background["summary"] = BuildAroundNativeBackground(nativeText, generatedSummary);
                 background["encyclopediaText"] = BuildAroundNativeBackground(nativeText, generatedPublic);

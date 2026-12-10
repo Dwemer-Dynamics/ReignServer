@@ -38,7 +38,7 @@ internal sealed record NativeCharacterDefinition(
         ? $"Reign campaign {ReignCampaignId}"
         : SourceModule.Equals("NavalDLC", StringComparison.OrdinalIgnoreCase)
             ? "War Sails"
-            : SourceModule.Equals("ReignBeta", StringComparison.OrdinalIgnoreCase)
+            : SourceModule.Equals("Reign", StringComparison.OrdinalIgnoreCase)
                 ? "Reign"
                 : "Native";
 

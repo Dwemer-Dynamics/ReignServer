@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT=next(parent for parent in Path(__file__).resolve().parents if (parent/'reign.modules.json').exists())
-LIB=ROOT/'ReignBetaServer/ProfileLibrary'
+LIB=ROOT/'ReignServer/ProfileLibrary'
 DRAFT=ROOT/'.codex-build/background-rebuild-20260909/task-authored-initial'
 def read(path): return json.loads(path.read_text(encoding='utf-8-sig'))
 def encode(value): return json.dumps(value,ensure_ascii=False,indent=2)+'\n'

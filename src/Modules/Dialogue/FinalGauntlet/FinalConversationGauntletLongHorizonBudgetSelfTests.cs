@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -17,7 +17,7 @@ namespace ReignBetaServer
                     ["id"] = id, ["passed"] = passed, ["message"] = message
                 });
             Type type = Type.GetType(
-                "ReignBetaServer.FinalConversationGauntletLongHorizonPlans");
+                "ReignServer.FinalConversationGauntletLongHorizonPlans");
             MethodInfo build = type?.GetMethod(
                 "Build", BindingFlags.Public | BindingFlags.Static);
             add("long_horizon_plan_contract_exists", build != null,

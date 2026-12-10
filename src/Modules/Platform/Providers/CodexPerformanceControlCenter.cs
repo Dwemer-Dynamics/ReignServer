@@ -1,4 +1,4 @@
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class LlmProviderService
     {

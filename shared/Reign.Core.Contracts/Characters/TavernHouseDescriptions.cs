@@ -1,7 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 
-namespace ReignBeta.Shared.Characters
+namespace Reign.Shared.Characters
 {
     public static class TavernHouseDescriptions
     {

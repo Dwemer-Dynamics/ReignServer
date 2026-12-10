@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class PromptService
     {
@@ -720,7 +720,7 @@ terms: duelMode must be ""practice"", ""training_together"", ""honor"" or ""leth
 
         private static string EmbeddedPromptDefault(string name, string fallback)
         {
-            string resourceName = "ReignBetaServer.PromptDefaults." + Path.GetFileName(name ?? string.Empty);
+            string resourceName = "ReignServer.PromptDefaults." + Path.GetFileName(name ?? string.Empty);
             using (Stream stream = typeof(Program).Assembly.GetManifestResourceStream(resourceName))
             {
                 if (stream == null)

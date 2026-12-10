@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static class PortraitsRoutes
     {

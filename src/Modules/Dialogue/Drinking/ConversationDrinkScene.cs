@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -125,7 +125,7 @@ namespace ReignBetaServer
                 int left = start > 0 ? text.LastIndexOfAny(new[] { '\n', '*' }, start - 1) : -1;
                 if (DrinkHas(text.Substring(left + 1, start - left - 1), UnacceptedDrinkSceneEvidence)) continue;
                 // Player speech is an offer/proposal, not an accepted NPC possession.
-                if (fromPlayer && !ReignBeta.Dialogue.ReignActionText.Parse(text).Any(s => s.IsAction && s.Text.Contains(quote))) continue;
+                if (fromPlayer && !Reign.Client.Dialogue.ReignActionText.Parse(text).Any(s => s.IsAction && s.Text.Contains(quote))) continue;
                 if (fromPlayer && ReadString(item, "holderHeroId", "") != ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId")) continue;
                 observations.Add(new DrinkSceneObservation { Item = item, Start = fromPlayer ? -1 : start, End = fromPlayer ? -1 : start + quote.Length });
             }
@@ -256,7 +256,7 @@ namespace ReignBetaServer
                 if (subject == hero) return true;
                 string quote = ReadString(update, "supportingQuote", "");
                 if (subject == player && quote.Length >= 8 && quote.Length <= 1000
-                    && ReignBeta.Dialogue.ReignActionText.Parse(playerText).Any(s => s.IsAction && s.Text.Contains(quote))
+                    && Reign.Client.Dialogue.ReignActionText.Parse(playerText).Any(s => s.IsAction && s.Text.Contains(quote))
                     && !HasPrivateNarrativeMeaning(quote) && !HasUncertainty(quote)
                     && !DrinkHas(quote, @"\b(?:will|would|could|might|if|yesterday|tomorrow|had|used to|plan|wish)\b")) return true;
             }

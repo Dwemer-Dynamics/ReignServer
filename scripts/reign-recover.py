@@ -15,7 +15,7 @@ def owned_executable(executable, uid, expected_uid, pid, sid, pgid, runtime=RUNT
     path = Path(str(executable).removesuffix(' (deleted)'))
     if uid != expected_uid or pid != sid or pid != pgid:
         return False
-    if path.name not in ('ReignServer', 'ReignBetaServer'):
+    if path.name != 'ReignServer':
         return False
     if path.parent == runtime / 'current':
         return True

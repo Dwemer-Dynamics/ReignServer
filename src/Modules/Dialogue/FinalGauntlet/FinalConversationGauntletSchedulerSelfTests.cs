@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class DialogueService
     {
@@ -18,7 +18,7 @@ namespace ReignBetaServer
                     ["id"] = id, ["passed"] = passed, ["message"] = message
                 });
             Type type = Type.GetType(
-                "ReignBetaServer.FinalConversationGauntletScheduler");
+                "ReignServer.FinalConversationGauntletScheduler");
             MethodInfo start = type?.GetMethod("StartStageA");
             MethodInfo lease = type?.GetMethod("LeaseNext");
             MethodInfo result = type?.GetMethod("RecordResult");

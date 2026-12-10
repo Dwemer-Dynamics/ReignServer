@@ -7,7 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 #endif
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     // Format and comparison only. A match says nothing about the file's owner or how
     // the witness was obtained. No runtime caller may supply this witness from JSON.

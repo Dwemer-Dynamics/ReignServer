@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class OperationsService
     {
@@ -197,12 +197,12 @@ namespace ReignBetaServer
                         string modules = ReadString(bridge, "bannerlordModules", "");
                         if (Path.IsPathRooted(modules))
                         {
-                            string clientLog = Path.Combine(modules, "ReignBeta", "logs", "reignbeta.log");
-                            AddSupportFile(zip, clientLog, "client/reignbeta.log", files, ref collectedBytes);
+                            string clientLog = Path.Combine(modules, "Reign", "logs", "reign.log");
+                            AddSupportFile(zip, clientLog, "client/reign.log", files, ref collectedBytes);
                         }
-                        else AddSupportUnavailable(files, "client/reignbeta.log", "Windows module bridge unavailable");
+                        else AddSupportUnavailable(files, "client/reign.log", "Windows module bridge unavailable");
                     }
-                    catch (Exception ex) { AddSupportUnavailable(files, "client/reignbeta.log", ex.GetType().Name); }
+                    catch (Exception ex) { AddSupportUnavailable(files, "client/reign.log", ex.GetType().Name); }
 
                     // Native logs are optional on Linux hosts without a mounted Windows drive.
                     string nativeRoot = "/mnt/c/ProgramData/Mount and Blade II Bannerlord/logs";

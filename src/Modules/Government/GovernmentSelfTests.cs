@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using Reign.Core.Contracts.Government;
 
-namespace ReignBetaServer
+namespace ReignServer
 {
     internal static partial class GovernmentService
     {
@@ -512,7 +512,7 @@ namespace ReignBetaServer
                 "Missing or differently attributed knowledge never supplies a borrowed government record.", null);
 
             string root = VerificationService.FindVerificationSourceRoot();
-            string governmentPrefabPath = Path.Combine(root, "ReignBeta", "GUI", "Prefabs",
+            string governmentPrefabPath = Path.Combine(root, "Reign", "GUI", "Prefabs",
                 "ReignGovernmentScreen.xml");
             string governmentPrefab = File.Exists(governmentPrefabPath)
                 ? File.ReadAllText(governmentPrefabPath) : string.Empty;
@@ -532,14 +532,14 @@ namespace ReignBetaServer
                 && governmentPrefab.Contains("ExecuteSpeak", StringComparison.Ordinal),
                 "The actual hearing prefab binds public discussion and weighted voting with no manual recess, instant private lobbying, live relationship/loyalty predictions or retired Trust display. Rendered/native evidence separately proves artwork and live bindings.",
                 new Dictionary<string, object> { ["prefab"] = governmentPrefabPath });
-            string clientRoot = Path.Combine(root, "ReignBeta");
+            string clientRoot = Path.Combine(root, "Reign");
             string governmentText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
             // Influence changes are legitimate elsewhere in the client (court, debug tools); Government code itself
-            // must never apply them. This absence check covers the union of files declaring a ReignBeta.Government
+            // must never apply them. This absence check covers the union of files declaring a Reign.Client.Government
             // namespace (wherever they live) and files under the Government module folder, and fails closed when the
             // union is empty.
             string governmentModuleText = string.Join("\n\n", VerificationSourceLocator.ReadClientSourceFiles(clientRoot)
-                .Where(file => VerificationSourceLocator.SourceDeclaresNamespace(file.Value, "ReignBeta.Government")
+                .Where(file => VerificationSourceLocator.SourceDeclaresNamespace(file.Value, "Reign.Client.Government")
                     || file.Key.StartsWith("Modules/Government/", StringComparison.Ordinal))
                 .Select(file => file.Value));
             string liveHostPath = VerificationSourceLocator.DescribeClientSourcePath(clientRoot, "ReignLiveInteractionTestHost.cs");
