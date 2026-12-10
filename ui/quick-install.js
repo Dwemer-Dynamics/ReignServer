@@ -29,7 +29,7 @@
     }
 
     // A slot is ready when its requests already have a key (bound or automatic); several matching global
-    // keys need one explicit choice, which Apply makes.
+    // keys need one explicit choice, which Save makes.
     function quickInstallKeyChoice(preset) {
       const slot = quickInstallSlot(preset.keySlots[0]);
       const keys = (slot.keys || []).filter(k => k.configured);
