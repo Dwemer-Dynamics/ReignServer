@@ -2373,7 +2373,7 @@ namespace ReignBetaServer
                 "The named recipient owns the durable benefit, witnesses retain independent proportionate reactions, and a later coercive demand links and diminishes appreciation.");
 
             string sourceRoot = VerificationService.FindVerificationSourceRoot();
-            string clientSourceRoot = string.IsNullOrWhiteSpace(sourceRoot) ? "" : Path.Combine(sourceRoot, "ReignBeta");
+            string clientSourceRoot = string.IsNullOrWhiteSpace(sourceRoot) ? "" : Path.Combine(sourceRoot, "Reign");
             Func<string, string> serverSourcePath = fileName => string.IsNullOrWhiteSpace(sourceRoot)
                 ? "" : VerificationSourceLocator.ResolveUnique(Path.Combine(sourceRoot, "ReignServer"), fileName, "src");
             Func<string, string> serverSplitSource = fileName => string.IsNullOrWhiteSpace(sourceRoot)

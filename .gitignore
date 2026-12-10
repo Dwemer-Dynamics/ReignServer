@@ -19,8 +19,8 @@
 **/PortraitCache/
 
 # Runtime installation, deployment, campaign, and backup state
-/ReignBeta/staging/
-/ReignBeta/server/
+/Reign/staging/
+/Reign/server/
 /ReignBetaServer/app/
 /ReignBetaServer/data/
 /ReignBetaServer/logs/
@@ -74,7 +74,7 @@
 
 /release/payloads/
 /release/output/
-/ReignBeta/
+/Reign/
 /ReignMcp/
 
 # DwemerDistro local application and persistent state

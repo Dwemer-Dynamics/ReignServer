@@ -2041,7 +2041,7 @@ namespace ReignBetaServer
                 string qualificationSourceRoot = FindVerificationSourceRoot();
                 string qualificationClientRoot = string.IsNullOrWhiteSpace(qualificationSourceRoot)
                     ? ""
-                    : Path.Combine(qualificationSourceRoot, "ReignBeta");
+                    : Path.Combine(qualificationSourceRoot, "Reign");
                 string economyBehaviorPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignEconomyCampaignBehavior.cs");
                 string economyModelsPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignEconomyModels.cs");
                 string economyTelemetryPath = VerificationSourceLocator.DescribeClientSourcePath(qualificationClientRoot, "ReignWorldTestClient.cs");

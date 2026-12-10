@@ -435,7 +435,7 @@ try {
         $game = (Resolve-Path -LiteralPath $BannerlordPath).Path.TrimEnd('\')
         Assert-BannerlordClosed $game
         if (-not (Test-Path -LiteralPath (Join-Path $game 'bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll'))) { throw 'Bannerlord installation is incomplete.' }
-        $module = Join-Path $game 'Modules\ReignBeta'
+        $module = Join-Path $game 'Modules\Reign'
         $legacyArena = Join-Path $game 'Modules\ArenaOverhaul'
         if ((Test-Path -LiteralPath $module) -and (-not $previousRecord -or $previousRecord.moduleRoot -ne $module)) { throw 'Existing ReignBeta is not owned by this deployment; it was preserved.' }
         if ($previousRecord -and $previousRecord.moduleRoot -and -not (Test-ReignSamePath $previousRecord.moduleRoot $module)) {
@@ -451,8 +451,8 @@ try {
         if (-not (Test-Path -LiteralPath $arenaDll -PathType Leaf)) { throw 'Validated client is missing the bundled Arena Overhaul assembly.' }
         if (-not (Test-Path -LiteralPath (Join-Path $native 'Bannerlord.NativeCharacterImageGenerator.App.exe'))) { throw 'Validated Windows portrait helper is missing.' }
         # Refuse missing or unhydrated shipped assets before touching the installed module.
-        $portraitRoot = Join-Path $workspaceRoot 'ReignBeta\PortraitCache\_shared'
-        $inventory = Get-Content (Join-Path $workspaceRoot 'ReignBeta\PortraitCache\shared-portrait-inventory.json') -Raw | ConvertFrom-Json
+        $portraitRoot = Join-Path $workspaceRoot 'Reign\PortraitCache\_shared'
+        $inventory = Get-Content (Join-Path $workspaceRoot 'Reign\PortraitCache\shared-portrait-inventory.json') -Raw | ConvertFrom-Json
         foreach ($entry in $inventory.files) {
             $path = [IO.Path]::GetFullPath((Join-Path $portraitRoot $entry.path))
             if (-not $path.StartsWith($portraitRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
@@ -468,8 +468,8 @@ try {
         # Keep staging and recoverable backups outside that search root, on the same volume.
         $deploymentRoot = Join-Path $game '.reign-deployment'
         if ((Test-Path -LiteralPath $deploymentRoot) -and ((Get-Item -LiteralPath $deploymentRoot).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected deployment storage is not supported.' }
-        $stageSources = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache') | ForEach-Object { Join-Path $workspaceRoot "ReignBeta\$_" }
-        $stageSources += @((Join-Path $workspaceRoot 'ReignBeta\SubModule.xml'), $client)
+        $stageSources = @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache') | ForEach-Object { Join-Path $workspaceRoot "Reign\$_" }
+        $stageSources += @((Join-Path $workspaceRoot 'Reign\SubModule.xml'), $client)
         Assert-ReignDeploymentHeadroom -GameRoot $game -StageSources $stageSources | Out-Null
         $helper = Join-Path $env:USERPROFILE "Reign\Tools\$deploymentId\native-portrait-generator"
         Assert-ReignDeploymentHeadroom -GameRoot $helper -StageSources @($native) | Out-Null
@@ -506,9 +506,9 @@ try {
         New-Item -ItemType Directory -Path $stage | Out-Null
         Write-ReignStorageMarker -Root $deploymentRoot -Kind stage -DeploymentId $deploymentId
         foreach ($directory in @('GUI','ModuleData','EventArt','TavernArt','Videos','PortraitCache')) {
-            Copy-Item -LiteralPath (Join-Path $workspaceRoot "ReignBeta\$directory") -Destination (Join-Path $stage $directory) -Recurse
+            Copy-Item -LiteralPath (Join-Path $workspaceRoot "Reign\$directory") -Destination (Join-Path $stage $directory) -Recurse
         }
-        Copy-Item -LiteralPath (Join-Path $workspaceRoot 'ReignBeta\SubModule.xml') -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $workspaceRoot 'Reign\SubModule.xml') -Destination $stage
         foreach ($versionFile in @('.version.txt', '.version_number.txt')) {
             Copy-Item -LiteralPath (Join-Path $client $versionFile) -Destination $stage
         }

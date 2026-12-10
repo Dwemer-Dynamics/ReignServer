@@ -20,7 +20,7 @@ namespace ReignBetaServer
             Check("authored_native_cast_coverage", () =>
             {
                 string source = VerificationService.FindVerificationSourceRoot();
-                string path = Path.Combine(source, "ReignBeta", "ModuleData", "reign_tavern_cast.json");
+                string path = Path.Combine(source, "Reign", "ModuleData", "reign_tavern_cast.json");
                 Require(File.Exists(path), "The immutable authored cast fixture is missing from the validation artifact.");
                 var catalog = Json.Deserialize<TavernHouseCastCatalog>(File.ReadAllText(path));
                 TavernHouseRules.ValidateCatalog(catalog);

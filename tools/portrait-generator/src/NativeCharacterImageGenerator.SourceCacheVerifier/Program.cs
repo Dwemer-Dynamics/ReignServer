@@ -68,7 +68,7 @@ internal static class Program
                 new NativeEngineRenderService(gameRoot),
                 smokeCatalog,
                 courtAppearances,
-                Path.Combine(gameRoot, "Modules", "ReignBeta", "PortraitCache", "_shared"),
+                Path.Combine(gameRoot, "Modules", "Reign", "PortraitCache", "_shared"),
                 renderProfile);
             var result = await coordinator.RunAsync(
                 Path.GetFullPath(packageRoot),

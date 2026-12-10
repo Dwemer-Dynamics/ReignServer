@@ -3,7 +3,7 @@ REIGN TESTER DISTRIBUTION COMPONENTS
 Bannerlord and TaleWorlds-owned assemblies are not redistributed. Testers must
 install their own licensed game and the separately distributed dependency mods.
 Dependency provenance/minimums are in server-support/release/dependencies.lock.json
-and ReignBeta/SubModule.xml. Existing user dependencies are not overwritten.
+and Reign/SubModule.xml. Existing user dependencies are not overwritten.
 
 The server environment starts with Debian 13 (trixie), using the official
 Debian debuerreotype image debian:trixie-slim (linux/amd64), pinned by digest in

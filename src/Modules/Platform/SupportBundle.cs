@@ -197,7 +197,7 @@ namespace ReignBetaServer
                         string modules = ReadString(bridge, "bannerlordModules", "");
                         if (Path.IsPathRooted(modules))
                         {
-                            string clientLog = Path.Combine(modules, "ReignBeta", "logs", "reignbeta.log");
+                            string clientLog = Path.Combine(modules, "Reign", "logs", "reignbeta.log");
                             AddSupportFile(zip, clientLog, "client/reignbeta.log", files, ref collectedBytes);
                         }
                         else AddSupportUnavailable(files, "client/reignbeta.log", "Windows module bridge unavailable");

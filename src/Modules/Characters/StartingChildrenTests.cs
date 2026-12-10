@@ -162,7 +162,7 @@ namespace ReignBetaServer
             test("native_initialization_and_catalog_contract", () =>
             {
                 string root = VerificationService.FindVerificationSourceRoot();
-                string clientRoot = Path.Combine(root, "ReignBeta");
+                string clientRoot = Path.Combine(root, "Reign");
                 string adapter = VerificationSourceLocator.ReadClientSourceText(clientRoot);
                 string adapterScoped = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignStartingChildrenCampaignBehavior");
                 string submodule = VerificationSourceLocator.ReadClientTypeSourceText(clientRoot, "ReignBeta.SubModule");

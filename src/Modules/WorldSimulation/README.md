@@ -7,7 +7,7 @@ arrests and dialogue marriage actions. It also hosts the live interaction test c
 
 > Checked against the source on 2026-11-17. [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) describes the whole server
 > and the restructuring direction. The world-history contract is documented in the client repository
-> (`ReignBeta/docs/WorldHistory.md`).
+> (`Reign/docs/WorldHistory.md`).
 
 ## Main files
 

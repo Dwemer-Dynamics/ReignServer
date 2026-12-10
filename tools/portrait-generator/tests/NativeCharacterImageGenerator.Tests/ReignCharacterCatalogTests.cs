@@ -50,7 +50,7 @@ public sealed class ReignCharacterCatalogTests
         string runtimeDataRoot = Path.Combine(testRoot, "runtime-data");
         try
         {
-            Directory.CreateDirectory(Path.Combine(testRoot, "Modules", "ReignBeta"));
+            Directory.CreateDirectory(Path.Combine(testRoot, "Modules", "Reign"));
             WriteCampaign(testRoot, "active-campaign", "legacy_hero");
             WriteCampaignAtDataRoot(runtimeDataRoot, "active-campaign", "runtime_hero");
 

@@ -25,7 +25,7 @@ internal static partial class ReignCharacterCatalog
         string requestedCampaignId = "",
         string reignDataRoot = "")
     {
-        var moduleRoot = Path.Combine(gameRoot, "Modules", "ReignBeta");
+        var moduleRoot = Path.Combine(gameRoot, "Modules", "Reign");
         if (!Directory.Exists(moduleRoot))
         {
             return new ReignCatalogResult(baseCharacters, 0, 0, string.Empty, string.Empty);

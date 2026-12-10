@@ -66,7 +66,7 @@ namespace ReignVerification
             {
                 string[] candidates =
                 {
-                    Path.Combine(cursor.FullName, "ReignBeta", "server", "app", "ReignServer.dll"),
+                    Path.Combine(cursor.FullName, "Reign", "server", "app", "ReignServer.dll"),
                     Path.Combine(cursor.FullName, "ReignBetaServer", "bin", "Release", "ReignServer.dll"),
                     Path.Combine(cursor.FullName, "ReignServer.dll")
                 };

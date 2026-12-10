@@ -190,14 +190,14 @@ def assemble(args):
     target = args.output / 'Reign'
     target.mkdir()
     a = Assembler(target)
-    tracked = git(workspace, 'ls-files', '-z', 'ReignBeta').split('\0')
+    tracked = git(workspace, 'ls-files', '-z', 'Reign').split('\0')
     for name in tracked:
         if not name:
             continue
-        relative = name.removeprefix('ReignBeta/')
+        relative = name.removeprefix('Reign/')
         if relative.startswith(CONTENT) or relative in ('SubModule.xml', 'PortraitCache/shared-portrait-inventory.json'):
-            a.copy(workspace / name, 'ReignBeta/' + relative)
-    inventory_check(target / 'ReignBeta/PortraitCache/_shared', read(target / 'ReignBeta/PortraitCache/shared-portrait-inventory.json'))
+            a.copy(workspace / name, 'Reign/' + relative)
+    inventory_check(target / 'Reign/PortraitCache/_shared', read(target / 'Reign/PortraitCache/shared-portrait-inventory.json'))
     for name, digest in hashes.items():
         p = PurePosixPath(name)
         if name.startswith('client/out/native-portrait-generator/'):
@@ -206,9 +206,9 @@ def assemble(args):
             a.copy(artifact / name, 'portrait-helper/' + name.removeprefix('client/out/native-portrait-generator/'), digest)
         elif p.parent.as_posix() == 'client/out' and p.suffix.lower() == '.dll':
             if p.name not in client_dlls: continue  # preflight admitted only a locked external module here
-            a.copy(artifact / name, 'ReignBeta/bin/Win64_Shipping_Client/' + p.name, digest)
+            a.copy(artifact / name, 'Reign/bin/Win64_Shipping_Client/' + p.name, digest)
         elif name in ('client/out/.version.txt', 'client/out/.version_number.txt'):
-            a.copy(artifact / name, 'ReignBeta/' + p.name, digest)
+            a.copy(artifact / name, 'Reign/' + p.name, digest)
     publish = Path(linux['ArtifactRoot'])
     manifest = publish / 'reign-linux-artifact.json'
     if sha(manifest) != linux['ArtifactManifestSha256']:
@@ -241,8 +241,8 @@ def assemble(args):
         qualification=dict(validationRun=report['RunId'], validationReportSha256=sha(args.validation_report),
             linuxRun=linux['RunId'], linuxReportSha256=sha(args.linux_report)), files=files)
     check_entries(files)
-    needed={*('ReignBeta/bin/Win64_Shipping_Client/'+n for n in CLIENT_DLLS),
-            *('portrait-helper/'+n for n in HELPER_FILES),'ReignBeta/.version.txt','ReignBeta/.version_number.txt','server/ReignServer'}
+    needed={*('Reign/bin/Win64_Shipping_Client/'+n for n in CLIENT_DLLS),
+            *('portrait-helper/'+n for n in HELPER_FILES),'Reign/.version.txt','Reign/.version_number.txt','server/ReignServer'}
     if not needed.issubset({e['path'] for e in files}):raise ValueError('Incomplete compiled payload')
     (target / 'package-manifest.json').write_text(json.dumps(payload,indent=2)+'\n',encoding='utf-8')
     verify_tree(target, payload)

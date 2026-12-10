@@ -340,7 +340,7 @@ namespace ReignBetaServer
         {
             ReignShadowWorld world = ReignShadowWorld.Create(seed);
             string root = FindVerificationSourceRoot();
-            List<string> actions = DiscoverClientActionNames(string.IsNullOrWhiteSpace(root) ? "" : Path.Combine(root, "ReignBeta")).Where(x => !x.Equals("Unknown", StringComparison.OrdinalIgnoreCase)).ToList();
+            List<string> actions = DiscoverClientActionNames(string.IsNullOrWhiteSpace(root) ? "" : Path.Combine(root, "Reign")).Where(x => !x.Equals("Unknown", StringComparison.OrdinalIgnoreCase)).ToList();
             List<string> failures = new List<string>();
             foreach (string action in actions)
             {
@@ -521,7 +521,7 @@ namespace ReignBetaServer
         private static Dictionary<string, object> BuildVerificationCoverageManifest()
         {
             string root = FindVerificationSourceRoot();
-            string clientRoot = string.IsNullOrWhiteSpace(root) ? "" : Path.Combine(root, "ReignBeta");
+            string clientRoot = string.IsNullOrWhiteSpace(root) ? "" : Path.Combine(root, "Reign");
             string serverRoot = string.IsNullOrWhiteSpace(root) ? "" : Path.Combine(root, "ReignServer");
             List<Dictionary<string, object>> features = new List<Dictionary<string, object>>();
             Action<string, string, string[]> add = (id, suite, tests) => features.Add(new Dictionary<string, object>
@@ -889,17 +889,17 @@ namespace ReignBetaServer
             // The build snapshot is the evidence for this binary. Prefer it over
             // an ancestor checkout, which may have changed or use source junctions.
             string packagedContracts = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "verification_contracts", "workspace");
-            if (Directory.Exists(Path.Combine(packagedContracts, "ReignBeta")) && Directory.Exists(Path.Combine(packagedContracts, "ReignServer"))) return packagedContracts;
+            if (Directory.Exists(Path.Combine(packagedContracts, "Reign")) && Directory.Exists(Path.Combine(packagedContracts, "ReignServer"))) return packagedContracts;
             string configured = Environment.GetEnvironmentVariable("REIGN_SOURCE_ROOT") ?? "";
-            if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(Path.Combine(configured, "ReignBeta")) && Directory.Exists(Path.Combine(configured, "ReignServer"))) return Path.GetFullPath(configured);
+            if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(Path.Combine(configured, "Reign")) && Directory.Exists(Path.Combine(configured, "ReignServer"))) return Path.GetFullPath(configured);
             Dictionary<string, object> settings = SettingsService.LoadSettings();
             configured = ReadString(settings, "verificationSourceRoot", "");
-            if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(Path.Combine(configured, "ReignBeta")) && Directory.Exists(Path.Combine(configured, "ReignServer"))) return Path.GetFullPath(configured);
+            if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(Path.Combine(configured, "Reign")) && Directory.Exists(Path.Combine(configured, "ReignServer"))) return Path.GetFullPath(configured);
 
             DirectoryInfo cursor = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
             for (int i = 0; cursor != null && i < 8; i++, cursor = cursor.Parent)
             {
-                if (Directory.Exists(Path.Combine(cursor.FullName, "ReignBeta")) && Directory.Exists(Path.Combine(cursor.FullName, "ReignServer"))) return cursor.FullName;
+                if (Directory.Exists(Path.Combine(cursor.FullName, "Reign")) && Directory.Exists(Path.Combine(cursor.FullName, "ReignServer"))) return cursor.FullName;
             }
             return "";
         }

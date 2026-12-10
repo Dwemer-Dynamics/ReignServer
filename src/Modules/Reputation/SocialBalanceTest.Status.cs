@@ -755,25 +755,25 @@ namespace ReignBetaServer
             {
                 ["social_core"] = new[] { "ReignBetaServer/SocialReputation.cs", "ReignBetaServer/ExpandedSocialReputation.cs" },
                 ["domestic"] = new[] { "ReignBetaServer/RelationshipLifecycle.cs", "ReignBetaServer/RelationshipDirector.cs" },
-                ["combat"] = new[] { "ReignBeta/src/Campaign/ReignCombatReputationCampaignBehavior.cs" },
-                ["governance"] = new[] { "ReignBeta/src/Campaign/ReignRulerReputationCampaignBehavior.cs" },
-                ["court_personality"] = new[] { "ReignBetaServer/CourtSocialReputation.cs", "ReignBetaServer/CategorizedMemory.cs", "ReignBeta/src/Campaign/ReignCourtPersonalityReputationCampaignBehavior.cs", "ReignBeta/src/Campaign/ReignFamilyCampaignBehavior.cs" },
+                ["combat"] = new[] { "Reign/src/Campaign/ReignCombatReputationCampaignBehavior.cs" },
+                ["governance"] = new[] { "Reign/src/Campaign/ReignRulerReputationCampaignBehavior.cs" },
+                ["court_personality"] = new[] { "ReignBetaServer/CourtSocialReputation.cs", "ReignBetaServer/CategorizedMemory.cs", "Reign/src/Campaign/ReignCourtPersonalityReputationCampaignBehavior.cs", "Reign/src/Campaign/ReignFamilyCampaignBehavior.cs" },
                 ["dialogue"] = new[] { "ReignBetaServer/Program.cs", "ReignBetaServer/CategorizedMemory.cs" },
-                ["relationship_projection"] = new[] { "ReignBetaServer/SocialReputation.cs", "ReignBeta/src/Campaign/ReignRelationshipCampaignBehavior.cs" },
+                ["relationship_projection"] = new[] { "ReignBetaServer/SocialReputation.cs", "Reign/src/Campaign/ReignRelationshipCampaignBehavior.cs" },
                 ["identity"] = new[] { "ReignBetaServer/IdentitySystem.cs" },
-                ["rebellion"] = new[] { "ReignBeta/src/Campaign/ReignRebellionCampaignBehavior.cs", "ReignBetaServer/RebellionDirector.cs" },
+                ["rebellion"] = new[] { "Reign/src/Campaign/ReignRebellionCampaignBehavior.cs", "ReignBetaServer/RebellionDirector.cs" },
                 ["profile_reason"] = new[] { "ReignBetaServer/CharacterSocialProfile.cs" },
-                ["save_sync"] = new[] { "ReignBetaServer/SaveSync.cs", "ReignBeta/src/Campaign/ReignSaveSyncCampaignBehavior.cs" },
+                ["save_sync"] = new[] { "ReignBetaServer/SaveSync.cs", "Reign/src/Campaign/ReignSaveSyncCampaignBehavior.cs" },
                 ["longitudinal"] = new[] { "ReignBetaServer/WorldTest.cs" },
                 ["player_favoring_dialogue"] = new[]
                 {
                     "ReignServer/src/Modules/Reputation/SocialBalanceTest.cs",
-                    "ReignBeta/src/Modules/Reputation/Campaign/ReignLiveInteractionSocialBalanceHost.cs"
+                    "Reign/src/Modules/Reputation/Campaign/ReignLiveInteractionSocialBalanceHost.cs"
                 },
                 ["acceptance_harness"] = new[]
                 {
                     "ReignServer/src/Modules/Reputation/SocialBalanceTest.cs",
-                    "ReignBeta/src/Modules/Reputation/Campaign/ReignLiveInteractionSocialBalanceHost.cs"
+                    "Reign/src/Modules/Reputation/Campaign/ReignLiveInteractionSocialBalanceHost.cs"
                 }
             };
             Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

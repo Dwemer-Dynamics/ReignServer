@@ -512,7 +512,7 @@ namespace ReignBetaServer
                 "Missing or differently attributed knowledge never supplies a borrowed government record.", null);
 
             string root = VerificationService.FindVerificationSourceRoot();
-            string governmentPrefabPath = Path.Combine(root, "ReignBeta", "GUI", "Prefabs",
+            string governmentPrefabPath = Path.Combine(root, "Reign", "GUI", "Prefabs",
                 "ReignGovernmentScreen.xml");
             string governmentPrefab = File.Exists(governmentPrefabPath)
                 ? File.ReadAllText(governmentPrefabPath) : string.Empty;
@@ -532,7 +532,7 @@ namespace ReignBetaServer
                 && governmentPrefab.Contains("ExecuteSpeak", StringComparison.Ordinal),
                 "The actual hearing prefab binds public discussion and weighted voting with no manual recess, instant private lobbying, live relationship/loyalty predictions or retired Trust display. Rendered/native evidence separately proves artwork and live bindings.",
                 new Dictionary<string, object> { ["prefab"] = governmentPrefabPath });
-            string clientRoot = Path.Combine(root, "ReignBeta");
+            string clientRoot = Path.Combine(root, "Reign");
             string governmentText = VerificationSourceLocator.ReadClientSourceText(clientRoot);
             // Influence changes are legitimate elsewhere in the client (court, debug tools); Government code itself
             // must never apply them. This absence check covers the union of files declaring a ReignBeta.Government

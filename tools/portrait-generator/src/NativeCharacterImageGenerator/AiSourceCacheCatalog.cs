@@ -268,8 +268,8 @@ internal static class CanonicalCharacterCatalog
 {
     private static readonly string[] ProfileCatalogCandidates =
     [
-        "Modules/ReignBeta/server/app/ProfileLibrary/profile_catalog.json",
-        "Modules/ReignBeta/ProfileLibrary/profile_catalog.json"
+        "Modules/Reign/server/app/ProfileLibrary/profile_catalog.json",
+        "Modules/Reign/ProfileLibrary/profile_catalog.json"
     ];
 
     public static CanonicalCharacterCatalogResult Load(
@@ -569,8 +569,8 @@ internal static class CanonicalCharacterCatalog
             "Modules/NavalDLC/ModuleData/naval_characters.xml",
             "Modules/NavalDLC/ModuleData/heroes.xml",
             "Modules/NavalDLC/ModuleData/clans.xml",
-            "Modules/ReignBeta/ModuleData/reign_court_lords.xml",
-            "Modules/ReignBeta/ModuleData/reign_court_heroes.xml"
+            "Modules/Reign/ModuleData/reign_court_lords.xml",
+            "Modules/Reign/ModuleData/reign_court_heroes.xml"
         ];
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var relative in relativePaths)

@@ -16,8 +16,8 @@ Refuse {Assert-ReignLocalPath '\\remote\share\x'} 'UNC refused'
 Assert-ReignWindowsAccount 'fixture-user' @('fixture-user');Require $true 'same Windows account'
 Refuse {Assert-ReignWindowsAccount 'other-admin' @('fixture-user')} 'different administrator refused'
 $package=Join-Path $root 'package';New-Item -ItemType Directory -Path $package | Out-Null
-$names=@('reign-server-image.tar','server/reign-linux-artifact.json','ReignBeta/SubModule.xml',
-    'ReignBeta/bin/Win64_Shipping_Client/ReignBeta.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
+$names=@('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
+    'Reign/bin/Win64_Shipping_Client/ReignBeta.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
     'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
     'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')
 $entries=@()
@@ -37,13 +37,13 @@ $extra=Join-Path $package 'unexpected.txt';[IO.File]::WriteAllText($extra,'unexp
 Move-Item -LiteralPath $path -Destination "$path.moved";Refuse {Assert-ReignPackage $package} 'missing member refused';Move-Item -LiteralPath "$path.moved" -Destination $path
 $manifest.files+=@{path='install.HTML';bytes=$original.Length;sha256=(Get-ReignSha $path)};Write-ReignJson $manifestPath $manifest
 Refuse {Assert-ReignPackage $package} 'case duplicate refused';$manifest.files=$entries;Write-ReignJson $manifestPath $manifest
-$stage=Join-Path $root 'stage';Copy-ReignPayload $package 'ReignBeta/' $stage $manifest
-Assert-ReignCopiedPayload 'ReignBeta/' $stage $manifest;Require $true 'copy and verify'
+$stage=Join-Path $root 'stage';Copy-ReignPayload $package 'Reign/' $stage $manifest
+Assert-ReignCopiedPayload 'Reign/' $stage $manifest;Require $true 'copy and verify'
 $stageDll=Join-Path $stage 'bin\Win64_Shipping_Client\ReignBeta.dll'
 Set-Content -LiteralPath $stageDll -Stream Zone.Identifier -Value '[ZoneTransfer]'
-Copy-ReignPayload $package 'ReignBeta/' $stage $manifest
+Copy-ReignPayload $package 'Reign/' $stage $manifest
 Require (-not (Get-Item -LiteralPath $stageDll -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'verified binary unblocked'
-[IO.File]::WriteAllText((Join-Path $stage 'unknown.txt'),'keep');Refuse {Assert-ReignCopiedPayload 'ReignBeta/' $stage $manifest} 'unknown installed file preserved'
+[IO.File]::WriteAllText((Join-Path $stage 'unknown.txt'),'keep');Refuse {Assert-ReignCopiedPayload 'Reign/' $stage $manifest} 'unknown installed file preserved'
 Require (Test-Path -LiteralPath (Join-Path $stage 'unknown.txt')) 'refusal does not delete unknown file'
 $journal=Join-Path $root 'transaction.json';Write-ReignJson $journal @{phase='first'};Write-ReignJson $journal @{phase='second'}
 Require ((Get-Content -LiteralPath $journal -Raw | ConvertFrom-Json).phase -eq 'second') 'atomic journal replacement'

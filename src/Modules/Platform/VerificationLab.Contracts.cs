@@ -312,7 +312,7 @@ namespace ReignBetaServer
             AddVerificationCheck(checks, "contracts.source_root", "contracts", sourceFound, sourceFound ? "Workspace source root discovered." : "Workspace source root could not be discovered.", new Dictionary<string, object> { ["sourceRoot"] = root });
             if (!sourceFound) return;
 
-            string clientRoot = Path.Combine(root, "ReignBeta");
+            string clientRoot = Path.Combine(root, "Reign");
             string serverRoot = Path.Combine(root, "ReignServer");
             string controlCenterMarkup = File.ReadAllText(Path.Combine(serverRoot, "ui", "index.html"));
             string notableMbtiPath = VerificationSourceLocator.ResolveUnique(serverRoot, "NotableMbtiProfiles.cs", "src");

@@ -707,7 +707,7 @@ namespace ReignBetaServer
                 ? string.Empty
                 : Path.Combine(
                     root,
-                    "ReignBeta",
+                    "Reign",
                     "src",
                     "World",
                     "ReignWorldActionType.cs");

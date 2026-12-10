@@ -41,7 +41,7 @@ namespace ReignBetaServer
                     return true;
                 }
 #if !REIGN_EXCLUDE_VERIFICATION
-                string catalog = Path.Combine(VerificationService.FindVerificationSourceRoot(), "ReignBeta", "ModuleData", "reign_tavern_cast.json");
+                string catalog = Path.Combine(VerificationService.FindVerificationSourceRoot(), "Reign", "ModuleData", "reign_tavern_cast.json");
 #else
                 string catalog = null;
                 throw new InvalidOperationException("--import-tavern-native-sources needs the source checkout locator, which this build excludes.");

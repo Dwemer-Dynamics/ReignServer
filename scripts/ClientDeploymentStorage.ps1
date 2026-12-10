@@ -56,7 +56,7 @@ function Invoke-ReignStorageRetention([string]$Root, [int]$KeepBackups = 2, [Dat
     $backups = @(Get-ReignMarkedDirectory $Root 'before' | Where-Object {
         (Test-Path -LiteralPath (Join-Path $_.Path 'SubModule.xml') -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $_.Path 'bin\Win64_Shipping_Client\ReignBeta.dll') -PathType Leaf) -and
-        ((Get-Content -LiteralPath (Join-Path $_.Path 'SubModule.xml') -Raw) -match '<Id\s+value="ReignBeta"')
+        ((Get-Content -LiteralPath (Join-Path $_.Path 'SubModule.xml') -Raw) -match '<Id\s+value="Reign"')
     } | Sort-Object CreatedUtc -Descending)
     foreach ($entry in @($backups | Select-Object -Skip $KeepBackups)) {
         Remove-Item -LiteralPath $entry.Path -Recurse -Force
