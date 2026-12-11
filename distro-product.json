@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "global_keys": {
+    "providers": ["openrouter", "nano_gpt", "atlascloud", "ollama_cloud", "custom_openai", "openai", "google", "groq"]
+  }
+}
