@@ -1,6 +1,33 @@
-# ReignServer
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/reign-title-dark.png">
+    <img src="assets/readme/reign-title-light.png" alt="REIGN" height="96">
+  </picture>
+</p>
 
-## DwemerDistro 0.1.0
+<p align="center"><b>AI Kingdom Framework for Mount &amp; Blade II: Bannerlord.</b><br>Server and Control Center</p>
+
+## Looking for Reign?
+
+**Go to the [Reign repository](https://github.com/Dwemer-Dynamics/Reign).** It has the mod download and the full setup steps.
+
+<p align="center">
+  <a href="https://github.com/Dwemer-Dynamics/Reign"><img src="https://img.shields.io/badge/Get%20Reign-Bannerlord%20mod-d98f40?style=for-the-badge" alt="Get Reign"></a>
+</p>
+
+You don't need to download this repository. DwemerDistro installs, updates and runs ReignServer for you.
+
+## Help
+
+- [Player guide](https://dwemerdynamics.com/reign/getting-started/) and [troubleshooting](https://dwemerdynamics.com/reign/help/)
+- Ask in [Discord](https://discord.gg/NDn9qud2ug)
+
+<details>
+<summary><b>For developers</b></summary>
+
+For AI assistants and coding agents, start with [AGENTS.md](AGENTS.md).
+
+### DwemerDistro 0.1.0
 
 ReignServer runs inside its own Debian WSL distro as a self-contained .NET 10 application; the tester image uses Debian 13 with PostgreSQL 17 (see `docs/server/TesterServerImage.md`). Install it from the launcher's Reign page or use `sudo ddistro_server install reign --branch reign`. Choose `dev` for beta or `unstable` for development. Development flows through `unstable -> dev -> reign`; `reign` is the default production branch and replaces `main`. Promote compatible client and server revisions together through reviewed PRs.
 
@@ -8,7 +35,7 @@ DwemerDistro owns startup, shutdown, PostgreSQL (`reign`, UTF-8, port 5432), and
 
 For local development, see `scripts/skills/reign-full-deploy/SKILL.md` and `scripts/skills/reign-server-wsl-deploy/SKILL.md`. The private paired validator builds the client and Linux component; `scripts/Deploy-LocalWsl.ps1` deploys successful reports. Public distro updates use `scripts/Build-Linux.py` from a clean checkout. Neither route launches the game or calls paid providers.
 
-## Release version and date
+### Release version and date
 
 Database schema versions are separate from release versions. `reign_meta.storage_version` records the applied PostgreSQL schema version (currently 2). Startup runs the embedded `database/reign_meta.sql` migrations under a transaction and advisory lock before accepting requests. For a future schema change, append a version-gated migration and advance `RequiredDatabaseSchemaVersion` in `PostgreSqlStorage.cs` together; advance the stored version only after the migration succeeds. Existing campaign and Save Sync upgrade behavior stays server-owned.
 
@@ -29,7 +56,7 @@ ReignServer supports Linux x64 only. Windows server installers, DPAPI and deskto
 
 Approved first-party shared portraits belong in the private Reign module at Reign/PortraitCache/_shared, with the tracked Reign/PortraitCache/shared-portrait-inventory.json. Deploy and package the verified module inventory; do not rely on a separate or machine-local first-party portrait payload.
 
-## Repository layout
+### Repository layout
 
 - `ReignServer.csproj` and `src/Modules`: Linux server project and feature modules; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and each module README.
 - `ui`: Control Center HTML and assets, packaged with each retained runtime version.
@@ -46,3 +73,11 @@ Approved first-party shared portraits belong in the private Reign module at Reig
 The retired SQLite importer and one-time repository split importer have been removed. PostgreSQL data, save identities and active backup compatibility are unchanged. Upgrade DwemerDistro Core before deploying the renamed executable; the companion Core change accepts both executable names for retained-version rollback.
 
 Paired development uses one `Reign/ReignServer` junction pointing at the sibling public checkout. Run `scripts/Connect-Repositories.ps1` in a fresh paired workspace. Existing obsolete junctions must be reviewed before removal; the setup script never deletes them or replaces an unrelated directory.
+
+</details>
+
+## License
+
+See [LICENSE](LICENSE).
+
+<p align="center"><a href="https://dwemerdynamics.com"><sub>A Dwemer Dynamics project</sub></a></p>
