@@ -139,7 +139,7 @@ namespace ReignServer
         }
 
         private static string BuildPlayerPerformancePrompt(ReignDbConnection connection, string observer, Dictionary<string, object> payload, List<string> sources,
-            IEnumerable<string> additionalObservers = null)
+            IEnumerable<string> additionalObservers = null, BanterEvidence banter = null)
         {
             string player = WorldSimulationService.TableExists(connection, "identity_roster") ? ReadString(DialogueStore.SelectIdentityRoster(connection).FirstOrDefault(), "hero_id", "") : "";
             player = FirstNonEmpty(player, ReadFirstString(payload, "mainHeroStringId", "playerHeroStringId", "playerId"));
@@ -166,9 +166,12 @@ namespace ReignServer
             if (phrases.Count == 0) return "";
             string id = "performance_" + observer + "_" + player;
             sources.Add(id);
-            return RenderContinuityRecord(id, "known_player_performance", observer, "", ReadDouble(payload, "worldDay", 0d), 120, true,
-                "KNOWN PLAYER PERFORMANCE — " + string.Join("; ", phrases)
-                + ". Use rough language naturally only when relevant. This is a known record, not proof you witnessed it, that this person personally led every battle, or that unrecorded defeats never occurred. Include all native battle types; a tournament team victory counts once. Never invent an exact lifetime tally from these bands or the selected history examples.");
+            double day = ReadDouble(payload, "worldDay", 0d);
+            string body = "KNOWN PLAYER PERFORMANCE — " + string.Join("; ", phrases)
+                + ". Use rough language naturally only when relevant. This is a known record, not proof you witnessed it, that this person personally led every battle, or that unrecorded defeats never occurred. Include all native battle types; a tournament team victory counts once. Never invent an exact lifetime tally from these bands or the selected history examples.";
+            if (banter == null) return RenderContinuityRecord(id, "known_player_performance", observer, "", day, 120, true, body);
+            banter.Performance.Add((id, observer, day, body));
+            return "";
         }
     }
 }

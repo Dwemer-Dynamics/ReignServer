@@ -277,7 +277,8 @@ namespace ReignServer
                 selectionDiagnostic["selectedCharactersWithFraming"] = text.Length;
                 selectionDiagnostic["selectedCount"] = indices.Count;
             }
-            if (!MemorySummaryFits(text, maxChars, publicationText))
+            if (!MemorySummaryFits(text, maxChars, publicationText,
+                localSelection: allowPartialPacking ? null : selectionDiagnostic))
             {
                 if (!allowPartialPacking) return Reject("selection_exceeds_character_budget");
                 indices = PackMemorySummaryUnits(indices, units => MemorySummarySelectionText(sources, units),
@@ -316,11 +317,21 @@ namespace ReignServer
         }
 
         private static bool MemorySummaryFits(string text, int maxChars, Func<string, string> publicationText,
-            int exclusiveRenderedLimit = int.MaxValue)
+            int exclusiveRenderedLimit = int.MaxValue, Dictionary<string, object> localSelection = null)
         {
             string published = publicationText == null ? text : publicationText(text);
-            return published.Length <= maxChars && published.Length < exclusiveRenderedLimit && !string.IsNullOrWhiteSpace(published)
-                && Json.Serialize(published).Length <= maxChars;
+            bool renderedFits = published.Length <= maxChars && published.Length < exclusiveRenderedLimit
+                && !string.IsNullOrWhiteSpace(published);
+            // Measure the exact candidate already rendered by the local fit check.
+            // Keep the fast rejection for long archives and all packing probes.
+            if (!renderedFits && (localSelection == null || text.Length > maxChars)) return false;
+            int serializedCharacters = Json.Serialize(published).Length;
+            if (renderedFits && serializedCharacters <= maxChars) return true;
+            if (localSelection != null)
+                localSelection["localBudget"] = TestDict("framedCharacters", text.Length,
+                    "renderedCharacters", published.Length, "serializedCharacters", serializedCharacters,
+                    "maximumCharacters", maxChars);
+            return false;
         }
 
         // Validate every unit before packing. Skipping one oversized unit leaves
@@ -390,8 +401,8 @@ namespace ReignServer
             if (parsed == null) return MemoryCompactionOutcome(retained, "malformed_response", provider);
             if (parsed.ContainsKey("digest"))
             {
-                if (MemoryDigestHasDuplicateMembers(responseText))
-                    return MemoryCompactionOutcome(retained, "duplicate_digest_member", provider);
+                string envelopeError = MemoryDigestEnvelopeError(responseText);
+                if (envelopeError != null) return MemoryCompactionOutcome(retained, envelopeError, provider);
                 var digest = AcceptAttributedMemoryDigest(parsed, rows, sources, topics, maxChars, out string reason,
                     publicationText);
                 return MemoryCompactionOutcome(digest ?? retained, reason, provider);
@@ -426,20 +437,22 @@ namespace ReignServer
             return MemoryCompactionOutcome(retained, "missing_source_selection", provider);
         }
 
-        private static bool MemoryDigestHasDuplicateMembers(string responseText)
+        private static string MemoryDigestEnvelopeError(string responseText)
         {
             // Read the already-parsed envelope as raw JSON so repeated entry
             // fields cannot be overwritten before the digest is checked.
             using var document = JsonDocument.Parse(UnwrapJsonResponse(responseText));
             var digest = document.RootElement.GetProperty("digest");
-            if (digest.ValueKind != JsonValueKind.Array) return false;
+            if (digest.ValueKind != JsonValueKind.Array) return "invalid_digest_shape";
+            // Only an actual empty array is the abstention allowed by the prompt.
+            if (digest.GetArrayLength() == 0) return "no_safe_digest";
             foreach (var entry in digest.EnumerateArray())
             {
                 if (entry.ValueKind != JsonValueKind.Object) continue;
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (entry.EnumerateObject().Any(property => !names.Add(property.Name))) return true;
+                if (entry.EnumerateObject().Any(property => !names.Add(property.Name))) return "duplicate_digest_member";
             }
-            return false;
+            return null;
         }
 
         private static Dictionary<string, object> AcceptAttributedMemoryDigest(Dictionary<string, object> candidate,
@@ -447,10 +460,13 @@ namespace ReignServer
             Func<string, string> publicationText = null)
         {
             reason = "invalid_digest_shape";
+            if (!candidate.TryGetValue("digest", out var rawEntries)
+                || rawEntries is string || rawEntries is not System.Collections.IEnumerable entryValues) return null;
+            int entryCount = entryValues.Cast<object>().Count();
+            if (entryCount > 24) { reason = "digest_entry_limit_exceeded"; return null; }
+            reason = "invalid_digest_entry";
             var entries = ReadDictionaryList(candidate, "digest");
-            if (entries.Count == 0 || entries.Count > 24 || !candidate.TryGetValue("digest", out var rawEntries)
-                || rawEntries is string || rawEntries is not System.Collections.IEnumerable entryValues
-                || entryValues.Cast<object>().Count() != entries.Count) return null;
+            if (entries.Count == 0 || entryCount != entries.Count) return null;
             const string header = "MODEL-INTERPRETED DIGEST — not independently verified or lossless. Original dated statements control authorship, terms and corrections; absence here proves nothing.\n";
             var validated = new List<(string Line, List<int> References)>();
             foreach (var entry in entries)

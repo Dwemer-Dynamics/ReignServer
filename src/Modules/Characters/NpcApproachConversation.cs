@@ -17,6 +17,7 @@ namespace ReignServer
             public double Day;
             public NpcAnnouncementReviewWindow Review;
             public NpcLifeInvitationOpening Invitation;
+            public bool ReturningToIntroducedStory;
             public Dictionary<string, object> PublicationContext;
             public string ReplyHash, ActivityHash;
         }
@@ -61,6 +62,16 @@ namespace ReignServer
             Dictionary<string, object> source, string player, string hero, string operation, double day, NpcLifeInvitationOpening invitation = null)
         {
             var p = DeepCloneProfileDictionary(source);
+            // The client also attaches these fields to register the offer for
+            // explicit review. Keep them out of a subsequent greeting only.
+            bool returning = invitation == null && ReadString(p, "npcLifeContext", "in_person") == "in_person"
+                && state.Stories.Any(s => s.HeroId == hero && s.Status == "invited"
+                    && state.OperationReceipts.ContainsKey(NpcInvitationOpeningKey(s.Id, s.Revision)));
+            if (returning && ReadString(p, "npcStoryId", "").Length > 0)
+            {
+                p.Remove("npcLifeInvitationEntry"); p.Remove("npcLifeRequestId");
+                p.Remove("npcStoryId"); p.Remove("npcLivesRevision");
+            }
             p["campaignId"] = state.CampaignId; p["timelineId"] = state.TimelineId;
             p["heroStringId"] = hero; p["playerHeroStringId"] = player; p["playerId"] = player;
             p["hero"] = CloneDictionary(ReadDictionary(source, "hero") ?? ReadDictionary(source, "profile") ?? TestDict());
@@ -77,14 +88,15 @@ namespace ReignServer
             p["sceneContext"] = scene + "\nNative game hour: " + ((day % 1) * 24).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
             NpcApproachRequests.Add(p, new NpcApproachDraftScope {
                 Campaign = state.CampaignId, Timeline = state.TimelineId, Player = player, Hero = hero,
-                Operation = operation, Generation = encounter.OpeningGeneration, Session = encounter.SessionId, Day = day, Invitation = invitation
+                Operation = operation, Generation = encounter.OpeningGeneration, Session = encounter.SessionId, Day = day, Invitation = invitation,
+                ReturningToIntroducedStory = returning
             });
             return p;
         }
 
         internal static string NpcApproachInstructions(Dictionary<string, object> p)
         {
-            if (!IsNpcLifeApproach(p)) return "";
+            if (p == null || !NpcApproachRequests.TryGetValue(p, out var scope)) return "";
             return "NPC LIVES ARRIVAL — accuracy has priority over speed and brevity.\n"
                 + NpcLifeArrivalCue + "\n"
                 + "Use the complete supplied character, emotional state, identity knowledge, directional relationship, memories, letters, commitments and current scene, as in ordinary conversation. "
@@ -99,13 +111,16 @@ namespace ReignServer
                 + "Return the complete ordinary dialogue JSON schema, with additional string fields activity (a short description of your visible current activity, or empty if unknown) "
                 + "and receptiveness (busy, neutral, receptive or needs_help). These describe this moment, not permission to block conversation. "
                 + "This arrival alone grants no player action, agreement, relationship reward, conception, story progress or lasting character change.\n"
-                + "Return structuredActionDecision with kind none, empty proposalId, termsHash and clauses, and revision 0. An arrival does not review or accept an action. Describe your request in speech; an existing personal invitation keeps its saved offer and terms.\n"
+                + "Return structuredActionDecision with kind none, empty proposalId, termsHash and clauses, and revision 0. An arrival does not review or accept an action. "
+                + (scope.ReturningToIntroducedStory
+                    ? "This is an ordinary greeting. Earlier activity around a personal request does not mean you are still waiting to ask it.\n"
+                    : "Describe your request in speech; an existing personal invitation keeps its saved offer and terms.\n")
                 + "Current directional affinity toward the player: " + ReadInt(p, "npcEffectiveAffinity", 0)
                 + ". Express the relationship naturally; never disclose the number.\n"
                 + "Actual conversation scope: " + ReadString(p, "npcLifeContext", "in_person")
                 + "; audience IDs: " + Json.Serialize(ReadStringList(p, "npcLifeAudienceIds"))
                 + ". Speak only for yourself and protect private memories from other listeners."
-                + NpcLifeInvitationInstructions(NpcApproachRequests.TryGetValue(p, out var scope) ? scope.Invitation : null);
+                + NpcLifeInvitationInstructions(scope.Invitation);
         }
 
         internal static void ConfigureNpcApproachGeneration(Dictionary<string, object> request, Dictionary<string, object> payload)

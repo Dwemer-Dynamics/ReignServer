@@ -446,6 +446,7 @@ namespace ReignServer
             check("public_source_does_not_gain_an_automatic_confidence_owner", GossipResolveConfidenceOwners(publicSource,
                 "confidant_id", "current_heir_id", Array.Empty<string>(), entrustedPlan).Count == 0, null);
             RunPersonalGossipCompositionReviewTests(check);
+            RunPersonalGossipReplyContractTests(check);
             RunPersonalGossipSchedulingTests(check);
             try { RunPublicWitnessGossipSelfTests(check); RunPersonalGossipPersistenceTests(check, spiteful); }
             catch (Exception ex) { check("persistence_fixture", false, ex.ToString()); }
@@ -505,6 +506,83 @@ namespace ReignServer
             check("receipt_legacy_absolute_value_remains_historical", ReadInt(legacy, "credibility", 0) == 100
                 && !legacy.ContainsKey("evidenceVersion") && wording.Contains("legacy listener belief 100/100")
                 && wording.Contains("claims unverified"), wording);
+        }
+
+        private static void RunPersonalGossipReplyContractTests(Action<string, bool, object> check)
+        {
+            const string report = "I enjoyed my conversation with the traveler.";
+            var data = GossipFields("reply", true, "speakerId", "listener", "recipientId", "sender",
+                "receivedBody", report, "claimKind", "impression", "replyEvidence", Array.Empty<object>());
+            string instruction = "";
+            Dictionary<string, object> Draft(string kind, string quote) => ComposePersonalGossip(data, true, request =>
+            {
+                instruction = ReadString(ReadDictionaryList(request, "messages").First(), "content", "");
+                return GossipFields("ok", true, "content", Json.Serialize(GossipFields("body", "I hear you.",
+                    "answerKind", kind, "sourceQuote", quote, "reactionEvidenceQuote", report, "feeling", 25)));
+            });
+
+            var missing = Draft("answered", "");
+            var impression = new Dictionary<string, object>(data);
+            check("impression_without_turns_substitutes_only_neutral_acknowledgment",
+                instruction.Contains("personal impression") && instruction.Contains("must set sourceQuote to \"\"")
+                && !instruction.Contains("answered|") && ValidatePersonalGossipComposition(null, impression, missing, true)
+                && ReadString(impression, "neutralAcknowledgmentReason", "") == GossipReplyMissingQuote
+                && missing.Count == 3 && ReadString(missing, "body", "") == "I will think about what you said."
+                && ReadString(missing, "answerKind", "") == "acknowledged" && ReadString(missing, "sourceQuote", "missing") == "", null);
+            var acknowledged = Draft("acknowledged", "");
+            acknowledged["neutralAcknowledgmentReason"] = GossipReplyMissingQuote;
+            check("valid_acknowledgment_keeps_reaction_and_cannot_set_private_job_marker",
+                ValidatePersonalGossipComposition(null, data, acknowledged, true) && !IsNeutralGossipAcknowledgment(data)
+                && ReadString(acknowledged, "body", "") == "I will think about what you said."
+                && ReadString(acknowledged, "reactionEvidenceQuote", "") == report && ReadInt(acknowledged, "feeling", 0) == 25, null);
+
+            var invalid = new[] {
+                ComposePersonalGossip(data, true, _ => GossipFields("ok", false, "error", "Provider unavailable.")),
+                ComposePersonalGossip(data, true, _ => GossipFields("ok", true, "content", "{broken")),
+                GossipFields("body", " ", "answerKind", "answered", "sourceQuote", ""),
+                GossipFields("body", 42, "answerKind", "answered", "sourceQuote", ""),
+                GossipFields("body", "A draft.", "answerKind", "answered"),
+                GossipFields("body", "A draft.", "answerKind", "answered", "sourceQuote", new[] { report }),
+                GossipFields("body", "A draft.", "answerKind", "unknown", "sourceQuote", report)
+            };
+            check("failed_or_malformed_non_question_drafts_never_create_speech",
+                invalid.All(draft => !ValidatePersonalGossipComposition(null, data, draft, true)) && !IsNeutralGossipAcknowledgment(data), null);
+
+            data["claimKind"] = "question";
+            data["receivedBody"] = "Did the traveler accept the invitation?";
+            var answer = Draft("answered", "");
+            bool rejected = !ValidatePersonalGossipComposition(null, data, answer, true);
+            data["operatorAttempt"] = 2;
+            data["lastFailure"] = ReadString(answer, "error", "");
+            var echo = Draft("answered", ReadString(data, "receivedBody", ""));
+            check("unsupported_question_answer_retries_without_substitution",
+                rejected && instruction.Contains("without a supporting quote")
+                && !ValidatePersonalGossipComposition(null, data, echo, true)
+                && ReadString(echo, "error", "") == GossipReplyEchoedQuote && !IsNeutralGossipAcknowledgment(data), null);
+            data["lastFailure"] = "private provider diagnostic";
+            var uncertain = Draft("acknowledged", "");
+            check("question_without_turns_requests_uncertainty_and_omits_provider_errors",
+                instruction.Contains("question without available answer evidence") && !instruction.Contains("answered|")
+                && !instruction.Contains("private provider diagnostic") && ValidatePersonalGossipComposition(null, data, uncertain, true)
+                && ReadString(uncertain, "body", "") == "I cannot say for certain.", null);
+
+            const string evidence = "The traveler declined the invitation.";
+            data["replyEvidence"] = new[] { GossipFields("speakerId", "listener", "text", evidence) };
+            var invented = Draft("answered", "The traveler accepted the invitation.");
+            var overlong = Draft("answered", evidence);
+            overlong["body"] = string.Join(" ", Enumerable.Repeat("word", 101));
+            check("question_with_turns_requires_exact_quote_and_bounded_body",
+                instruction.Contains("answered|") && !ValidatePersonalGossipComposition(null, data, invented, true)
+                && ReadString(invented, "error", "") == GossipReplyUnboundQuote
+                && !ValidatePersonalGossipComposition(null, data, overlong, true)
+                && ReadString(overlong, "error", "") == GossipReplyInvalidBody, null);
+            data["claimKind"] = "assertion";
+            data["receivedBody"] = report;
+            var unbound = Draft("acknowledged", "A detail nobody supplied.");
+            check("unsupported_statement_discards_unbound_quote_even_with_accessible_turns",
+                ValidatePersonalGossipComposition(null, data, unbound, true)
+                && ReadString(data, "neutralAcknowledgmentReason", "") == GossipReplyUnboundQuote
+                && ReadString(unbound, "body", "") == "I will think about what you said." && unbound.Count == 3, null);
         }
 
         private static void RunPersonalGossipCompositionReviewTests(Action<string, bool, object> check)
@@ -1422,6 +1500,7 @@ namespace ReignServer
                 CampaignFileService.WriteJsonObject(CampaignFileService.CharacterFile(campaign, "target", "traits.json"), excitable);
                 string retellId = GossipTestSeed("retell_", id => GossipRoll(id, "share") <= 85
                     && GossipRoll(id + "_via_" + PromptHash("target").Substring(0, 12).ToLowerInvariant(), "share") <= 25);
+                string neutralId = GossipTestSeed("neutral_", id => GossipRoll(id, "share") <= 85);
                 const string retellSource = "I heard that Source is a woman.";
                 double originalAffinity;
                 using (var c = ReignDatabase.OpenCampaignConnection(campaign))
@@ -1433,6 +1512,9 @@ namespace ReignServer
                     var topic = NewTopic(c, retellId, 80, false);
                     ReadDictionary(topic, "signal")["question"] = false;
                     EvaluatePersonalGossip(c, campaign, topic, people);
+                    var observation = NewTopic(c, neutralId, 80, false, sourceText: "I saw the traveler in the market.");
+                    ReadDictionary(observation, "signal")["question"] = false;
+                    EvaluatePersonalGossip(c, campaign, observation, people);
                 }
                 Dictionary<string, object> ComposeRetell(Dictionary<string, object> data, bool reply)
                 {
@@ -1449,11 +1531,49 @@ namespace ReignServer
                 }
                 ComposeAndCapture(ComposeRetell);
                 PersonalGossipTickApi(presence(80.05));
-                ComposeAndCapture(ComposeRetell);
+                // The control reply can retell. The unsupported reply proposes the same
+                // side effects, but its echo must yield only one neutral acknowledgment.
+                string neutralReplyId = neutralId + "_out_reply", heardBefore;
+                using (var c = ReignDatabase.OpenCampaignConnection(campaign))
+                    heardBefore = ReadString(DialogueSelfTestStore.SelectPersonalGossipHistory11(c, GossipFields("id", neutralId + "_out")).Single(), "payload_json", "");
+                int neutralCalls = 0;
+                string statementPrompt = "";
+                RunPersonalGossipWork(campaign, (data, reply) => !reply || ReadString(data, "messageId", "") != neutralReplyId
+                    ? ComposeRetell(data, reply)
+                    : ComposePersonalGossip(data, true, request =>
+                    {
+                        neutralCalls++;
+                        statementPrompt = ReadString(ReadDictionaryList(request, "messages").First(), "content", "");
+                        var draft = ComposeRetell(data, true);
+                        draft["body"] = string.Join(" ", Enumerable.Repeat("invented", 101));
+                        draft["answerKind"] = "answered";
+                        draft["sourceQuote"] = draft["reactionEvidenceQuote"] = ReadString(data, "receivedBody", "");
+                        draft["feeling"] = 100; draft["personalStake"] = 100; draft["concernEvidenceQuote"] = retellSource;
+                        return GossipFields("ok", true, "content", Json.Serialize(draft));
+                    }));
+                using (var c = ReignDatabase.OpenCampaignConnection(campaign))
+                    check("statement_echo_waits_for_native_clock_without_retry",
+                        neutralCalls == 1 && statementPrompt.Contains("received a statement") && !statementPrompt.Contains("answered|")
+                        && DialogueSelfTestStore.SelectPersonalGossipHistory6(c, GossipFields("id", neutralReplyId)).Count == 0
+                        && ReadString(DialogueStore.SelectPersonalGossipMessages8(c, GossipFields("id", neutralReplyId)).Single(), "status", "") == "awaiting_native_clock", null);
+                PersonalGossipTickApi(FreshClock(80.05));
                 PersonalGossipTickApi(presence(80.10));
                 ComposeAndCapture(ComposeRetell);
                 using (var c = ReignDatabase.OpenCampaignConnection(campaign))
                 {
+                    var neutralRow = DialogueStore.SelectPersonalGossipMessages8(c, GossipFields("id", neutralReplyId)).Single();
+                    var neutralJob = GossipJson(neutralRow);
+                    var neutralReceipts = DialogueSelfTestStore.SelectPersonalGossipHistory7(c, GossipFields("id", neutralReplyId)).Select(GossipJson).ToList();
+                    check("neutral_acknowledgment_delivers_once_without_belief_reaction_or_retell",
+                        ReadInt(neutralRow, "attempts", 0) == 1 && ReadString(neutralRow, "status", "") == "delivered"
+                        && ReadString(neutralJob, "neutralAcknowledgmentReason", "") == GossipReplyEchoedQuote
+                        && !neutralJob.ContainsKey("reaction") && !neutralJob.ContainsKey("beliefAssessment") && !neutralJob.ContainsKey("credibility")
+                        && neutralReceipts.Count == 2 && neutralReceipts.Count(r => ReadBool(r, "authored", false)) == 1
+                        && neutralReceipts.All(r => ReadString(r, "body", "") == "I will think about what you said."
+                            && ReadString(ReadDictionary(r, "response"), "kind", "") == "acknowledged"
+                            && r["credibility"] == null && !r.ContainsKey("beliefBasis") && !r.ContainsKey("neutralAcknowledgmentReason"))
+                        && heardBefore == ReadString(DialogueSelfTestStore.SelectPersonalGossipHistory11(c, GossipFields("id", neutralId + "_out")).Single(), "payload_json", "")
+                        && DialogueStore.SelectPersonalGossipTopics4(c, GossipFields("id", neutralId + "_via_" + PromptHash("target").Substring(0, 12).ToLowerInvariant())).Count == 0, null);
                     var outward = DialogueSelfTestStore.SelectPersonalGossipMessages13(c, GossipFields("root", retellId));
                     check("one_onward_hop_and_no_loop", outward.Count == 2 && outward.Any(r => ReadString(r, "recipient_id", "") == "third" && ReadInt(r, "hop", 0) == 2)
                         && outward.All(r => ReadString(r, "recipient_id", "") != "source"), outward.Select(r => ReadString(r, "recipient_id", "")).ToList());

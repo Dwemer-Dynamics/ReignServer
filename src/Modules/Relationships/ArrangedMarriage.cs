@@ -192,7 +192,7 @@ namespace ReignServer
             List<Dictionary<string, object>> kingdoms, ref ReputationService.HouseDecisionContext houseDecisions)
         {
             var context = ReadDictionary(payload, "playerOfferContext");
-            if (context == null) return null;
+            if (context == null) return TestDict("status", "missing_context");
             double liveDay = ReadDouble(context, "worldDay", -1d);
             if (ReadString(context, "timelineId", "") != timeline || !double.IsFinite(liveDay) || liveDay < snapshotDay
                 || ArrangedMarriagePolicy.Period(liveDay) != period)
@@ -739,13 +739,20 @@ namespace ReignServer
                     TestDict("marriageTerms",paidQuote,"leaderAApproval",80d,"leaderBApproval",80d));
                 var paidAction=RelationshipsStore.SelectRelationshipDirectorActions4(c).First();
                 var receipt=TestDict("campaignId",campaign,"timelineId","paid_fixture","directorActionId",ReadString(paidAction,"director_action_id",""),"status","completed","worldDay",21d,"marriageVerified",true,"paymentVerified",true);
+                string paidId = ReadString(receipt, "directorActionId", "");
+                int PaidReservations() => ReadInt(RelationshipsStore.CountRelationshipMarriageReservations(c,
+                    TestDict("action", paidId)).Single(), "count", -1);
+                var booking = TestDict("campaignId", campaign, "timelineId", "paid_fixture", "directorActionId", paidId,
+                    "status", "wedding_pending", "worldDay", 21d, "scheduledStartDay", 28d, "scheduledEndDay", 29d);
+                Check("npc_booking_keeps_reservations", ReadBool(RelationshipDirectorReportActionApi(booking), "ok", false)
+                    && PaidReservations() == 2);
                 Dictionary<string,object> completion=null;
                 Check("receipt_wait_does_not_hold_database_locks",
                     MarriageWorkWaitLeavesDatabaseAvailable(campaign,
                         () => completion=RelationshipDirectorReportActionApi(receipt)));
                 var completionReplay=RelationshipDirectorReportActionApi(receipt);
                 Check("paid_native_receipt_and_leaders_replay",ReadBool(completion,"ok",false)&&ReadBool(completionReplay,"idempotent",false)
-                    &&RelationshipsStore.SelectArrangedMarriageEffects5(c).Count==2);
+                    &&RelationshipsStore.SelectArrangedMarriageEffects5(c).Count==2 && PaidReservations() == 0);
                 var diplomaticTerms=TestDict("marriageTerms",paidQuote);
                 var diplomaticScope = WorldSimulationService.WorldHistoryOpenTimelineApi(
                     TestDict("campaignId", campaign, "timelineId", "diplomatic_fixture"));
@@ -855,6 +862,10 @@ namespace ReignServer
             check("player_offer_pair_cooldown", ReadString(Result(Input("cooldown", "neutral_east", cooling: true)), "status", "") == "no_candidates");
             check("player_offer_waits_for_existing", ReadString(Result(Input("outstanding", "neutral_east", outstanding: true)), "status", "") == "outstanding_offer");
             check("player_offer_skips_backlog", ReadString(Result(Input("stale", "neutral_east", stale: true)), "status", "") == "stale_snapshot");
+            var missingContext = Input("missing_context", "neutral_east");
+            missingContext.Remove("playerOfferContext");
+            var skipped = Result(missingContext);
+            check("player_offer_missing_context", ReadString(skipped, "status", "") == "missing_context" && !skipped.ContainsKey("roll"));
             int eliteWeek = Enumerable.Range(20, 1000).First(period =>
             {
                 double roll = StableUnit(campaign + "|player-marriage-offer-v1|" + period.ToString(CultureInfo.InvariantCulture) + "|offer");
@@ -863,6 +874,86 @@ namespace ReignServer
             var elite = Result(Input("elite_only", "neutral_west", senderRenown: 6150d, playerRenown: 0d, weekOverride: eliteWeek));
             check("player_offer_elite_penalty_survives_single_sender", ReadString(elite, "status", "") == "missed"
                 && Math.Abs(ReadDouble(elite, "chance", 0d) - .02d) < 1e-9d);
+            RunPlayerWeddingReceiptSelfTests(connection, campaign, check);
+        }
+
+        private static void RunPlayerWeddingReceiptSelfTests(ReignDbConnection connection, string campaign, Action<string, bool> check)
+        {
+            // Exercise the real offers just queued on separate fixture timelines.
+            var offers = RelationshipsStore.SelectRelationshipDirectorActions21(connection)
+                .Where(row => ReadString(row, "action_type", "") == "player_marriage_offer").ToList();
+            int effects = RelationshipsStore.SelectArrangedMarriageEffects3(connection).Count;
+            foreach (string scenario in new[] { "home", "neutral_east", "neutral_west", "independent", "relative" })
+            {
+                string timeline = "bonus_" + scenario;
+                var item = offers.Single(row => RelationshipDirectorTimelineMatches(
+                    TryParseJsonObject(ReadString(row, "payload_json", "{}")), timeline));
+                string id = ReadString(item, "director_action_id", "");
+                string evaluation = ReadString(TryParseJsonObject(ReadString(item, "payload_json", "{}")), "evaluationId", "");
+                double day = ReadDouble(item, "world_day", 0);
+                Dictionary<string, object> ActionRow() => RelationshipsStore.SelectRelationshipDirectorActions6(connection, TestDict("id", id)).Single();
+                Dictionary<string, object> LastReceipt() => TryParseJsonObject(ReadString(ActionRow(), "result_json", "{}"));
+                bool State(string action, string outcome, bool resolved)
+                {
+                    var row = ActionRow();
+                    var eval = RelationshipsStore.SelectMarriageEvaluations8(connection, TestDict("id", evaluation)).Single();
+                    return ReadString(row, "status", "") == action && ReadString(eval, "status", "") == outcome
+                        && (resolved ? ReadLong(row, "resolved_ts", 0) > 0 : ReadLong(row, "resolved_ts", -1) == 0);
+                }
+                bool Report(string status, double offset = 0, bool verified = true, string scope = null, string reason = "")
+                {
+                    var receipt = TestDict("campaignId", campaign, "timelineId", scope ?? timeline, "directorActionId", id,
+                        "status", status, "worldDay", day + offset, "marriageVerified", status == "completed",
+                        "paymentVerified", status == "completed" && verified);
+                    if (status == "wedding_pending")
+                        AddPairs(receipt, "scheduledStartDay", day + offset + 7, "scheduledEndDay", day + offset + 8);
+                    if (reason != "") AddPairs(receipt, "stage", "wedding_reservation", "reasonCode", reason);
+                    return ReadBool(RelationshipDirectorReportActionApi(receipt), "ok", false);
+                }
+
+                if (scenario == "relative")
+                {
+                    // A failed evaluation update must roll back the preceding action write.
+                    RelationshipsStore.UpdateMarriageEvaluations4(connection, TestDict("id", evaluation, "status", "obsolete", "ts", 1L));
+                    check("player_wedding_atomic_mismatch", !Report("wedding_pending") && State("pending", "obsolete", false));
+                    continue;
+                }
+                bool opened = Report("deferred") && State("pending", "player_offer_pending", false)
+                    && Report("wedding_offer_pending") && State("wedding_offer_pending", "player_offer_pending", false);
+                if (scenario == "neutral_east")
+                {
+                    check("player_wedding_refusal_replay", opened && Report("player_refused") && Report("wedding_offer_pending")
+                        && Report("player_refused") && State("player_refused", "rejected_by_player", true));
+                    continue;
+                }
+                if (scenario == "neutral_west")
+                {
+                    check("player_wedding_unavailable_reason", opened && Report("obsolete", reason: "transfer_receiver_prisoner")
+                        && Report("wedding_pending") && State("obsolete", "obsolete", true)
+                        && ReadString(LastReceipt(), "stage", "") == "wedding_reservation"
+                        && ReadString(LastReceipt(), "reasonCode", "") == "transfer_receiver_prisoner");
+                    continue;
+                }
+                bool booked = opened && Report("wedding_pending", 1) && State("wedding_pending", "wedding_pending", false);
+                if (scenario == "independent")
+                {
+                    check("player_wedding_recovery_cancel", booked && Report("recovery", 2) && Report("wedding_pending", 1)
+                        && State("recovery", "recovery", true) && Report("obsolete", 3) && Report("wedding_pending", 2)
+                        && State("obsolete", "obsolete", true));
+                    continue;
+                }
+                check("player_wedding_reschedule", booked && Report("wedding_pending", 2) && Report("wedding_pending", 2)
+                    && Report("wedding_pending", 1) && Report("wedding_offer_pending")
+                    && State("wedding_pending", "wedding_pending", false)
+                    && ReadDouble(LastReceipt(), "scheduledStartDay", -1) == day + 9
+                    && ReadDouble(LastReceipt(), "scheduledEndDay", -1) == day + 10);
+                check("player_wedding_proof_and_timeline", !Report("completed", 9, verified: false)
+                    && !Report("completed", 9, scope: "wrong_timeline") && State("wedding_pending", "wedding_pending", false));
+                check("player_wedding_verified_completion", Report("completed", 9) && Report("completed", 9)
+                    && Report("wedding_pending", 1) && State("completed", "executed", true)
+                    && ReadString(LastReceipt(), "status", "") == "completed");
+            }
+            check("player_wedding_no_extra_leader_effects", RelationshipsStore.SelectArrangedMarriageEffects3(connection).Count == effects);
         }
 
         private static void RunNativeDiplomaticMarriageReportSelfTests(ReignDbConnection connection, string campaign,

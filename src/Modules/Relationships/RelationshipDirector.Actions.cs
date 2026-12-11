@@ -449,32 +449,29 @@ namespace ReignServer
                     return RelationshipDirectorOwnerError();
                 if (typed) EnsureRelationshipDirectorSchema(connection);
                 action ??= new Dictionary<string, object>();
-                bool arrangedReport=ReadString(actionPayload,"route","")=="arranged";
+                string actionType = ReadString(action, "action_type", "");
+                bool arrangedReport=ReadString(actionPayload,"route","")=="arranged" || actionType == "player_marriage_offer";
                 string completedMarriageEvaluation="";
                 using(var reportTransaction=arrangedReport?connection.BeginTransaction():null)
                 {
 
-                if(ReadString(action,"status","")=="completed") return new Dictionary<string,object>{{"ok",true},{"idempotent",true}};
-                string actionType = ReadString(action, "action_type", "");
                 string expectedTimeline = ReadString(actionPayload, "timelineId", "main");
                 if ((status == "wedding_pending" || actionType == "player_marriage_offer" || ReadString(action, "status", "") == "wedding_pending")
                     && ReadString(payload, "timelineId", "main") != expectedTimeline)
                     return TestDict("ok", false, "error", "The wedding receipt belongs to another timeline.");
-                if (status == "wedding_pending" && actionType == "marriage"
-                    || status == "wedding_offer_pending" && actionType == "player_marriage_offer")
-                {
-                    RelationshipsStore.UpdateRelationshipDirectorActions5(connection, TestDict("id", id, "status", status, "result", Json.Serialize(payload)));
-                    if (status == "wedding_pending")
-                        RelationshipsStore.UpdateMarriageEvaluations2(connection, TestDict("id", ReadString(actionPayload, "evaluationId", "")));
-                    reportTransaction?.Commit();
-                    return TestDict("ok", true);
-                }
                 if (actionType == "player_marriage_offer")
                 {
-                    if (status == "completed" && (!ReadBool(payload, "marriageVerified", false) || !ReadBool(payload, "paymentVerified", false)))
-                        return TestDict("ok", false, "error", "Verified native marriage and consideration are required.");
-                    string outcome = status == "completed" ? "executed" : status == "player_refused" ? "rejected_by_player" : status;
-                    RelationshipsStore.UpdateMarriageEvaluations3(connection, TestDict("id", ReadString(actionPayload, "evaluationId", ""), "status", outcome));
+                    var result = ReportPlayerMarriageOffer(connection, action, actionPayload, payload, id, expectedTimeline, status);
+                    if (ReadBool(result, "ok", false)) reportTransaction.Commit();
+                    return result;
+                }
+                if(ReadString(action,"status","")=="completed") return new Dictionary<string,object>{{"ok",true},{"idempotent",true}};
+                if (status == "wedding_pending" && actionType == "marriage")
+                {
+                    RelationshipsStore.UpdateRelationshipDirectorActions5(connection, TestDict("id", id, "status", status, "result", Json.Serialize(payload)));
+                    RelationshipsStore.UpdateMarriageEvaluations2(connection, TestDict("id", ReadString(actionPayload, "evaluationId", "")));
+                    reportTransaction?.Commit();
+                    return TestDict("ok", true);
                 }
                 if(status=="deferred") { RelationshipsStore.UpdateRelationshipDirectorActions6(connection, new Dictionary<string,object>{{"id",id}}); reportTransaction?.Commit(); return new Dictionary<string,object>{{"ok",true}}; }
                 if(status=="completed"&&ReadString(actionPayload,"route","")=="arranged"
@@ -639,6 +636,51 @@ namespace ReignServer
                 }
             }
             return new Dictionary<string, object>{{"ok",true},{"directorActionId",id},{"status",status}};
+        }
+
+        // The offer and its wedding share an action id. The client owns settlement
+        // and relationship effects. Only advance the two receipt records here.
+        private static Dictionary<string, object> ReportPlayerMarriageOffer(ReignDbConnection connection,
+            Dictionary<string, object> action, Dictionary<string, object> actionPayload, Dictionary<string, object> receipt,
+            string id, string timeline, string status)
+        {
+            string previous = ReadString(action, "status", "");
+            var replay = TestDict("ok", true, "idempotent", true, "directorActionId", id, "status", previous);
+            if (previous is "completed" or "obsolete" or "player_refused" or "invalid" or "failed") return replay;
+            if (previous == "recovery" && status is not ("completed" or "obsolete")) return replay;
+            if (previous == "wedding_pending")
+            {
+                if (status is "wedding_offer_pending" or "player_refused" or "deferred") return replay;
+                if (status == "wedding_pending")
+                {
+                    var last = TryParseJsonObject(ReadString(action, "result_json", "{}"));
+                    if (ReadDouble(receipt, "worldDay", -1) < ReadDouble(last, "worldDay", -1)) return replay;
+                }
+            }
+            if (status == "deferred")
+            {
+                if (previous == "wedding_offer_pending") return replay;
+                RelationshipsStore.UpdateRelationshipDirectorActions6(connection, TestDict("id", id));
+                return TestDict("ok", true, "directorActionId", id, "status", "pending");
+            }
+            if (status == "completed" && (!ReadBool(receipt, "marriageVerified", false) || !ReadBool(receipt, "paymentVerified", false)))
+                return TestDict("ok", false, "error", "Verified native marriage and consideration are required.");
+            string outcome = status switch
+            {
+                "wedding_offer_pending" => "player_offer_pending",
+                "completed" => "executed",
+                "player_refused" => "rejected_by_player",
+                "wedding_pending" or "obsolete" or "recovery" or "invalid" or "failed" => status,
+                _ => null
+            };
+            if (outcome == null) return TestDict("ok", false, "error", "Unknown player marriage receipt.");
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            bool pending = status is "wedding_offer_pending" or "wedding_pending";
+            if (!RelationshipsStore.TryRecordPlayerMarriageReceipt(connection, TestDict(
+                "id", id, "previous", previous, "status", status, "result", Json.Serialize(receipt), "resolved", pending ? 0L : now),
+                TestDict("id", ReadString(actionPayload, "evaluationId", ""), "timeline", timeline, "status", outcome, "ts", now)))
+                return TestDict("ok", false, "error", "The player marriage action and evaluation no longer match.");
+            return TestDict("ok", true, "directorActionId", id, "status", status);
         }
 
 		private static void FinalizeDivorceProjections(ReignDbConnection connection,

@@ -48,6 +48,11 @@ namespace ReignServer
                     .Take(rawLimit - turns.Count));
                 if (page.Count < 128) break;
             }
+            // Only a server-built hash map can link a summary to an original already
+            // in this observer's protected raw window. Keep source text and hashes exact.
+            var openingCopies = context != null && context.TryGetValue(JealousyOpeningHashes, out var bound)
+                && bound is Dictionary<string, string> hashes && IsJealousyOpening(context, plan.Observer)
+                ? turns.Where(t => MemorySourceAlreadySupplied(t, hashes)).ToList() : null;
             foreach (var row in turns.AsEnumerable().Reverse())
             {
                 string text = RenderExactHistoryTurn(row, knowledge)
@@ -60,6 +65,8 @@ namespace ReignServer
                     "acceptedSequence", ReadLong(row, "accepted_sequence", 0), "turnOrder", ReadInt(row, "turn_order", 0),
                     "timestamp", ReadLong(row, "ts", 0), "worldDay", ReadDouble(row, "world_day", 0d), "text", text);
                 var evidence = EvidenceFromRow(row, "turn_id", text, "reported_exchange", plan.Observer, true, 121);
+                if (openingCopies?.Contains(row) == true)
+                    evidence.Text = "PRIOR INVITATION — historical words only. Do not reuse this phrasing or carry its counts forward.\n" + text;
                 evidence.SourceTurns.Add(source);
                 records.Add(evidence);
             }
@@ -93,6 +100,8 @@ namespace ReignServer
                         : events.Count > 0 ? "events:" + PromptHash(Json.Serialize(events)) : "id:" + ReadString(row, "summary_id", "");
                     if (!episodes.Add(identity)) { duplicates++; continue; }
                     text = CompactRecentSummaryView(text, payload, plan.Terms, compactLimit, out var view);
+                    if (openingCopies?.Count > 0)
+                        text = ProjectJealousySummary(text, session, events, openingCopies, turns, knowledge, view);
                     view["summaryId"] = ReadString(row, "summary_id", "");
                     ((List<Dictionary<string, object>>)audit["summaryViews"]).Add(view);
                     string heading = "RECENT CONVERSATION SUMMARY — type=" + ReadString(row, "summary_type", "") + "; sourceStart=" + ReadLong(row, "start_ts", 0)

@@ -133,12 +133,22 @@ namespace ReignServer
                         return FinishPersonalGossipTurn(c, generation, exhausted ? "generation_failed" : "retry_pending");
                     }
                     data["body"] = ReadString(result, "body", "").Trim();
-                    data["account"] = ReadString(result, "account", ReadInt(data, "hop", 1) > 1 ? "secondhand" : "firsthand");
-                    if (result.TryGetValue(GossipCompositionApprovalKey, out object approvalValue)
-                        && approvalValue is GossipCompositionApproval approval)
-                        data["compositionReview"] = approval.Evidence;
-                    result.Remove(GossipCompositionApprovalKey);
-                    data["reaction"] = result;
+                    if (isReply && IsNeutralGossipAcknowledgment(data))
+                    {
+                        // The queued reply was copied from the sender's job. Neither that
+                        // account nor the rejected draft describes a listener reaction.
+                        data.Remove("account"); data.Remove("reaction"); data.Remove("credibility");
+                        data.Remove("beliefAssessment"); data.Remove("recipientMemory"); data.Remove("replyEvidence");
+                    }
+                    else
+                    {
+                        data["account"] = ReadString(result, "account", ReadInt(data, "hop", 1) > 1 ? "secondhand" : "firsthand");
+                        if (result.TryGetValue(GossipCompositionApprovalKey, out object approvalValue)
+                            && approvalValue is GossipCompositionApproval approval)
+                            data["compositionReview"] = approval.Evidence;
+                        result.Remove(GossipCompositionApprovalKey);
+                        data["reaction"] = result;
+                    }
                     // A provider result cannot date itself using the clock captured before
                     // its request. Native must first observe this nonce, then capture time.
                     data["readyNonce"] = Guid.NewGuid().ToString("N");
@@ -332,6 +342,31 @@ namespace ReignServer
         private static Dictionary<string, object> ComposePersonalGossip(Dictionary<string, object> data, bool reply)
             => ComposePersonalGossip(data, reply, LlmProviderService.ChatWithLlm);
 
+        private const string GossipReplyMissingQuote = "reply_answer_without_quote";
+        private const string GossipReplyEchoedQuote = "reply_quote_from_received_message";
+        private const string GossipReplyUnboundQuote = "reply_quote_not_in_accessible_turns";
+        private const string GossipReplyInvalidBody = "reply_body_not_allowed";
+        private const string NeutralGossipAcknowledgment = "I will think about what you said.";
+
+        // Only validation sets this private job field. Provider-supplied fields live in the draft.
+        private static bool IsNeutralGossipAcknowledgment(Dictionary<string, object> data) =>
+            ReadString(data, "neutralAcknowledgmentReason", "") is GossipReplyMissingQuote or GossipReplyEchoedQuote or GossipReplyUnboundQuote;
+
+        private static string PersonalGossipReplyCorrection(Dictionary<string, object> data)
+        {
+            // The job can also contain a provider error or an earlier sender's failure.
+            // Only translate our own rejection codes on a retry. Never forward raw errors or drafts.
+            if (ReadInt(data, "operatorAttempt", 1) <= 1) return "";
+            return ReadString(data, "lastFailure", "") switch
+            {
+                GossipReplyMissingQuote => " The previous draft claimed an answer without a supporting quote.",
+                GossipReplyEchoedQuote => " The previous draft quoted the incoming message as its own evidence.",
+                GossipReplyUnboundQuote => " The previous quote did not match an eligible passage from a single accessible turn.",
+                GossipReplyInvalidBody => " The previous body failed the wording or length check. Keep it short and grounded.",
+                _ => ""
+            };
+        }
+
         private static Dictionary<string, object> ComposePersonalGossip(Dictionary<string, object> data, bool reply,
             Func<Dictionary<string, object>, Dictionary<string, object>> respond)
         {
@@ -378,23 +413,39 @@ namespace ReignServer
             }
             else
             {
+                string claimKind = ReadString(data, "claimKind", "assertion");
+                var turns = ReadDictionaryList(data, "replyEvidence").Select(e => PersonalGossipReplyEvidenceBrief(data, e)).ToList();
+                bool canQuote = turns.Any(turn => ReadString(turn, "text", "").Trim().Length >= 8);
+                string answerKinds = claimKind == "question" && canQuote ? "answered|refused|evaded|acknowledged" : "refused|evaded|acknowledged";
                 brief["receivedMessage"] = ReadString(data, "receivedBody", "");
                 brief["ownAccessibleMemory"] = ReadString(data, "recipientMemory", "");
-                brief["accessibleSourceTurns"] = ReadDictionaryList(data, "replyEvidence").Select(e => PersonalGossipReplyEvidenceBrief(data, e)).ToList();
+                brief["accessibleSourceTurns"] = turns;
                 brief["beliefConfidence"] = ReadInt(data, "credibility", 50);
                 instruction = "Reply briefly to the received NPC message in natural Bannerlord dialogue, 1-3 sentences, at most 100 words. "
-                    + "Use only your own accessible memory and the message. Respond to the question if you can; otherwise acknowledge, refuse or express uncertainty. "
+                    + "Use only your own accessible memory and the message. "
+                    + (claimKind switch
+                    {
+                        "question" when canQuote => "Use answered only if a relevant sourceQuote supports your response to the actual question. Otherwise express uncertainty, refuse or evade. ",
+                        "question" => "You received a question without available answer evidence. Express uncertainty, refuse or evade. ",
+                        "impression" => "You received a personal impression. Acknowledge it as the sender's opinion without inventing an event or a question. ",
+                        _ => "You received a statement. Acknowledge the report without inferring a question or claiming you witnessed it. "
+                    })
                     + GossipSpeechEvidenceBoundary + " Attribute reports, preserve who did what, polarity, qualifications and uncertainty. Never invent a romantic attachment or present hearsay as your own experience. "
                     + "Return JSON {body, sourceQuote, privacy, existencePrivacy, confidenceOwnerIds:[], promisedSecrecy:false, ownCompromising:false, "
-                    + "answerKind:'answered|refused|evaded|acknowledged', feeling:0, personalStake:25, beliefEvidence:[], gossipSignals:[]}. "
-                    + "Use answered for your attempt to address the question. Copy an exact passage from one accessibleSourceTurns text as sourceQuote, and use it only if it addresses the actual question and supports what you say. The quotation and label do not establish truth or complete coverage. With no relevant support, acknowledge or refuse with an empty quote. "
+                    + "answerKind:'" + answerKinds + "', feeling:0, personalStake:25, beliefEvidence:[], gossipSignals:[]}. "
                     + "privacy and existencePrivacy are public, personal, intimate, or secret; never classify a confidence as public merely because you know it. "
                     + "Feeling and personalStake use only 0,25,50,75,100. Supply reactionEvidenceQuote copied from your received message or accessibleSourceTurns for feeling, "
                     + "and concernEvidenceQuote from accessibleSourceTurns for a personal stake above ordinary news (25). Never invent attachments. "
                     + "beliefEvidence entries are your assessments {kind:'inconsistent|exposed_liar|corroborated|disproved|confirmed',sourceQuote,sourceRootId,sourceId}. "
                     + "Copy all source fields from one accessible turn. Use confirmed or disproved only for your own prior words about the same claim. "
                     + "A repeated report, even in another conversation, is still hearsay and is not independent support. Leave beliefEvidence empty when unsure. "
-                    + PersonalGossipSignalContract;
+                    + PersonalGossipSignalContract
+                    + "\nFor the top-level reply, receivedMessage can support reactionEvidenceQuote but cannot by itself support sourceQuote."
+                    + PersonalGossipReplyCorrection(data)
+                    + (canQuote
+                        ? " To add a fact, copy an exact passage from one accessibleSourceTurns text (at least 8 characters) as sourceQuote. It must support what you say. The quotation and label do not establish truth or complete coverage."
+                        : " No accessible turn can supply a quote. You must set sourceQuote to \"\".")
+                    + " Without relevant support, use answerKind='acknowledged', 'refused' or 'evaded' with sourceQuote=\"\" and add no facts.";
             }
             var request = GossipFields("campaignId", campaign, "heroStringId", speaker, "requestType", "personal_gossip", "maxTokens", 1800,
                 "temperature", .65, "messages", new List<Dictionary<string, object>> {
@@ -449,12 +500,34 @@ namespace ReignServer
                     && GossipBodyAllowed(body, source, severity)
                     && (ReadInt(data, "hop", 1) == 1 || ReadString(result, "account", "secondhand") != "firsthand");
             }
-            string kind = PersonalGossipReplyKind(result);
+            // Missing or wrongly typed fields are malformed output, not a decision to acknowledge.
+            if (result["body"] is not string || !result.TryGetValue("sourceQuote", out object rawQuote) || rawQuote is not string
+                || !result.TryGetValue("answerKind", out object rawKind) || rawKind is not string kind
+                || kind is not ("answered" or "acknowledged" or "refused" or "evaded"))
+                return false;
             var confidenceEvidence = ReadDictionaryList(data, "replyEvidence")
                 .Where(e => GossipQuoteSupported(quote, ReadString(e, "text", ""))).ToList();
             // Quote membership permits attribution and privacy evaluation. It cannot
             // establish relevance to the question or verify what the response claims.
-            if ((kind == "answered" || quote.Length > 0) && confidenceEvidence.Count == 0) return false;
+            if ((kind == "answered" || quote.Length > 0) && confidenceEvidence.Count == 0)
+            {
+                string reason = quote.Length == 0 ? GossipReplyMissingQuote
+                    : GossipQuoteSupported(quote, ReadString(data, "receivedBody", "")) ? GossipReplyEchoedQuote
+                    : GossipReplyUnboundQuote;
+                if ((ReadString(data, "claimKind", "") is "assertion" or "impression")
+                    && !string.IsNullOrWhiteSpace(ReadString(data, "receivedBody", "")))
+                {
+                    // Never salvage the unsupported prose or its proposed side effects.
+                    result.Clear();
+                    result["answerKind"] = "acknowledged";
+                    result["body"] = NeutralGossipAcknowledgment;
+                    result["sourceQuote"] = "";
+                    data["neutralAcknowledgmentReason"] = reason;
+                    return true;
+                }
+                result["error"] = reason;
+                return false;
+            }
             result["answerKind"] = kind;
             if (quote.Length == 0)
             {
@@ -463,11 +536,15 @@ namespace ReignServer
                     "refused" => "I would rather keep that to myself.",
                     "evaded" => "Let us leave that there.",
                     _ when ReadString(data, "claimKind", "") == "question" => "I cannot say for certain.",
-                    _ => "I will think about what you said."
+                    _ => NeutralGossipAcknowledgment
                 };
                 return true;
             }
-            if (!GossipBodyAllowed(body, quote + "\n" + ReadString(data, "receivedBody", ""), "none")) return false;
+            if (!GossipBodyAllowed(body, quote + "\n" + ReadString(data, "receivedBody", ""), "none"))
+            {
+                result["error"] = GossipReplyInvalidBody;
+                return false;
+            }
             var self = ReadDictionary(data, "speaker");
             var recipient = ReadDictionary(data, "recipient");
             var traits = ReadDictionary(data, "traits");
@@ -559,11 +636,15 @@ namespace ReignServer
                 bool reply = ReadInt(row, "is_reply", 0) != 0;
                 var source = ReadDictionary(data, "speaker");
                 var target = ReadDictionary(data, "recipient");
-                var recipientTraits = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, recipient, "traits.json"));
-                int credibility = ReadString(data, "claimKind", "") == "question" ? 50
-                    : GossipCredibility(GossipAffinity(c, recipient, speaker, target, source), GossipTrait(recipientTraits, "socialTrust"),
-                        ReadString(data, "account", "firsthand"), Math.Max(0, ReadInt(row, "hop", 1) - 1), false, false, false);
-                data["credibility"] = credibility;
+                int credibility = 50;
+                if (!reply || !IsNeutralGossipAcknowledgment(data))
+                {
+                    var recipientTraits = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, recipient, "traits.json"));
+                    if (ReadString(data, "claimKind", "") != "question")
+                        credibility = GossipCredibility(GossipAffinity(c, recipient, speaker, target, source), GossipTrait(recipientTraits, "socialTrust"),
+                            ReadString(data, "account", "firsthand"), Math.Max(0, ReadInt(row, "hop", 1) - 1), false, false, false);
+                    data["credibility"] = credibility;
+                }
                 using (var tx = c.BeginTransaction())
                 {
                     StorePersonalGossipHistory(c, row, data, recipient, speaker, day, credibility, false);
@@ -598,6 +679,7 @@ namespace ReignServer
             string id = ReadString(row, "message_id", "") + "_" + PromptHash(owner).Substring(0, 12).ToLowerInvariant();
             string speaker = ReadString(row, "speaker_id", ""), name = ReadString(ReadDictionary(data, "speaker"), "name", speaker);
             string kind = ReadInt(row, "is_reply", 0) != 0 ? "reply" : ReadString(data, "claimKind", "assertion");
+            bool neutral = kind == "reply" && IsNeutralGossipAcknowledgment(data);
             var reference = ReadDictionary(data, "playerReference");
             bool ownEncounter = GossipSameId(owner, ReadString(reference, "originalObserverId", ""));
             var visibleReference = GossipFields("label", ReadString(reference, "label", "the stranger"),
@@ -606,7 +688,8 @@ namespace ReignServer
             // private transcript, recipient traits and the hidden lie flag stay in the job table.
             var visible = GossipFields("channel", "npc_gossip", "messageId", ReadString(row, "message_id", ""),
                 "speakerId", speaker, "speakerName", name, "recipientId", ReadString(row, "recipient_id", ""),
-                "body", ReadString(data, "body", ""), "claimKind", kind, "credibility", authored || kind == "question" || kind == "impression" ? (object)null : credibility,
+                "body", ReadString(data, "body", ""), "claimKind", kind,
+                "credibility", authored || kind == "question" || kind == "impression" || neutral ? (object)null : credibility,
                 "evidenceVersion", GossipReceiptEvidenceVersion, "sourceBasis", "attributed_npc_speech", "factVerification", "unavailable",
                 "authored", authored, "local", ReadBool(data, "local", false), "acquiredDay", day,
                 "worldDay", day, "timelineId", ReadString(row, "timeline_id", "main"),
@@ -623,7 +706,7 @@ namespace ReignServer
                 // The author's existing receipt records what they prepared.
                 // Only the recipient's receipt establishes acquisition.
                 var response = PersonalGossipResponseEvidence(authored ? "prepared" : "delivered",
-                    PersonalGossipReplyKind(ReadDictionary(data, "reaction")));
+                    neutral ? "acknowledged" : PersonalGossipReplyKind(ReadDictionary(data, "reaction")));
                 response["inReplyTo"] = ReadString(data, "receivedMessageId", "");
                 visible["response"] = response;
             }
@@ -688,6 +771,8 @@ namespace ReignServer
         private static void UpdatePersonalGossipReaction(ReignDbConnection c, string campaign, Dictionary<string, object> replyData,
             Dictionary<string, object> result, double day)
         {
+            // Even empty model evidence would recalculate belief and overwrite the original receipt.
+            if (IsNeutralGossipAcknowledgment(replyData)) return;
             string original = ReadString(replyData, "receivedMessageId", ""), owner = ReadString(replyData, "speakerId", "");
             var receipt = DialogueStore.SelectPersonalGossipHistory2(c, GossipFields("id", original, "owner", owner)).FirstOrDefault();
             if (receipt == null) return;

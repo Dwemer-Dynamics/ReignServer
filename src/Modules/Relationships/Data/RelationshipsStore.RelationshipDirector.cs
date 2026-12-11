@@ -197,9 +197,18 @@ status=$status,marriage_action_id=$action,updated_ts=$ts WHERE pair_key=$pair;",
             ReignDatabase.ExecuteSql(connection, "UPDATE marriage_evaluations SET status='wedding_pending' WHERE evaluation_id=$id AND status='approved';", parameters, transaction);
         }
 
-        internal static void UpdateMarriageEvaluations3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        // The report transaction must commit both rows or neither. Older builds
+        // could already have a booking with a premature nonzero resolved_ts.
+        internal static bool TryRecordPlayerMarriageReceipt(ReignDbConnection connection,
+            Dictionary<string, object> action, Dictionary<string, object> evaluation)
         {
-            ReignDatabase.ExecuteSql(connection, "UPDATE marriage_evaluations SET status=$status WHERE evaluation_id=$id AND status='player_offer_pending';", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"UPDATE relationship_director_actions
+SET status=$status,result_json=$result,resolved_ts=$resolved
+WHERE director_action_id=$id AND action_type='player_marriage_offer' AND status=$previous
+RETURNING director_action_id;", action).Count == 1
+                && ReignDatabase.QuerySql(connection, @"UPDATE marriage_evaluations SET status=$status,updated_ts=$ts
+WHERE evaluation_id=$id AND timeline_id=$timeline AND status IN ('player_offer_pending','wedding_pending','recovery')
+RETURNING evaluation_id;", evaluation).Count == 1;
         }
 
         internal static void UpdateRelationshipDirectorActions6(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
