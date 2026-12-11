@@ -766,6 +766,26 @@ VALUES($receipt_id,$event_id,$timeline_id,$subject_id,$world_day,$sequence,$kind
             return ReignDatabase.QuerySql(connection, "SELECT hero_id FROM identity_roster WHERE is_player=1 ORDER BY hero_id LIMIT 1;", parameters, transaction);
         }
 
+        // Filter before paging. An intervening ordinary conversation, however long,
+        // must not push an earlier invitation out of the expression window.
+        internal static List<Dictionary<string, object>> SelectPriorJealousyOpenings(ReignDbConnection connection,
+            Dictionary<string, object> parameters) =>
+            ReignDatabase.QuerySql(connection, @"SELECT t.*, a.receipt_json::jsonb->>'acceptedReplyHash' AS accepted_reply_hash
+FROM conversation_turns t
+JOIN conversation_sessions s ON s.session_id=t.session_id
+JOIN conversation_accepted_units a ON a.unit_id=t.event_id
+WHERE s.campaign_id=$campaign AND s.npc_id=$npc AND s.player_id=$player AND s.channel='in_person'
+AND t.speaker_id=$npc AND t.role='npc' AND t.channel='in_person' AND t.status='active'
+AND jsonb_exists(t.participants_json::jsonb,$player) AND jsonb_exists(t.participants_json::jsonb,$npc)
+AND t.payload_json::jsonb->>'timelineId'=$timeline
+AND COALESCE(s.payload_json::jsonb->>'timelineId','main')=$timeline
+AND t.payload_json::jsonb->>'authoritativeApproachKind'='shared'
+AND t.payload_json::jsonb->>'authoritativeApproachOpening'='true'
+AND NULLIF(t.payload_json::jsonb->>'approachRequestId','')<>$request
+AND t.world_day<=$day AND t.accepted_sequence<=$sequence AND t.ts<=$timestamp
+AND a.receipt_json::jsonb->>'ok'='true' AND jsonb_exists(a.receipt_json::jsonb->'sourceIds',t.turn_id)
+ORDER BY t.accepted_sequence DESC,t.ts DESC,t.turn_id DESC LIMIT $batch OFFSET $offset;", parameters);
+
         internal static List<Dictionary<string, object>> SelectConversationTurns36(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT

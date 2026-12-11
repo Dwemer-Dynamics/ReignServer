@@ -188,10 +188,10 @@ events|something amusing about the supplied shared encounter";
             if (BanterPromptExceedsBaseBudget(prompt, politicalCharacters, 8800, includeGrace: true) && chosen.Count > 2)
             {
                 chosen.RemoveAt(2);
-                prompt = BuildBanterPrompt(c, campaign, chosen, topic, options, new(), p, false, out politicalCharacters);
+                prompt = BuildBanterPrompt(c, campaign, chosen, topic, options, new(), p, false);
             }
-            if (BanterPromptExceedsBaseBudget(prompt, politicalCharacters, 8800, includeGrace: true))
-                return TestDict("ok", true, "eligible", false, "reason", "protected_prompt_floor_exceeds_budget");
+            // Character targets guide compaction only. Send the complete remaining
+            // evidence through normal provider admission even when still over target.
             if (!Regex.IsMatch(requestedId, "^banter_[a-f0-9]{32}$")) return TestDict("ok", false, "error", "A stable banter request ID is required.");
             string player = ReadString(p, "playerHeroStringId", ""); var ids = chosen.Select(CampaignFileService.CharacterIdFrom).ToList();
             var start = ConversationStartApi(TestDict("campaignId", campaign, "timelineId", timeline, "sessionId", requestedId, "npcId", ids[0],
@@ -228,8 +228,7 @@ events|something amusing about the supplied shared encounter";
             Dictionary<string, object> options, List<Dictionary<string, object>> shared, Dictionary<string, object> p, bool includeOptional)
             => BuildBanterPrompt(c, campaign, heroes, topic, options, shared, p, includeOptional, out _);
 
-        // Political beliefs are a required addition to the original bounded prompt,
-        // not optional memory or room to enlarge any other character context.
+        // Give required political beliefs a separate allowance at each compaction step.
         private static bool BanterPromptExceedsBaseBudget(string prompt, int politicalCharacters, int baseCharacters, bool includeGrace = false)
         {
             long allowance = (long)baseCharacters + politicalCharacters;
@@ -237,6 +236,57 @@ events|something amusing about the supplied shared encounter";
             // The optional-context target still trims at its original allowance.
             if (includeGrace) allowance += (allowance + 9) / 10;
             return (long)prompt.Length + BanterRules.Length > allowance;
+        }
+
+        // One instance per prompt attempt. Each observer still selects evidence using the
+        // full audience, its own visibility checks and its own complete-exchange limit.
+        private sealed class BanterEvidence
+        {
+            private readonly List<string> commitments = new();
+            internal readonly List<(string Source, string Observer, string Session, double Day, string Body)> Contexts = new();
+            internal readonly List<(string Source, string Observer, double Day, string Body)> Performance = new();
+
+            // This is plain model input inside the normally encoded transport, never HTML.
+            // Preserve Unicode and apostrophes in quotations while escaping JSON delimiters.
+            private static readonly System.Text.Json.JsonSerializerOptions RowOptions = new()
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            };
+
+            internal void AddCommitment(Dictionary<string, object> row, Dictionary<string, object> value, Dictionary<string, object> evidence)
+            {
+                string line = System.Text.Json.JsonSerializer.Serialize(new object[] {
+                    ReadString(row, "obligation_id", ""), ReadDouble(row, "created_day", 0d),
+                    ReadString(value, "recordKind", "promise"), ReadString(row, "status", ""),
+                    ReadString(row, "owed_by", ""), ReadString(row, "owed_to", ""), ReadString(row, "description", ""),
+                    ReadString(value, "scope", "unspecified"), ReadString(value, "acceptanceStatus", "unknown"),
+                    ReadString(evidence, "quote", ""), ReadString(evidence, "sourceEventId", ""),
+                    ReadString(evidence, "speakerId", ""), ReadString(evidence, "turnId", "")
+                }, RowOptions);
+                // Keep literal ledger text from opening or closing an evidence record.
+                commitments.Add(line.Replace("[[continuity ", @"\u005B[continuity ").Replace("[[/continuity]]", @"\u005B[/continuity]]"));
+            }
+
+            internal void AppendTo(StringBuilder prompt, int speakerCount)
+            {
+                // A single observer's identityView cannot establish the player's identity
+                // for the whole party. Every speaker must have passed the existing checks.
+                bool sharePerformance = Performance.Count > 0 && Performance.Select(x => x.Observer).Distinct().Count() == speakerCount;
+                if (commitments.Count == 0 && !sharePerformance) return;
+                prompt.AppendLine("SHARED CONTEXT FOR ALL SPEAKERS");
+                if (commitments.Count > 0)
+                {
+                    prompt.AppendLine("Active commitments [obligation_id,day,kind,status,by,to,description,scope,acceptance,exact quote,event,speaker,turn]. Only wording and authorship are verified. Terms, parties, acceptance and status are interpretations. Native facts and original words prevail. Preserve conditions, corrections and refusals. A preference does not bind every listener.");
+                    foreach (string line in commitments.Distinct(StringComparer.Ordinal)) prompt.AppendLine(line);
+                }
+                foreach (var group in Contexts.GroupBy(x => (x.Source, x.Session, x.Day, x.Body)))
+                    prompt.AppendLine(RenderContinuityRecord(group.Key.Source, "commitment_source_context",
+                        string.Join(",", group.Select(x => x.Observer)), group.Key.Session, group.Key.Day, 120, true, group.Key.Body));
+                if (!sharePerformance) return;
+                foreach (var group in Performance.GroupBy(x => (x.Day, x.Body)))
+                    prompt.AppendLine(RenderContinuityRecord(string.Join(",", group.Select(x => x.Source)), "known_player_performance",
+                        string.Join(",", group.Select(x => x.Observer)), "", group.Key.Day, 120, true, group.Key.Body));
+            }
         }
 
         private static string BuildBanterPrompt(ReignDbConnection c, string campaign, List<Dictionary<string, object>> heroes, string topic,
@@ -247,7 +297,8 @@ events|something amusing about the supplied shared encounter";
             CharactersService.EnsureIdentitySchema(c); RelationshipsService.EnsureMbtiRelationshipSchema(c);
             var b = new StringBuilder(); b.AppendLine("Topic: " + (topic.StartsWith("events|", StringComparison.Ordinal) && shared.Count == 0 ? "the road's weather" : topic.Split('|').Last()));
             b.AppendLine("Maximum " + ReadInt(options, "maxResponses", 6) + " individual spoken responses; " + ReadInt(options, "maxCharacters", 360) + " characters each. Player is listening silently.");
-            b.AppendLine("Current commitments remain active unless explicitly fulfilled, withdrawn or superseded. This joint prompt includes only commitment details known to every speaking character. Excluded private details do not mean a person has no commitments. Do not invent new promises or expose another person's private obligations.");
+            b.AppendLine("Commitments stand unless explicitly fulfilled, withdrawn or superseded. Only terms known to all speakers are shown. Private obligations may still exist. Never invent promises or reveal private obligations.");
+            var evidence = new BanterEvidence();
             foreach (var h in heroes)
             {
                 string id = CampaignFileService.CharacterIdFrom(h); var traits = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaign, id, "traits.json"));
@@ -277,8 +328,8 @@ events|something amusing about the supplied shared encounter";
                 var otherObservers = heroes.Where(other => other != h).Select(CampaignFileService.CharacterIdFrom).ToList();
                 var persistentPayload = CloneDictionary(p);
                 persistentPayload["memoryActiveTopic"] = topic;
-                b.AppendLine(BuildCharacterCommitmentPrompt(c, id, ReadString(p, "playerHeroStringId", ""), persistentPayload, persistentSources, otherObservers));
-                b.AppendLine(BuildPlayerPerformancePrompt(c, id, persistentPayload, persistentSources, otherObservers));
+                BuildCharacterCommitmentPrompt(c, id, ReadString(p, "playerHeroStringId", ""), persistentPayload, persistentSources, otherObservers, banter: evidence);
+                BuildPlayerPerformancePrompt(c, id, persistentPayload, persistentSources, otherObservers, banter: evidence);
                 foreach (var other in heroes.Where(x => x != h))
                 {
                     string target = CampaignFileService.CharacterIdFrom(other); var acquaintance = CharactersService.ReadAcquaintance(c, id, target);
@@ -300,6 +351,7 @@ events|something amusing about the supplied shared encounter";
                     b.AppendLine("Relevant conduct: " + string.Join(", ", new[] { "tact", "sociability", "honor" }.Where(relevant.ContainsKey).Select(k => k + "=" + Convert.ToString(relevant[k], CultureInfo.InvariantCulture))));
                 }
             }
+            evidence.AppendTo(b, heroes.Count);
             if (shared.Count > 0) b.AppendLine("Shared witnessed sources: " + Json.Serialize(shared));
             return b.ToString();
         }

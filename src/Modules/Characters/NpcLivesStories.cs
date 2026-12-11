@@ -111,7 +111,7 @@ namespace ReignServer
         private static Dictionary<string, object> NpcStoryInvitationSource(ReignDbConnection c, NpcLivesState state,
             NpcStoryInstance story, string player, int revision)
         {
-            return state.OperationReceipts.TryGetValue("npc_invitation_opening:" + story.Id + ":" + revision, out string operation)
+            return state.OperationReceipts.TryGetValue(NpcInvitationOpeningKey(story.Id, revision), out string operation)
                 ? CharactersStore.SelectNpcStoryOpeningSource(c, TestDict("id", operation + "_npc", "hero", story.HeroId,
                     "player", player, "audience", Json.Serialize(new[] { story.HeroId, player }))).SingleOrDefault()
                 : null;
@@ -206,6 +206,14 @@ namespace ReignServer
             {
                 var phase = story.Definition.Phases[story.PhaseIndex];
                 bool invited = story.Status == "invited";
+                // A greeting is not an offer review. Preserve the accepted dialogue
+                // without injecting the old question, even if the client sent its ID.
+                if (invited && IsNpcLifeApproach(p) && ReadString(p, "npcLifeContext", "in_person") == "in_person"
+                    && state.OperationReceipts.ContainsKey(NpcInvitationOpeningKey(story.Id, story.Revision)))
+                {
+                    b.AppendLine("You already introduced this optional personal request. Greet the player in the current circumstances. Do not renew the request, repeat its setup or ask again for an answer already given.");
+                    continue;
+                }
                 if (!invited && referenceOnly)
                 {
                     b.AppendLine("Accepted personal commitment: " + phase.Title + ". It is available in the player's Quests journal."

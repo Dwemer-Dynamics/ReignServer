@@ -496,9 +496,22 @@ namespace ReignServer
                     playerText, sceneContext, profile, characteristics, liveRelationships, summary,
                     priorLines, selectedContextPulls, contextBundles, turnPayload, heroId, heroName, promptState);
             }
-            string contextPullText = BuildPromptContext(campaignId, heroId, profile, playerText, sceneContext, characteristics, liveRelationships, summary, priorLines, selectedContextPulls, contextBundles, false, turnPayload, "dialogue", promptPhaseTiming,
-                parallelPieces == null ? null : parallelPieces.SelectedContext,
-                precomputedMemoryPacket, precomputedGroupConversationPrompt);
+            var earlierOpenings = ReadPriorJealousyOpenings(campaignId, heroId, turnPayload);
+            // Share only source identities with the recent-memory projection. No extra
+            // transcript enters the player input, stored payload or ordinary dialogue.
+            if (earlierOpenings.Count > 0)
+                turnPayload[JealousyOpeningHashes] = earlierOpenings.ToDictionary(o => o.TurnId, o => o.Hash, StringComparer.Ordinal);
+            string contextPullText;
+            try
+            {
+                contextPullText = BuildPromptContext(campaignId, heroId, profile, playerText, sceneContext, characteristics, liveRelationships, summary, priorLines, selectedContextPulls, contextBundles, false, turnPayload, "dialogue", promptPhaseTiming,
+                    parallelPieces == null ? null : parallelPieces.SelectedContext,
+                    precomputedMemoryPacket, precomputedGroupConversationPrompt);
+            }
+            finally
+            {
+                if (earlierOpenings.Count > 0) turnPayload.Remove(JealousyOpeningHashes);
+            }
             promptPhaseTiming["contextTotalMs"] = promptPhaseTimer.ElapsedMilliseconds;
             promptPhaseTimer.Restart();
             string characterPrefix = parallelPieces == null
@@ -605,6 +618,9 @@ namespace ReignServer
             // Current move guidance survives history compaction and is shared by serial/parallel preparation.
             var naturalness = BuildConversationNaturalnessContext(playerText, false, priorLines, heroId, heroName, turnPayload,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView));
+            if (earlierOpenings.Count > 0 && IsJealousyOpening(turnPayload, heroId))
+                AddJealousyExpressionGuidance(naturalness, earlierOpenings,
+                    text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView));
             string naturalnessPrompt = ReadString(naturalness, "prompt", "");
             if (!string.IsNullOrWhiteSpace(naturalnessPrompt)) liveTurn += "\n\n" + naturalnessPrompt;
             string culturalVoiceReminder = CulturalVoiceTurnReminder(profile, false);

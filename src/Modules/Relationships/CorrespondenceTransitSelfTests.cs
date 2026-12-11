@@ -84,6 +84,21 @@ namespace ReignServer
                         && Near(ReadDouble(scaledReplay, "deliveryDay", 0), 302.375d)
                         && ReadBool(scaledReplay, "replayed", false));
                 }
+                string invitationId = Guid.NewGuid().ToString("N");
+                var invitation = TestDict("campaignId", campaign, "senderId", "unmet_ruler", "recipientId", "player",
+                    "source", Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource, "reason", invitationId,
+                    "timelineId", "main", "body", "Please come discuss serving as my vassal.", "dispatchDay", 190d,
+                    "deliveryDay", 194d);
+                var sentInvitation = CorrespondenceSendApi(invitation);
+                var resentInvitation = CorrespondenceSendApi(invitation);
+                string invitationLetter = ReadString(sentInvitation, "letterId", "");
+                Check("ruler_invitation_deduplicates_and_travels", ReadBool(sentInvitation, "ok", false)
+                    && invitationLetter.Length > 0 && ReadBool(resentInvitation, "deduplicated", false)
+                    && ReadString(resentInvitation, "letterId", "") == invitationLetter
+                    && ReadDouble(sentInvitation, "deliveryDay", 0) > 190d);
+                invitation["timelineId"] = "stale_timeline";
+                Check("ruler_invitation_refuses_stale_timeline", !ReadBool(CorrespondenceSendApi(invitation), "ok", true));
+
                 var reportPayload = TestDict("campaignId", campaign, "senderId", "commander",
                     "senderName", "Lucon", "recipientId", "player", "recipientName", "Nal",
                     "source", "campaign_command_report", "reason", "scout_report_receipt",

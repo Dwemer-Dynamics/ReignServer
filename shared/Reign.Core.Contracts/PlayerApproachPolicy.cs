@@ -37,6 +37,7 @@ namespace Reign.Shared
     public static class PlayerApproachPolicy
     {
         public const string Version = "reign-player-approach-policy-v1";
+        public const int MinimumPrimaryRivalDays = 3;
         public const float PatrolAreaRadius = 15f;
         public const float PatrolContactRadius = 1.5f;
         public const double PatrolPursuitDays = 0.25d;
@@ -71,11 +72,13 @@ namespace Reign.Shared
         public static int NeglectLevel(double score) => score <= 0d ? 0 : score < 3d ? 1 : score < 6d ? 2 : score < 10d ? 3 : 4;
         public static string NeglectLabel(int level) => level <= 0 ? "none" : level == 1 ? "slightly neglected"
             : level == 2 ? "moderately neglected" : level == 3 ? "strongly neglected" : "hugely neglected";
-        public static int NeglectApproachChance(double jealousy, double patience, double boldness, int level, int affinity)
+        public static int NeglectApproachChance(double jealousy, double patience, double boldness, int level, int affinity, int primaryRivalDays)
         {
-            if (level <= 0) return 0;
-            return Clamp(Round(20d + 0.25d * Percent(jealousy) + 0.15d * Percent(boldness)
+            if (level <= 0 || primaryRivalDays < MinimumPrimaryRivalDays) return 0;
+            int basis = Clamp(Round(20d + 0.25d * Percent(jealousy) + 0.15d * Percent(boldness)
                 - 0.20d * Percent(patience) + 5d * Clamp(level, 0, 4) + 0.10d * Math.Max(0, Clamp(affinity, -100, 100))), 5, 80);
+            // Scale the existing integer chance. The five-percent floor applies only to the basis.
+            return Round(level == 1 ? basis / 4d : level == 2 ? basis / 3d : level == 3 ? basis * 2d / 5d : basis / 2d);
         }
         public static int NeglectRefusalPenalty(int level, double jealousy, double patience)
         {

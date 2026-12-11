@@ -819,7 +819,18 @@ namespace ReignServer
             return new Dictionary<string, object> { ["ok"] = true, ["developmentId"] = id, ["status"] = status };
         }
 
+        private static readonly object RulerInvitationDispatchLock = new object();
+
         internal static Dictionary<string, object> CorrespondenceSendApi(Dictionary<string, object> payload)
+        {
+            if (ReadString(payload, "source", "") == Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource)
+            {
+                lock (RulerInvitationDispatchLock) return CorrespondenceDispatchCore(payload);
+            }
+            return CorrespondenceDispatchCore(payload);
+        }
+
+        private static Dictionary<string, object> CorrespondenceDispatchCore(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
             string campaignId = ReadString(payload, "campaignId", "default");
@@ -839,12 +850,16 @@ namespace ReignServer
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 string reason = ReadString(payload, "reason", "");
+                if (source == Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource
+                    && (!Reign.Core.Contracts.Actions.ReignRulerRecruitment.IsInvitationId(reason)
+                        || ReadString(payload, "timelineId", "") != WorldSimulationService.ActiveWorldHistoryTimeline(connection)))
+                    return TestDict("ok", false, "error", "A ruler letter must identify an invitation on the active campaign timeline.");
                 if ((source.Equals("court_economic_transfer", StringComparison.OrdinalIgnoreCase)
-                        || campaignReport || IsDeterministicMarriageLetter(source))
+                        || campaignReport || IsScopedEventLetter(source))
                     && !string.IsNullOrWhiteSpace(reason))
                 {
                     Dictionary<string, object> existing = RelationshipsStore.SelectLetters8(connection, new Dictionary<string, object> { ["sender"] = senderId, ["recipient"] = recipientId, ["source"] = source, ["reason"] = reason })
-                        .FirstOrDefault(row => !IsDeterministicMarriageLetter(source)
+                        .FirstOrDefault(row => !IsScopedEventLetter(source)
                             || CorrespondenceDispatchOnTimeline(connection, row, ReadString(payload, "timelineId", "main")));
                     if (existing != null)
                     {
@@ -1068,7 +1083,7 @@ namespace ReignServer
                     string allowed = string.Join(",", placeholders);
                     where += " AND (sender_id IN (" + allowed + ") OR recipient_id IN (" + allowed
                         + ") OR source IN ('campaign_command_urgent_report','campaign_command_report','npc_introduction',"
-                        + "'reign_marriage_offer','reign_marriage_answer','reign_marriage_meeting'))";
+                        + "'reign_marriage_offer','reign_marriage_answer','reign_marriage_meeting','reign_ruler_recruitment'))";
                 }
                 var states = RelationshipsStore.SelectLetters12(connection, where,parameters)
                     .Select(row => TestDict("contactId", ReadString(row, "contact_id", ""), "hasCorrespondence", true,

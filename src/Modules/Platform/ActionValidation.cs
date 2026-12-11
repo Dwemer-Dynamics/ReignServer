@@ -955,10 +955,7 @@ namespace ReignServer
                     return;
                 case "hire_player_as_mercenary":
                 case "offer_player_vassalage":
-                    if (string.IsNullOrWhiteSpace(ReadString(record, "targetKingdomStringId", "")) && string.IsNullOrWhiteSpace(ReadString(record, "actorKingdomStringId", "")))
-                    {
-                        errors.Add("targetKingdomStringId or actorKingdomStringId is required.");
-                    }
+                    errors.Add("Ruler recruitment can only execute through an approved native in-person agreement.");
                     return;
                 case "join_kingdom":
                     if (string.IsNullOrWhiteSpace(ReadString(record, "actorClanStringId", "")) && string.IsNullOrWhiteSpace(ReadString(record, "actorHeroStringId", "")))

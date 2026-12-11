@@ -61,6 +61,8 @@ namespace ReignServer
             double worldDay = ReadDouble(payload, "worldDay", 0d);
             if (ReadString(payload, "intent", "") == "mirror_resolved")
                 return MirrorResolvedRebellions(payload, campaignId, timelineId, expectedGeneration);
+            if (ReadString(payload, "intent", "") == "mirror_active_report")
+                return MirrorActiveReports(payload, campaignId, timelineId, expectedGeneration);
             Dictionary<string, object> startupGrace =
                 DiplomacyService.BuildAutonomousWorldStartupGrace(payload);
             if (ReadBool(startupGrace, "locked", false))
@@ -175,6 +177,9 @@ namespace ReignServer
                         ["evaluationDay"] = worldDay, ["acceptedCooldownDays"] = RebellionAcceptedCooldownDays,
                         ["resolvedCooldownDays"] = RebellionResolvedCooldownDays
                     };
+                    // Keep all political scoring above independent of the report. A preference
+                    // after the 21-day hold is not evidence that a native clan switched sides.
+                    if (existingCivilWar && !ApplyEvaluatedRoster(existing, update, worldDay, kingdoms)) continue;
                     if (PersistRebellionEvaluation(connection, campaignId, timelineId, worldDay, update))
                         updates.Add(update);
                 }
@@ -869,6 +874,10 @@ namespace ReignServer
             // same timeline must never reopen a resolved row or evaluate its backing.
             if (resolutionTransaction == null && sameTimeline && oldResolved)
                 return newResolved;
+            // Do not temporarily replace a complete report with the unscored save
+            // envelope, especially if a ruler or another snapshot prerequisite is missing.
+            if (resolutionTransaction == null && sameTimeline && oldStage == "civil_war" && stage == "civil_war")
+                return true;
             if (resolutionTransaction == null && IsVerifiedRebellionResolution(saved))
                 return true;
             if (resolutionTransaction != null && sameTimeline && oldResolved
@@ -1109,10 +1118,14 @@ namespace ReignServer
             Dictionary<string, object> update)
         {
             string movementId = ReadString(update, "movementId", "");
-            Dictionary<string, object> old = RebellionStore.SelectRebellionMovements3(connection, new Dictionary<string, object> { ["id"] = movementId }).FirstOrDefault();
+            using var transaction = connection.BeginTransaction();
+            Dictionary<string, object> old = RebellionStore.SelectRebellionMovements3(connection, new Dictionary<string, object> { ["id"] = movementId }, transaction).FirstOrDefault();
             string oldStage = ReadString(old, "stage", "none");
             if (ReadString(old, "timeline_id", "") == timelineId
                 && string.Equals(oldStage, "resolved", StringComparison.OrdinalIgnoreCase)) return false;
+            if (oldStage == "civil_war" && ReadString(old, "timeline_id", "") == timelineId
+                && ReadDouble(Json.Deserialize<Dictionary<string, object>>(ReadString(old, "payload_json", "{}")), "rosterDay", -1d) > worldDay)
+                return false;
             RebellionStore.UpsertRebellionMovements2(connection, new Dictionary<string, object>
                 {
                     ["id"] = movementId, ["campaign"] = campaignId, ["timeline"] = timelineId, ["parent"] = ReadString(update, "parentKingdomId", ""),
@@ -1125,17 +1138,8 @@ namespace ReignServer
                     ["demand"] = Json.Serialize(ReadDictionary(update, "demand") ?? new Dictionary<string, object>()),
                     ["correlation"] = ReadString(update, "correlationId", movementId), ["day"] = worldDay,
                     ["player"] = ReadBool(update, "isPlayerKingdom", false) ? 1 : 0, ["payload"] = Json.Serialize(update)
-                });
-            RebellionStore.DeleteRebellionMemberships(connection, new Dictionary<string, object> { ["id"] = movementId });
-            foreach (Dictionary<string, object> member in ReadDictionaryList(update, "memberships"))
-            {
-                RebellionStore.InsertRebellionMemberships(connection, new Dictionary<string, object>
-                {
-                    ["movement"] = movementId, ["clan"] = ReadString(member, "clanId", ""), ["hero"] = ReadString(member, "leaderHeroId", ""),
-                    ["side"] = ReadString(member, "side", "loyalist"), ["score"] = ReadDouble(member, "supportScore", 0d),
-                    ["switches"] = ReadInt(member, "switchCount", 0), ["last"] = ReadDouble(member, "lastSwitchDay", 0d), ["reason"] = Json.Serialize(member)
-                });
-            }
+                }, transaction);
+            ReplaceReportedMemberships(connection, transaction, movementId, update);
             string newStage = ReadString(update, "stage", "");
             if (!string.Equals(oldStage, newStage, StringComparison.OrdinalIgnoreCase))
             {
@@ -1144,9 +1148,25 @@ namespace ReignServer
                     ["id"] = Guid.NewGuid().ToString("N"), ["movement"] = movementId, ["day"] = worldDay, ["from"] = oldStage,
                     ["to"] = newStage, ["actor"] = ReadString(update, "leaderHeroId", ""), ["payload"] = Json.Serialize(update),
                     ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                });
+                }, transaction);
             }
+            transaction.Commit();
             return true;
+        }
+
+        private static void ReplaceReportedMemberships(ReignDbConnection connection, ReignDbTransaction transaction,
+            string movementId, Dictionary<string, object> update)
+        {
+            RebellionStore.DeleteRebellionMemberships(connection, new Dictionary<string, object> { ["id"] = movementId }, transaction);
+            foreach (Dictionary<string, object> member in ReadDictionaryList(update, "memberships"))
+            {
+                RebellionStore.InsertRebellionMemberships(connection, new Dictionary<string, object>
+                {
+                    ["movement"] = movementId, ["clan"] = ReadString(member, "clanId", ""), ["hero"] = ReadString(member, "leaderHeroId", ""),
+                    ["side"] = ReadString(member, "side", "loyalist"), ["score"] = ReadDouble(member, "supportScore", 0d),
+                    ["switches"] = ReadInt(member, "switchCount", 0), ["last"] = ReadDouble(member, "lastSwitchDay", 0d), ["reason"] = Json.Serialize(member)
+                }, transaction);
+            }
         }
 
         internal static double Trait100(Dictionary<string, object> traits, string key) => Clamp(0d, 100d, 50d + 25d * ReadDouble(traits, key, 0d));
