@@ -365,7 +365,144 @@ namespace ReignServer
                 Check("unrelated_continuity_loss_remains_rejected_" + route, !Complete(missingConcern));
             }
 
+            CheckJealousyOpeningExpressions(Check);
             return checks;
+        }
+
+        private static void CheckJealousyOpeningExpressions(Action<string, bool, object> check)
+        {
+            const string saddle = "I did not ride out of Ortongard to warm a spare saddle.";
+            const string closing = "I will take a hard answer. I will not take another quiet one.";
+            const string longerOpening = "There is a difference between courtesy and being remembered out of convenience. "
+                + "Even a patient rider eventually tires of circling the same empty pasture. "
+                + "I keep finding room for everyone else's worries in my evenings. "
+                + "There are kinder ways of measuring the distance between companions. "
+                + "Perhaps I have been too proud to admit how sharply that stings. " + saddle
+                + " I would value a little company. Will you sit awhile and talk with me?";
+            const string answer = "The player explained the delay and asked to speak after supper.";
+            string campaign = "jealousy_expression_" + Guid.NewGuid().ToString("N");
+            var identity = TestDict("knowsIdentity", true, "identityState", "verified", "canonicalNameAllowed", true, "usableName", "Player");
+            var current = TestDict("campaignId", campaign, "timelineId", "main", "worldDay", 91119d,
+                "playerHeroStringId", "player", "heroStringId", "npc", "identityView", identity,
+                "turnType", "npc_approach_opening", "approachOpening", true, "approachRequestId", "third",
+                "authoritativeApproachOpening", true, "authoritativeApproachKind", "shared",
+                "authoritativeApproachBrief", TestDict("heroId", "npc", "severityLevel", 2,
+                    "primaryRival", TestDict("heroId", "new_rival", "name", "NewRival", "days", 3)));
+            try
+            {
+                using var c = ReignDatabase.OpenCampaignConnection(campaign);
+                EnsureAcceptedConversationUnitSchema(c);
+                void Seed(string id, string request, int day, string text, string hero = "npc", string player = "player",
+                    string timeline = "main", string kind = "shared", bool opening = true, bool accepted = true,
+                    bool heard = true, string status = "active", bool stale = false)
+                {
+                    string audience = Json.Serialize(heard ? new[] { hero, player } : new[] { hero });
+                    var payload = TestDict("timelineId", timeline, "playerHeroStringId", player, "approachRequestId", request,
+                        "authoritativeApproachKind", kind, "authoritativeApproachOpening", opening, "approachOpening", opening);
+                    DialogueStore.InsertOrIgnoreConversationSessions6(c, TestDict("id", id, "campaign", campaign,
+                        "npc", hero, "player", player, "channel", "in_person", "ts", day, "day", day,
+                        "location", "", "participants", audience, "payload", Json.Serialize(payload)));
+                    DialogueStore.InsertOrIgnoreConversationTurns(c, TestDict("turn", id + "_npc", "session", id,
+                        "event", id, "ordinal", 1, "exchange", id, "role", "npc", "speaker_id", hero, "speaker_name", "Temurtai",
+                        "text", text, "channel", "in_person", "day", day, "ts", day, "location", "", "participants", audience,
+                        "status", status, "payload", SerializeConversationTurnStoragePayload(payload)));
+                    if (accepted) DialogueStore.InsertConversationAcceptedUnits(c, TestDict("unit", id, "hash", id, "generation", "fixture",
+                        "ts", day, "receipt", Json.Serialize(TestDict("ok", true, "unitId", id, "sourceIds", new[] { id + "_npc" },
+                            "acceptedReplyHash", PromptHash(stale ? "superseded" : text)))));
+                }
+                List<PriorJealousyOpening> Read(Dictionary<string, object> p) => ReadPriorJealousyOpenings(campaign, "npc", p);
+                string Guide(List<PriorJealousyOpening> rows)
+                {
+                    var hints = BuildConversationNaturalnessContext("", false, new(), "npc", "Temurtai", current);
+                    AddJealousyExpressionGuidance(hints, rows, s => s);
+                    return ReadString(hints, "prompt", "");
+                }
+                Seed("same", "third", 91119, "This is the current request.");
+                check("jealousy_same_request_is_not_history", Read(current).Count == 0, null);
+                Seed("one", "first", 91109, "I saw FirstRival on two days. " + longerOpening);
+                var first = Read(current);
+                string firstGuide = Guide(first);
+                check("jealousy_first_repeat_risk_short_image_in_long_opening", first.Count == 1 && firstGuide.Contains("RECENT EXPRESSION EVIDENCE")
+                    && firstGuide.Contains("saddle") && !firstGuide.Contains(saddle) && !firstGuide.Contains("FirstRival"), firstGuide);
+                Seed("two", "second", 91114, "I saw SecondRival on four days. " + saddle + " " + closing);
+                var two = Read(current);
+                string guide = Guide(two);
+                check("jealousy_both_halves_of_short_closing", two.Count == 2 && guide.Contains("hard") && guide.Contains("quiet")
+                    && guide.Contains("paired endings") && !guide.Contains(closing) && !guide.Contains(saddle)
+                    && !guide.Contains("SecondRival") && guide.Contains("answers and corrections"), guide);
+                check("jealousy_recurrent_image_precedes_longer_distractions", guide.IndexOf("saddle", StringComparison.Ordinal) >= 0
+                    && guide.IndexOf("saddle", StringComparison.Ordinal) < guide.IndexOf("courtesy", StringComparison.Ordinal), guide);
+                string recap = "Temurtai objected to four days with SecondRival and spoke of “warm a spare saddle”. "
+                    + "She told the player she had not come all this way to warm a spare saddle. " + answer;
+                DialogueStore.InsertOrIgnoreSummaries(c, TestDict("id", "recap", "owner", "npc", "scope", "scene:two",
+                    "summary", recap, "events", Json.Serialize(new[] { "two" }), "start", 91114, "end", 91114, "count", 1,
+                    "location", "", "known", Json.Serialize(new[] { "npc" }), "tags", "[]", "ts", 91114,
+                    "payload", Json.Serialize(TestDict("timelineId", "main", "sessionId", "two"))));
+                string Window(Dictionary<string, object> context)
+                {
+                    var window = LoadRecentConversationWindow(c, PlanMemoryQuery("npc", "player", "", context), context,
+                        BuildKnowledgeAccessContext("npc", "player", "", context), TestDict(), TestDict());
+                    return SelectPrecisionEvidence(window).Text;
+                }
+                var scoped = new Dictionary<string, object>(current) { [JealousyOpeningHashes] = two.ToDictionary(o => o.TurnId, o => o.Hash) };
+                string memory = Window(scoped);
+                check("jealousy_summary_only_deduplicates_supplied_wording", memory.Split(saddle).Length == 3
+                    && memory.Split("PRIOR INVITATION").Length == 3
+                    && memory.Contains(closing) && memory.Contains(answer) && memory.Contains("four days with SecondRival")
+                    && memory.Split("[prior NPC wording").Length == 3 && memory.Split("warm a spare saddle").Length == 3
+                    && Window(TestDict("timelineId", "main", "worldDay", 91119d)).Contains(recap), memory);
+                var original = DialogueStore.SelectConversationTurns6(c, TestDict("id", "two_npc")).Single();
+                var originals = new List<Dictionary<string, object>> { original };
+                var knowledge = BuildKnowledgeAccessContext("npc", "player", "", current);
+                string Recap(string text, string session, List<Dictionary<string, object>> visible) =>
+                    ProjectJealousySummary(text, session, new(), originals, visible, knowledge, TestDict("view", "complete_stored_summary"));
+                string playerEcho = "The player replied, “warm a spare saddle” and rejected that description.";
+                check("jealousy_player_answer_and_other_summaries_preserved", Recap(playerEcho, "two", originals) == playerEcho
+                    && Recap(recap, "unrelated", originals) == recap
+                    && Recap(recap, "two", new() { original, TestDict("role", "player", "text", saddle) }) == recap
+                    && Window(new(current) { [JealousyOpeningHashes] = new Dictionary<string, string> { ["two_npc"] = "stale" } }).Contains(recap), null);
+                var profile = TestDict("name", "Temurtai", "heroStringId", "npc", "age", 30, "cultureId", "khuzait");
+                var request = new Dictionary<string, object>(current);
+                var envelope = BuildDialoguePromptEnvelope(campaign, "npc", "Temurtai", "Player", "Player",
+                    RelationshipsService.IndividualNpcOpeningCue, "A meeting.", profile, TestDict(), TestDict(), TestDict(), TestDict(),
+                    new(), new(), new(), new(), identity, request, precomputedMemoryPacket: memory, precomputedGroupConversationPrompt: "");
+                string wire = string.Join("\n", envelope.Messages.Select(m => ReadString(m, "content", "")));
+                check("jealousy_guidance_reaches_individual_generation", wire.Contains("RECENT EXPRESSION EVIDENCE")
+                    && wire.Contains("saved intensity") && wire.Contains("individual witnessed counts") && wire.Contains(answer)
+                    && !request.ContainsKey(JealousyOpeningHashes), null);
+                int calls = 0;
+                var response = GenerateSinglePassConversation(TestDict("messages", envelope.Messages), request, "dialogue",
+                    responder: _ => { calls++; return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", saddle))); });
+                check("jealousy_single_pass_no_veto_or_rewrite", calls == 1 && ReadBool(response, "ok", false)
+                    && ReadString(TryParseJsonObject(ReadString(response, "content", "")), "reply", "") == saddle, null);
+
+                Seed("other", "other", 91115, saddle, hero: "other");
+                Seed("peer", "peer", 91115, saddle, player: "another");
+                Seed("branch", "branch", 91115, saddle, timeline: "abandoned");
+                Seed("patrol", "patrol", 91115, saddle, kind: "patrol");
+                Seed("followup", "followup", 91115, saddle, opening: false);
+                Seed("rejected", "rejected", 91115, saddle, status: "rejected");
+                Seed("unheard", "unheard", 91115, saddle, heard: false);
+                Seed("draft", "draft", 91115, saddle, accepted: false);
+                Seed("stale", "stale", 91115, saddle, stale: true);
+                Seed("future", "future", 91120, saddle);
+                var earlier = new Dictionary<string, object>(current) { ["memoryAsOfTimestamp"] = 91110L };
+                check("jealousy_visibility_and_receipt_isolation", Read(current).Select(o => o.TurnId).SequenceEqual(new[] { "two_npc", "one_npc" })
+                    && Read(earlier).Single().TurnId == "one_npc", null);
+                Seed("replay", "second", 91114, saddle);
+                Seed("newer", "fourth", 91116, saddle);
+                Seed("newest", "fifth", 91117, saddle);
+                check("jealousy_last_three_distinct_requests", Read(current).Select(o => o.TurnId)
+                    .SequenceEqual(new[] { "newest_npc", "newer_npc", "replay_npc" }), null);
+                check("jealousy_ordinary_and_other_openings_unchanged", Read(TestDict()).Count == 0
+                    && Read(new(current) { ["authoritativeApproachOpening"] = false }).Count == 0
+                    && Read(new(current) { ["authoritativeApproachKind"] = "patrol" }).Count == 0
+                    && Read(new(current) { ["officialMemoryFirewall"] = true }).Count == 0
+                    && Read(new(current) { ["conversationMode"] = "ambassador_official" }).Count == 0
+                    && Read(new(current) { ["identityView"] = TestDict("knowsIdentity", false) }).Count == 0, null);
+            }
+            catch (Exception ex) { check("jealousy_expression_fixture", false, ex.ToString()); }
+            finally { ReignPostgreSqlStorage.DropCampaign(campaign); }
         }
     }
 }

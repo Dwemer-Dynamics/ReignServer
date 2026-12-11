@@ -56,8 +56,8 @@ namespace ReignServer
             using var c = ReignDatabase.OpenCampaignConnection(campaign); var state = ReadNpcLives(c, campaign, timeline);
             var encounter = NpcEncounter(state, player, hero, p);
             string generation = NpcLivesGeneration(c), jobKey = campaign + "|" + timeline + "|" + encounter.Id;
-            var invitation = ResolveNpcLifeInvitationOpening(state, p, hero, options);
-            if (ReadBool(p, "npcLifeInvitationEntry", false) && invitation == null)
+            var invitation = ResolveNpcLifeInvitationOpening(state, p, hero, options, out bool introducedStory);
+            if (ReadBool(p, "npcLifeInvitationEntry", false) && invitation == null && !introducedStory)
                 return TestDict("ok", false, "status", "invitation_unavailable", "error", "This personal invitation has changed or is disabled. Review the current request.");
             var savedOpening = TryParseJsonObject(encounter.OpeningPayload) ?? TestDict();
             var pendingInvitation = encounter.OpeningPending
@@ -72,10 +72,14 @@ namespace ReignServer
             }
             // Explicit invitations belong to their story/leave preference. The
             // initial-speaker switch controls ordinary NPC Lives approaches only.
-            if (!NpcOpeningEnabled(options, invitation ?? pendingInvitation))
+            // The receipt is already present on the final poll of a successful
+            // intro. Let that poll reach the operation/generation checks below.
+            bool completedStoryPoll = introducedStory && operation == "opening" && !encounter.OpeningPending;
+            if (!completedStoryPoll && !NpcOpeningEnabled(options, invitation ?? pendingInvitation))
             {
                 DiscardNpcOpening(c, state, encounter);
-                return TestDict("ok", true, "status", "disabled", "generation", generation, "sessionId", encounter.SessionId);
+                return TestDict("ok", true, "status", introducedStory ? "resume" : "disabled",
+                    "generation", generation, "sessionId", encounter.SessionId);
             }
             bool HasCurrentJob() => NpcOpeningJobs.TryGetValue(jobKey, out var owner) && owner == encounter.OpeningOperationId + "|" + generation;
             if (encounter.OpeningPending && encounter.OpeningGeneration != generation)
@@ -195,7 +199,7 @@ namespace ReignServer
             options ??= SettingsService.ReadNpcLivesOptions();
             var invitation = ResolveNpcLifeInvitationOpening(state, p, encounter.HeroId, options);
             // Recheck the exact invitation and its feature preference at publication;
-            // an accepted/declined/revised offer cannot publish its obsolete intro.
+            // an accepted, declined, revised or already introduced story cannot publish a stale intro.
             if (ReadBool(p, "npcLifeInvitationEntry", false) && invitation == null || !NpcOpeningEnabled(options, invitation))
             {
                 DiscardNpcOpening(c, state, encounter);

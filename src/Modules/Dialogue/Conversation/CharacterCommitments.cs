@@ -171,7 +171,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
 
         private static string BuildCharacterCommitmentPrompt(ReignDbConnection connection, string observer, string peer,
             Dictionary<string, object> payload, List<string> sources, IEnumerable<string> additionalObservers = null,
-            string requiredTranscript = "")
+            string requiredTranscript = "", BanterEvidence banter = null)
         {
             if (!WorldSimulationService.TableExists(connection, "obligations")) return "";
             var access = DialogueService.BuildKnowledgeAccessContext(observer, peer, "", payload);
@@ -195,7 +195,8 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                     || ReadString(evidence, "status", "") != "supported_span") continue;
                 string id = ReadString(row, "obligation_id", "");
                 sources.Add(id);
-                text.AppendLine(RenderContinuityRecord(id, "active_commitment", observer, "", ReadDouble(row, "created_day", 0d), 121, true,
+                if (banter != null) banter.AddCommitment(row, value, evidence);
+                else text.AppendLine(RenderContinuityRecord(id, "active_commitment", observer, "", ReadDouble(row, "created_day", 0d), 121, true,
                     "obligation_id=" + id + "; kind=" + ReadString(value, "recordKind", "promise")
                     + "; interpreted status=" + ReadString(row, "status", "") + "; interpreted parties=" + ReadString(row, "owed_by", "")
                     + " -> " + ReadString(row, "owed_to", "") + "; interpretation (unverified): " + ReadString(row, "description", "")
@@ -206,9 +207,9 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                 included++; eligible.Add(row);
             }
             var diagnostics = new List<Dictionary<string, object>>();
-            if (included > 0) text.Append(BuildRelevantCommitmentContext(connection, eligible, payload, audience, sources, diagnostics, requiredTranscript));
+            if (included > 0) text.Append(BuildRelevantCommitmentContext(connection, eligible, payload, audience, sources, diagnostics, requiredTranscript, banter));
             payload["characterCommitmentEvidence"] = TestDict("activeCount", included, "observerId", observer, "timelineId", ContinuityTimeline(payload), "sourceContexts", diagnostics);
-            return included == 0 ? "" : text.ToString();
+            return included == 0 || banter != null ? "" : text.ToString();
         }
 
         internal static void NormalizeDialogueCommitment(Dictionary<string, object> item, string observer)
@@ -354,7 +355,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
 
         private static string BuildRelevantCommitmentContext(ReignDbConnection connection, List<Dictionary<string, object>> commitments,
             Dictionary<string, object> payload, List<DialogueService.KnowledgeAccessContext> audience, List<string> sources,
-            List<Dictionary<string, object>> diagnostics, string requiredTranscript = "")
+            List<Dictionary<string, object>> diagnostics, string requiredTranscript = "", BanterEvidence banter = null)
         {
             if (ReadBool(payload, "officialMemoryFirewall", false)) return "";
             string query = ReadFirstString(payload, "playerText", "text", "message") + " " + ReadString(payload, "memoryActiveTopic", "");
@@ -405,6 +406,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                     if (exchanges >= 3 || text.Length + record.Length > 6000)
                     { diagnostics.Add(TestDict("obligationId", obligation, "status", "complete_exchange_over_budget", "characters", record.Length)); continue; }
                     text.AppendLine(record); exchanges++; sources.Add(sourceId);
+                    banter?.Contexts.Add((sourceId, audience[0].NpcId, session, ReadDouble(anchor, "world_day", 0d), body));
                     diagnostics.Add(TestDict("obligationId", obligation, "status", "included", "sessionId", session, "exchangeId", exchange,
                         "sourceTurnIds", rows.Select(row => ReadString(row, "turn_id", "")).ToArray()));
                 }

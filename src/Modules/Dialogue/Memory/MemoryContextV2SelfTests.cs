@@ -659,6 +659,28 @@ namespace ReignServer
                 Check("bounded_view_selects_complete_sources_without_clipping_archive", view.Length <= 1800
                     && view.Contains(lastSource, StringComparison.Ordinal) && !view.Contains("ORIGINAL_BEGIN", StringComparison.Ordinal));
 
+                var archiveAccess = new KnowledgeAccessContext { NpcId = "archive_npc", TimelineId = "archive_branch", WorldDay = 1d };
+                int digestCalls = 0;
+                var abstained = CreateConversationSceneSummary(campaign, session, turns, 3L,
+                    TestDict("useMemoryLlmForConsolidation", true, "enableSemanticMemory", false, "memoryConsolidationMaxSummaryChars", 500),
+                    responder: _ => { digestCalls++; return TestDict("ok", true, "content", "{\"digest\":[]}"); });
+                var abstainedRow = DialogueSelfTestStore.SelectSummaries4(c, TestDict("id", ReadString(abstained, "summaryId", ""))).Single();
+                var abstainedPayload = TryParseJsonObject(ReadString(abstainedRow, "payload_json", "{}"));
+                Check("digest_abstention_preserves_scene_identity_audience_and_view",
+                    digestCalls == 1 && ReadString(abstained, "summaryId", "") == ReadString(result, "summaryId", "")
+                    && ReadString(abstainedPayload, "sourceHash", "") == MemorySourceHash(turns)
+                    && ReadString(ReadDictionary(abstainedPayload, "compactionDiagnostic"), "reason", "") == "no_safe_digest"
+                    && ReadString(abstainedRow, "summary", "") == stored && ReadBool(abstainedPayload, "retrievalEligible", false)
+                    && KnowledgeRowVisibleToNpc("summaries", abstainedRow, archiveAccess, c)
+                    && !KnowledgeRowVisibleToNpc("summaries", abstainedRow, new KnowledgeAccessContext { NpcId = "outsider", TimelineId = "archive_branch", WorldDay = 1d }, c)
+                    && CompactRecentSummaryView(stored, abstainedPayload, new[] { "FINAL_ARCHIVE_SOURCE" }, 1800, out _) == view);
+                var window = LoadRecentConversationWindow(c, PlanMemoryQuery("archive_npc", "archive_player", "visit", context),
+                    context, archiveAccess, TestDict("memoryConsolidationMaxSummaryChars", 1800), TestDict());
+                var summaryPacket = SelectPrecisionEvidence(window.Where(e => e.Kind == "recent_summary"), 2000);
+                string allocated = SelectSharedPromptRecords(summaryPacket.Text, "", 1, new List<object>()).Context;
+                Check("abstention_diagnostic_stays_out_of_allocated_recall", allocated.Contains(lastSource)
+                    && !allocated.Contains("ORIGINAL_BEGIN") && !allocated.Contains("no_safe_digest"));
+
                 var candidate = TestDict("digest", new[] {
                     TestDict("text", "The player spoke about the proposed visit.", "sourceIndices", new[] { 1 }),
                     TestDict("text", new string('x', 500), "sourceIndices", new[] { 2 }) });
@@ -700,6 +722,18 @@ namespace ReignServer
                 Check("consolidation_propagates_partial_and_prioritizes_incomplete",
                     ConsolidatedMemoryCompactionStatus(new() { partial }) == "partial"
                     && ConsolidatedMemoryCompactionStatus(new() { partial, result }) == "incomplete");
+                string nestedJob = EnqueueMemoryJob(c, campaign, "memory_consolidation", "archive_npc", "conversation:archive_session", "archive_session");
+                ClaimMemoryJob(c, nestedJob, "nested_worker", now);
+                CompleteMemoryCompactionJob(c, nestedJob, "nested_worker", 1, "memory_consolidation",
+                    TestDict("compactionStatus", "incomplete", "retryable", ReadBool(abstained, "retryable", true),
+                        "summaryCount", 1, "summaries", new[] { abstained }));
+                var nestedRow = DialogueSelfTestStore.SelectMemoryBackgroundJobs(c, TestDict("id", nestedJob)).Single();
+                var counts = MemoryIncompleteDiagnostics(new() { nestedRow }, 1);
+                Check("nested_abstention_is_terminal_and_source_free",
+                    ReadString(nestedRow, "status", "") == "incomplete" && ReadInt(nestedRow, "attempt_count", 0) == 1
+                    && ReadInt(ReadDictionary(counts, "reasons"), "no_safe_digest", 0) == 1
+                    && ReadInt(counts, "nonRetryableInspected", 0) == 1 && !Json.Serialize(counts).Contains("ORIGINAL_BEGIN")
+                    && ClaimMemoryJob(c, nestedJob, "retry_worker", now + 5000) == null);
             }
             catch (Exception ex) { Check("suite_exception", false, ex.ToString()); }
             finally { ReignPostgreSqlStorage.DropCampaign(campaign); }
@@ -795,7 +829,16 @@ namespace ReignServer
             Check("request_has_single_attempt_and_complete_final_source", ReadBool(request, "singleProviderAttempt", false)
                 && rows.All(r => prompt.Contains(ReadString(r, "summary", ""), StringComparison.Ordinal)));
             string retained = ReadString(length, "summary", "");
+            string DigestWithEntries(int count) => Json.Serialize(TestDict("digest", Enumerable.Range(0, count)
+                .Select(i => TestDict("text", "Claim " + i, "sourceIndices", new[] { 1 + i % rows.Count })).ToArray()));
             foreach (var item in new[] {
+                ("declined_digest", "{\"digest\":[]}", "no_safe_digest"),
+                ("object_digest", "{\"digest\":{}}", "invalid_digest_shape"),
+                ("null_digest", "{\"digest\":null}", "invalid_digest_shape"),
+                ("mixed_digest", "{\"digest\":[{\"text\":\"PRIVATE_CLAIM\",\"sourceIndices\":[1]},42]}", "invalid_digest_entry"),
+                ("missing_digest_text", "{\"digest\":[{\"sourceIndices\":[1]}]}", "invalid_digest_entry"),
+                ("missing_digest_indices", "{\"digest\":[{\"text\":\"PRIVATE_CLAIM\"}]}", "invalid_digest_entry"),
+                ("too_many_digest_entries", DigestWithEntries(25), "digest_entry_limit_exceeded"),
                 ("empty_selection", "{\"sourceIndices\":[]}", "no_safe_selection"),
                 ("oversized_selection", "{\"sourceIndices\":[2]}", "invalid_source_selection"),
                 ("duplicate_selection", "{\"sourceIndices\":[1,1]}", "invalid_source_selection"),
@@ -804,12 +847,21 @@ namespace ReignServer
             {
                 response = TestDict("ok", true, "finishReason", "stop", "content", item.Item2,
                     "cache", TestDict("idempotencyCacheHit", true));
+                int priorCalls = calls;
                 var result = DialogueService.BuildMiddleTermSummary(settings, "npc", "conversation:compaction_fixture", rows, responder: Respond);
                 Check(item.Item1 + "_retains_originals_without_retry", ReadString(result, "summary", "") == retained
+                    && calls == priorCalls + 1 && ReadString(result, "sourceHash", "") == PromptHash(retained)
+                    && ReadString(result, "method", "") == "extractive_fallback" && ReadBool(result, "coverageComplete", false)
+                    && !Json.Serialize(result).Contains("PRIVATE_CLAIM")
                     && ReadString(result, "compactionStatus", "") == "incomplete" && !ReadBool(result, "retryable", true)
                     && ReadString(ReadDictionary(result, "compactionDiagnostic"), "reason", "") == item.Item3
                     && ReadBool(ReadDictionary(result, "compactionDiagnostic"), "responseCacheHit", false));
             }
+            response = TestDict("ok", true, "finishReason", "stop", "content", DigestWithEntries(24));
+            var atLimit = DialogueService.BuildMiddleTermSummary(settings, "npc", "conversation:compaction_fixture", rows, responder: Respond);
+            Check("twenty_four_valid_digest_entries_still_accepted", ReadString(atLimit, "compactionStatus", "") == "complete"
+                && ReadString(ReadDictionary(atLimit, "compactionDiagnostic"), "reason", "") == "attributed_digest_accepted"
+                && ReadString(atLimit, "summary", "").Contains("[records 3] Claim 23"));
             response = TestDict("ok", true, "finishReason", "stop", "content", "{\"sourceIndices\":[1,3]}");
             var accepted = DialogueService.BuildMiddleTermSummary(settings, "npc", "conversation:compaction_fixture", rows, responder: Respond);
             Check("valid_partial_selection_preserves_answer_and_qualification", ReadString(accepted, "compactionStatus", "") == "partial"
@@ -986,9 +1038,37 @@ namespace ReignServer
             string localUnicode = unicode + unicode;
             var localOversize = DialogueService.BuildMiddleTermSummary(settings, "npc", "conversation:local_unicode",
                 new() { TestDict("summary", localUnicode) }, responder: Respond);
+            var unicodeBudget = ReadDictionary(ReadDictionary(localOversize, "compactionDiagnostic"), "localBudget");
             Check("serialized_local_overflow_never_triggers_a_new_provider_call", calls == beforeDisabled
                 && ReadString(localOversize, "summary", "").Contains(localUnicode, StringComparison.Ordinal)
+                && ReadInt(unicodeBudget, "renderedCharacters", int.MaxValue) <= 1800
+                && ReadInt(unicodeBudget, "serializedCharacters", 0) > 1800
                 && ReadString(ReadDictionary(localOversize, "compactionDiagnostic"), "reason", "") == "local_sources_exceed_serialized_budget");
+            string Publish(string text) => EnsureConversationSummaryProvenance(text, 1800);
+            string Framed(string text) => MemorySummarySelectionText(new() { text }, new() { 1 });
+            Dictionary<string, object> LocalScene(string text) => BuildMiddleTermSummary(settings, "npc", "scene:local_budget",
+                new() { TestDict("summary", text, "memory_type", "verified_system_evidence") }, responder: Respond, publicationText: Publish);
+            const string seed = "source";
+            string fitting = seed + new string('a', 1800 - Json.Serialize(Publish(Framed(seed))).Length);
+            var localExact = LocalScene(fitting);
+            var localOver = LocalScene(fitting + "b");
+            var prefixOver = LocalScene(fitting + new string('b', 16));
+            var prefixSizes = ReadDictionary(ReadDictionary(prefixOver, "compactionDiagnostic"), "localBudget");
+            Check("publication_prefix_can_exceed_rendered_budget_before_escaping",
+                calls == beforeDisabled && ReadInt(prefixSizes, "framedCharacters", int.MaxValue) <= 1800
+                && ReadInt(prefixSizes, "renderedCharacters", 0) > 1800
+                && ReadInt(prefixSizes, "serializedCharacters", 0) == 1816);
+            var overflow = ReadDictionary(localOver, "compactionDiagnostic");
+            var sizes = ReadDictionary(overflow, "localBudget");
+            Check("local_framing_exact_and_one_over_preserve_provider_admission",
+                calls == beforeDisabled && ReadString(localExact, "compactionStatus", "") == "complete"
+                && ReadString(localOver, "compactionStatus", "") == "incomplete" && !ReadBool(localOver, "retryable", true)
+                && ReadString(localOver, "summary", "") == fitting + "b" && !ReadBool(overflow, "providerAttempted", true)
+                && ReadString(overflow, "reason", "") == "local_sources_exceed_serialized_budget"
+                && sizes != null && sizes.Count == 4 && sizes.Values.All(v => v is int)
+                && ReadInt(sizes, "maximumCharacters", 0) == 1800 && ReadInt(sizes, "serializedCharacters", 0) == 1801
+                && ReadInt(sizes, "framedCharacters", 0) == Framed(fitting + "b").Length
+                && ReadInt(sizes, "renderedCharacters", 0) == Publish(Framed(fitting + "b")).Length);
             var derivedRow = TestDict("summary", "DO_NOT_TREAT_THIS_DIGEST_AS_AN_ORIGINAL", "payload_json", Json.Serialize(oversize));
             Check("later_compaction_uses_originals_not_previous_model_digest", !string.Join("", OriginalCompactionRecords(derivedRow, true)).Contains("DO_NOT_TREAT")
                 && string.Join("", OriginalCompactionRecords(derivedRow, true)).Contains(new string('x', 3000)));

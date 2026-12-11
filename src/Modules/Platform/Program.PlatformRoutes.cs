@@ -59,6 +59,7 @@ namespace ReignServer
                     ["processId"] = Process.GetCurrentProcess().Id,
                     ["port"] = ActiveServerPort,
                     ["managedBy"] = "ReignServer",
+                    [Reign.Core.Contracts.Actions.ReignRulerRecruitment.Capability] = Reign.Core.Contracts.Actions.ReignRulerRecruitment.Schema,
                     // Exact additive capability: the route, preflight and legacy guards are wired.
                     [Reign.Core.Contracts.Actions.TerminalActionReportProtocol.HealthCapabilityField] =
                         Reign.Core.Contracts.Actions.TerminalActionReportProtocol.RequestSchema,

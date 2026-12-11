@@ -77,6 +77,7 @@ namespace ReignServer
                 add("resolved_projection_rejects_" + test.Name, !TryReadResolvedProjection(resolvedProjection, out _),
                     "one invalid observation prevents admission of the batch");
             }
+            VerifyActiveReport(add);
             if (ReignPostgreSqlStorage.Options.IsValidation && Program.CampaignsRootOverride.Value != null)
                 VerifyResolvedProjectionPostgreSql(add);
             add("recognition_hard_roll_limits",
@@ -435,6 +436,74 @@ namespace ReignServer
             return new Dictionary<string, object> { ["ok"] = tests.All(x => ReadBool(x, "passed", false)), ["passed"] = tests.Count(x => ReadBool(x, "passed", false)), ["total"] = tests.Count, ["languageCaseCount"] = languageCases.Length, ["tests"] = tests };
         }
 
+        private static Dictionary<string, object> ActiveReportFixture(string id)
+        {
+            var rows = Enumerable.Range(0, 22).Select(index => new Dictionary<string, object>
+            {
+                ["clanId"] = "clan_" + index, ["leaderHeroId"] = "hero_" + index,
+                ["committedSide"] = index < 10 ? "rebel" : "loyalist",
+                ["nativeKingdomId"] = index < 10 ? "rebels" : "parent",
+                ["fortificationCount"] = index == 1 ? 2 : index == 2 || index == 3 || (index >= 10 && index < 19) ? 1 : 0,
+                ["clanPower"] = index == 0 ? 0d : index < 10 ? 100d : 200d,
+                ["lastSwitchDay"] = index < 10 ? 100d : 0d, ["switchCount"] = index == 1 ? 2 : 0,
+                ["supportScore"] = index < 10 ? 40d : 99d, ["playerChoiceRequired"] = false
+            }).ToArray();
+            return new Dictionary<string, object>
+            {
+                ["movementId"] = id, ["stage"] = "civil_war", ["leaderClanId"] = "clan_0",
+                ["parentKingdomId"] = "parent", ["rebelKingdomId"] = "rebels", ["memberships"] = rows
+            };
+        }
+
+        private static void VerifyActiveReport(Action<string, bool, string> add)
+        {
+            var report = ActiveReportFixture("active");
+            var saved = new Dictionary<string, object>(report) { ["activeReport"] = report };
+            foreach (double age in new[] { 20.999d, 21d, 31.838d, 200d })
+            {
+                var update = ActiveReportFixture("active");
+                foreach (var row in ReadDictionaryList(update, "memberships"))
+                    row["side"] = ReadString(row, "clanId", "") == "clan_0" ? "rebel" : "loyalist";
+                bool projected = ApplyEvaluatedRoster(saved, update, 100d + age, null);
+                var members = ReadDictionaryList(update, "memberships");
+                add("active_report_age_" + age.ToString(CultureInfo.InvariantCulture), projected
+                    && members.Count == 22 && members.Count(x => ReadString(x, "side", "") == "rebel") == 10
+                    && ReadInt(update, "rebelFortificationCount", -1) == 4 && ReadInt(update, "loyalistFortificationCount", -1) == 9
+                    && ReadDouble(update, "rebelPower", 0d) == 900d && ReadDouble(update, "loyalistPower", 0d) == 2400d
+                    && ReadInt(members[1], "switchCount", -1) == 2 && ReadDouble(members[1], "lastSwitchDay", -1d) == 100d
+                    && !ReadBool(members[1], "playerChoiceRequired", true) && !ReadDictionaryList(report, "memberships")[1].ContainsKey("side"),
+                    "committed sides and current holdings survive the scoring boundary without mutating the observation");
+            }
+            var changed = ActiveReportFixture("active");
+            var changedMembers = ReadDictionaryList(changed, "memberships");
+            changedMembers[1]["nativeKingdomId"] = "parent";
+            changedMembers[1]["fortificationCount"] = 3;
+            var target = ActiveReportFixture("active");
+            add("active_report_native_transfer", ApplyActiveReport(changed, target, 200d)
+                && ReadInt(target, "rebelClanCount", 0) == 9 && ReadInt(target, "rebelFortificationCount", 0) == 2
+                && ReadInt(target, "loyalistFortificationCount", 0) == 12
+                && ReadString(ReadDictionaryList(target, "memberships")[1], "committedSide", "") == "rebel",
+                "observed affiliation and holdings move together while the historical commitment remains intact");
+            string before = Json.Serialize(target);
+            changedMembers[1]["clanId"] = "CLAN_0";
+            add("active_report_rejects_ambiguous_or_stale", !ApplyActiveReport(changed, target, 201d)
+                && !ApplyActiveReport(report, target, 199d) && Json.Serialize(target) == before,
+                "duplicate clans or an older observation cannot partially replace a complete roster");
+            var legacy = ActiveReportFixture("active");
+            foreach (var row in ReadDictionaryList(legacy, "memberships")) row["side"] = row["committedSide"];
+            var scored = ActiveReportFixture("active");
+            foreach (var row in ReadDictionaryList(scored, "memberships")) row["side"] = "loyalist";
+            var kingdoms = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object> { ["kingdomId"] = "parent", ["clans"] = legacy["memberships"] },
+                new Dictionary<string, object> { ["kingdomId"] = "rebels", ["clans"] = ReadDictionaryList(legacy, "memberships").Take(10).ToArray() }
+            };
+            add("active_report_legacy_commitments", !ApplyEvaluatedRoster(legacy, scored, 300d, null)
+                && ApplyEvaluatedRoster(legacy, scored, 300d, kingdoms)
+                && ReadInt(scored, "rebelClanCount", 0) == 10 && ReadInt(scored, "rebelFortificationCount", 0) == 4,
+                "older snapshots join measured holdings to saved allegiance by clan id");
+        }
+
         private static void VerifyResolvedProjectionPostgreSql(Action<string, bool, string> add)
         {
             string token = Guid.NewGuid().ToString("N");
@@ -466,7 +535,7 @@ namespace ReignServer
                 {
                     ["campaignId"] = campaign, ["timelineId"] = timeline, ["worldDay"] = 91135d,
                     ["campaignStartDay"] = intent == "mirror_resolved" ? 91134d : 91100d,
-                    ["intent"] = intent, ["movements"] = rows
+                    ["intent"] = intent, [intent == "mirror_active_report" ? "activeReports" : "movements"] = rows
                 };
                 if (requestGeneration != null) request["sharedActivityGeneration"] = requestGeneration;
                 var access = Program.EnterCampaignRequestAccess("/rebellions/evaluate");
@@ -478,10 +547,37 @@ namespace ReignServer
                 new Dictionary<string, string> { ["campaignId"] = campaign, ["movementId"] = id }), "movements").SingleOrDefault();
 
             var live = Movement(movementId, "civil_war", 91122.75d);
+            live["leaderClanId"] = "clan_0";
+            live["backingStatus"] = "no_eligible_backer";
             var resolved = Movement(movementId, "resolved", resolutionDay);
             if (!ReadBool(Post("", generation, live), "ok", false) || ReadString(ReadMovement(), "stage", "") != "civil_war")
                 throw new InvalidOperationException("Could not seed the isolated live rebellion.");
 
+            const string activeIntent = "mirror_active_report";
+            var report = ActiveReportFixture(movementId);
+            var missing = ActiveReportFixture("missing-movement");
+            add("active_report_postgresql_atomic_rejection",
+                !ReadBool(Post(activeIntent, generation + "-old", report), "ok", true)
+                && !ReadBool(Post(activeIntent, null, report), "ok", true)
+                && !ReadBool(Post(activeIntent, generation, report, report), "ok", true)
+                && ReadDictionaryList(ReadMovement(), "memberships").Count == 0
+                && ReadMovement("missing-movement") == null,
+                "missing or stale ownership and a late batch conflict leave the prior report intact");
+            var repair = Post(activeIntent, generation, missing, report);
+            var replay = Post(activeIntent, generation, report);
+            var repaired = ReadMovement();
+            var repairedPayload = Json.Deserialize<Dictionary<string, object>>(ReadString(repaired, "payload_json", "{}"));
+            var repairedMembers = ReadDictionaryList(repaired, "memberships");
+            add("active_report_postgresql_terminal_backing_repair",
+                ReadString(repair, "status", "") == "active_reports_mirrored" && ReadBool(replay, "ok", false)
+                && ReadStringList(repair, "movementIds").SequenceEqual(new[] { movementId }) && ReadMovement("missing-movement") == null
+                && ReadString(repairedPayload, "backingStatus", "") == "no_eligible_backer"
+                && ReadDouble(repaired, "updated_day", 0d) == 91122.75d
+                && ReadInt(repairedPayload, "rebelFortificationCount", -1) == 4
+                && repairedMembers.Count == 22 && repairedMembers.Count(x => ReadString(x, "side", "") == "rebel") == 10
+                && ReadDictionaryList(repaired, "transitions").Count == 0 && ReadDictionary(repaired, "backingRequest") == null
+                && ReadDictionaryList(repaired, "recognitionAttempts").Count == 0,
+                "a repeated active report repairs the stored roster without an evaluation, action or stage transition");
             ReignPostgreSqlStorage.CloneCampaignToSnapshot(campaign, token);
             bool staleOwnerRejected = !ReadBool(Post("mirror_resolved", generation + "-old", resolved), "ok", true)
                 && ReadString(ReadMovement(), "stage", "") == "civil_war";
@@ -489,6 +585,8 @@ namespace ReignServer
                 "a stale save generation cannot modify the current live row");
 
             var accepted = Post("mirror_resolved", generation, resolved);
+            add("active_report_preserves_resolution", !ReadBool(Post(activeIntent, generation, report), "ok", true),
+                "a delayed active roster cannot reopen a resolved movement");
             var mirrored = ReadMovement();
             var transitions = ReadDictionaryList(mirrored, "transitions");
             var transition = transitions.SingleOrDefault();

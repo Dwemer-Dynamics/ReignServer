@@ -21,6 +21,12 @@ namespace ReignServer
             return ReignDatabase.QuerySql(connection, "SELECT * FROM rebellion_memberships WHERE movement_id=$id ORDER BY support_score DESC;", parameters, transaction);
         }
 
+        internal static void UpdateActiveReport(ReignDbConnection connection, Dictionary<string, object> parameters, ReignDbTransaction transaction)
+        {
+            ReignDatabase.ExecuteSql(connection, @"UPDATE rebellion_movements SET payload_json=$payload
+WHERE campaign_id=$campaign AND timeline_id=$timeline AND movement_id=$id AND stage='civil_war';", parameters, transaction);
+        }
+
         internal static List<Dictionary<string, object>> SelectRebellionTransitions(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM rebellion_transitions WHERE movement_id=$id ORDER BY world_day;", parameters, transaction);

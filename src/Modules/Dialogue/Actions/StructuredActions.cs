@@ -168,8 +168,53 @@ namespace ReignServer
                 + "ACTION REQUEST AND NATIVE FACTS: " + Json.Serialize(StructuredActionModelFacts(context)) + "\n"
                 + (context.ContainsKey("npcOfferGuide") ? "NPC OFFER GUIDANCE: The npcOfferGuide lists currently feasible examples for this conversation and the action types already awaiting the player's review. Examples do not supply your terms or intent. For asset offers use the eligible appraisals for the actual performer and exact asset or quantity. Other catalog actions still require verified facts.\n" : "")
                 + AgreementPaymentHistoryPrompt(ReadDictionary(context, "fulfilledPaymentHistory"), false)
+                + RulerRecruitmentCue(context)
                 + RequestedPoliticalServiceQuoteCue(context)
                 + RequestedSpouseSeparationCue(context) + CharactersService.TavernVisitActionPrompt();
+        }
+
+        private static string RulerRecruitmentCue(Dictionary<string, object> context) =>
+            ReadDictionaryList(context, "rulerInvitations").Count == 0 ? ""
+                : "RULER RECRUITMENT: A delivered invitation lets you offer your kingdom's mercenary service or receive the player's oath in this audience. Use the given invitationId as terms.invitationId and the given kingdom as targetKingdomId. Offer exactly one immediate action with the ruler as actor and player as recipient. For mercenaries open at openingRate denars per influence, using terms.awardMultiplier. A counteroffer may adjust that rate up to maximumRate. For vassalage you may negotiate a one-time terms.signingGrant in denars up to maximumSigningGrant. No fixed stay, future fief, continuing stipend, or extra clause. Choose your terms using your motives and circumstances. An ineligible invitation supplies the reason for refusing. Speak of terms as offered until a native receipt confirms that the clan joined.\n";
+
+        internal static void ValidateRecruitmentDecision(Dictionary<string, object> context, ActionAgreement offered, ActionDecision decision,
+            string player, string npc, string conversation, double day)
+        {
+            bool activeNegotiation = offered?.Clauses.Any(clause => ReignRulerRecruitment.IsAction(clause.ActionId)) == true;
+            ActionAgreement proposal = decision.Kind == "propose" || decision.Kind == "counter"
+                ? ActionNegotiation.CreateProposal(offered, decision, player, npc, conversation, day)
+                : decision.Kind == "accept" ? offered : null;
+            if (proposal == null) return;
+            var clause = proposal.Clauses.FirstOrDefault(term => ReignRulerRecruitment.IsAction(term.ActionId));
+            if (clause == null && !activeNegotiation) return;
+            if (clause == null || proposal.Clauses.Count != 1 || clause.ActorId != npc || clause.RecipientId != player
+                || ReadInt(context, "channel", 0) != (int)AgreementChannel.InPerson || clause.Installments != 1
+                || clause.Timing != TermTiming.Immediate || clause.DurationDays != 0 || clause.IntervalDays != 0
+                || clause.ConditionKind.Length != 0 || clause.ConditionTargetId.Length != 0 || proposal.AdvancePayment
+                || clause.DueDay > day + 0.0001)
+                throw new InvalidOperationException("Ruler recruitment requires one immediate in-person offer from the ruler to the player.");
+
+            clause.Arguments.TryGetValue("terms.invitationId", out string invitationId);
+            clause.Arguments.TryGetValue("targetKingdomId", out string kingdomId);
+            var invitation = ReadDictionaryList(context, "rulerInvitations").FirstOrDefault(row =>
+                ReadString(row, "invitationId", "") == invitationId && ReadBool(row, "eligible", false)
+                && ReadString(row, "kingdomId", "") == kingdomId && ReadString(row, "actionId", "") == clause.ActionId
+                && ReadString(row, "rulerId", "") == npc);
+            if (invitation == null || !ReignRulerRecruitment.IsInvitationId(invitationId))
+                throw new InvalidOperationException("There is no eligible delivered invitation for those terms.");
+            if (activeNegotiation && (!offered.Clauses[0].Arguments.TryGetValue("terms.invitationId", out string previousId)
+                || previousId != invitationId))
+                throw new InvalidOperationException("A counteroffer must stay tied to the original invitation.");
+
+            if (clause.ActionId == ReignRulerRecruitment.Mercenary)
+            {
+                if (!clause.Arguments.TryGetValue("terms.awardMultiplier", out string rate) || !ReignRulerRecruitment.TryReadNumber(
+                    rate, 1, ReadInt(invitation, "maximumRate", 0), out _))
+                    throw new InvalidOperationException("Mercenary pay is outside the quoted range.");
+            }
+            else if (clause.Arguments.TryGetValue("terms.signingGrant", out string grant) && !ReignRulerRecruitment.TryReadNumber(
+                grant, 0, ReadInt(invitation, "maximumSigningGrant", 0), out _))
+                throw new InvalidOperationException("The signing grant exceeds the ruler's available funds.");
         }
 
         private static string RequestedSpouseSeparationCue(Dictionary<string, object> context)
@@ -602,6 +647,7 @@ namespace ReignServer
                 if (consentIssues.Count > 0) throw new InvalidOperationException(ReadString(consentIssues[0], "detail", "Unresolved action consent."));
                 CharactersService.ValidateTavernActionDecision(offered, decision, player, npc, conversation, day);
                 CharactersService.ConstrainNpcStoryDuelProposal(payload, npc, player, decision);
+                ValidateRecruitmentDecision(context, offered, decision, player, npc, conversation, day);
                 output["kind"] = decision.Kind; output["proposalId"] = decision.ProposalId;
                 output["revision"] = decision.Revision; output["termsHash"] = decision.TermsHash; output["reason"] = decision.Reason;
                 output["decision"] = decision;

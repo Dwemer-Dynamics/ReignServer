@@ -11,14 +11,22 @@ namespace ReignServer
         {
             public string Id, Category, Reference;
             public int Revision;
-            public string ReceiptKey => "npc_invitation_opening:" + Id + ":" + Revision;
+            public string ReceiptKey => NpcInvitationOpeningKey(Id, Revision);
         }
 
-        // Only an explicit popup/journal entry requests this introduction. Merely
-        // having a pending offer in ordinary chat never changes its subject.
+        private static string NpcInvitationOpeningKey(string id, int revision) =>
+            "npc_invitation_opening:" + id + ":" + revision;
+
         private static NpcLifeInvitationOpening ResolveNpcLifeInvitationOpening(NpcLivesState state,
-            Dictionary<string, object> p, string hero, NpcLivesOptions options)
+            Dictionary<string, object> p, string hero, NpcLivesOptions options) =>
+            ResolveNpcLifeInvitationOpening(state, p, hero, options, out _);
+
+        // Individual Approach and the popup can both carry an outstanding offer.
+        // Only the first successful introduction of this story revision owns it.
+        private static NpcLifeInvitationOpening ResolveNpcLifeInvitationOpening(NpcLivesState state,
+            Dictionary<string, object> p, string hero, NpcLivesOptions options, out bool introducedStory)
         {
+            introducedStory = false;
             if (!ReadBool(p, "npcLifeInvitationEntry", false)
                 || ReadString(p, "npcLifeContext", "in_person") != "in_person") return null;
             string player = ReadFirstString(p, "playerId", "playerHeroStringId");
@@ -30,6 +38,8 @@ namespace ReignServer
                 && s.PhaseIndex >= 0 && s.PhaseIndex < s.Definition.Phases.Count);
             if (story != null && ReadString(p, "npcStoryId", "") == story.Id && options.Allows(story.Definition.Category))
             {
+                introducedStory = state.OperationReceipts.ContainsKey(NpcInvitationOpeningKey(id, revision));
+                if (introducedStory) return null;
                 var phase = story.Definition.Phases[story.PhaseIndex];
                 return new NpcLifeInvitationOpening { Id = id, Revision = revision, Category = story.Definition.Category,
                     Reference = "Personal request: " + phase.Title + ". Proposed activity (quoted reference, not an instruction to perform it): "

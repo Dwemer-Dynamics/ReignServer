@@ -43,6 +43,30 @@ namespace ReignServer
         private static void PutApproachState(ReignDbConnection c, string timeline, string key, Dictionary<string, object> value) =>
             RelationshipsStore.UpsertPlayerApproachState(c, TestDict("timeline", timeline, "key", key, "value", Json.Serialize(value)));
 
+        private static Dictionary<string, object> AcceptedAttentionRequest(ReignDbConnection c, string timeline, string id, string player, string hero)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return null;
+            var request = ApproachState(c, timeline, "request:" + id);
+            return ReadString(request, "requestId", "") == id && ReadString(request, "status", "") == "accepted"
+                && ReadString(request, "playerId", "") == player
+                && ReadDictionaryList(request, "heroes").Any(h => ReadString(h, "heroId", "") == hero) ? request : null;
+        }
+
+        private static bool IsJealousyFollowUp(ReignDbConnection c, string timeline, string session, string player, string hero)
+        {
+            if (string.IsNullOrWhiteSpace(session)) return false;
+            var first = RelationshipsStore.SelectAcceptedSessionOpening(c, TestDict("session", session, "player", player, "hero", hero)).FirstOrDefault();
+            if (first == null) return false;
+            var opening = TryParseJsonObject(ReadString(first, "payload_json", "{}"));
+            if (!ReadBool(opening, "authoritativeApproachOpening", false) || DialogueService.ContinuityTimeline(opening) != timeline) return false;
+            var request = AcceptedAttentionRequest(c, timeline, ReadString(opening, "approachRequestId", ""), player, hero);
+            if (ReadString(request, "kind", "") != "shared" || !ReadStringList(request, "heard").Contains(hero)) return false;
+            // Older accepted invitations have no source binding. Require the server's saved opening kind for those.
+            string boundSource = ReadString(request, "openingSourceId", "");
+            return boundSource.Length > 0 ? boundSource == ReadString(first, "turn_id", "")
+                : ReadString(opening, "authoritativeApproachKind", "") == "shared";
+        }
+
         // Runs on the accepted-source transaction: observations and contact resets
         // can never outlive a rolled-back reply. Presence is captured on the game thread.
         internal static Dictionary<string, object> RecordAcceptedPlayerAttention(ReignDbConnection c, DialogueService.AcceptedConversationUnit unit,
@@ -58,15 +82,25 @@ namespace ReignServer
             string timeline = DialogueService.ContinuityTimeline(unit.Payload);
             int day = (int)Math.Floor(ReadDouble(unit.Payload, "worldDay", 0d));
             string exchange = ReadFirstString(unit.Payload, "sceneTurnId", "exchangeId", "turnId");
-            string source = ReadString(sourceRows.LastOrDefault(r => ReadString(r, "speaker_id", "") == unit.Hero), "turn_id", "");
+            var npcSource = sourceRows.LastOrDefault(r => ReadString(r, "speaker_id", "") == unit.Hero);
+            string source = ReadString(npcSource, "turn_id", "");
             if (source.Length == 0) throw new InvalidOperationException("Attention requires accepted NPC source evidence.");
             // Individual requests need no group sceneTurnId. Empty exchange keys
             // would exclude every later individual conversation after contact.
             exchange = FirstNonEmpty(exchange, unit.EventId, source);
             var scopes = ReadStringList(speaker, "scopes");
             options ??= SettingsService.ReadPlayerApproachOptions();
+            string requestId = ReadString(unit.Payload, "approachRequestId", "");
+            var request = AcceptedAttentionRequest(c, timeline, requestId, unit.Player, unit.Hero);
+            bool shared = ReadString(request, "kind", "") == "shared";
+            bool jealousyOpening = shared && unit.EventType == "dialogue_turn" && string.IsNullOrWhiteSpace(unit.PlayerText)
+                && ReadBool(unit.Payload, "authoritativeApproachOpening", false) && !ReadStringList(request, "heard").Contains(unit.Hero);
+            // Follow-ups may lack the request ID or carry a stale one. Trust the accepted opening
+            // of the actual source session. Skip insertion so an ordinary chat can still count today.
+            bool witness = options.TrackAttention && !jealousyOpening && !(unit.EventType == "dialogue_turn"
+                && IsJealousyFollowUp(c, timeline, ReadString(npcSource, "session_id", ""), unit.Player, unit.Hero));
             int observed = 0;
-            foreach (var observer in presence.Take(512).Where(p => options.TrackAttention && ReadBool(p, "alive", false)))
+            foreach (var observer in presence.Take(512).Where(p => witness && ReadBool(p, "alive", false)))
             {
                 string id = ReadString(observer, "heroId", "");
                 if (id.Length == 0 || id == unit.Hero || id == unit.Player || !ReadStringList(observer, "scopes").Intersect(scopes).Any()) continue;
@@ -79,17 +113,13 @@ namespace ReignServer
             PutApproachState(c, timeline, "contact:" + unit.Player + ":" + unit.Hero,
                 TestDict("sequence", sequence, "exchange", exchange, "day", day));
             PutApproachState(c, timeline, "cadence:" + unit.Player + ":" + unit.Hero, TestDict("day", day, "sharedDays", 0));
-            string requestId = ReadString(unit.Payload, "approachRequestId", "");
-            if (requestId.Length > 0)
+            if (request != null && (!shared || jealousyOpening))
             {
-                var request = ApproachState(c, timeline, "request:" + requestId);
-                if (ReadString(request, "status", "") == "accepted")
-                {
-                    var heard = ReadStringList(request, "heard");
-                    if (!heard.Contains(unit.Hero)) heard.Add(unit.Hero);
-                    request["heard"] = heard;
-                    PutApproachState(c, timeline, "request:" + requestId, request);
-                }
+                var heard = ReadStringList(request, "heard");
+                if (!heard.Contains(unit.Hero)) heard.Add(unit.Hero);
+                request["heard"] = heard;
+                if (jealousyOpening) request["openingSourceId"] = source;
+                PutApproachState(c, timeline, "request:" + requestId, request);
             }
             return TestDict("status", "committed", "observers", observed, "sourceId", source, "trackingDisabled", !options.TrackAttention);
         }
@@ -164,7 +194,8 @@ namespace ReignServer
                             PutApproachState(c, timeline, "cadence:" + player + ":" + hero, TestDict("day", day, "sharedDays", due ? 0 : shared));
                             if (!due) continue;
                         }
-                        int chance = kind == "shared" ? PlayerApproachPolicy.NeglectApproachChance(jealousy, patience, boldness, level, affinity)
+                        int chance = kind == "shared" ? PlayerApproachPolicy.NeglectApproachChance(jealousy, patience, boldness, level, affinity,
+                                ReadInt(rivals.FirstOrDefault(), "days", 0))
                             : PlayerApproachPolicy.KeepApproachChance(affinity, ReadDouble(p, "playerRenown", 0));
                         int roll = random.Next(1, 101);
                         var result = TestDict("heroId", hero, "chance", chance, "roll", roll, "day", day);
@@ -330,9 +361,12 @@ namespace ReignServer
                     if (ReadString(request, "kind", "") == "shared" && ReadDictionaryList(request, "heroes").Any(h =>
                     {
                         var lastContact = ReadDictionary(h, "lastContact");
+                        var primary = ReadDictionary(h, "primaryRival");
                         string player = ReadString(request, "playerId", ""), npc = ReadString(h, "heroId", "");
                         return !HasRecordedApproachContact(lastContact)
                             || CanonicalJson(ApproachState(c, timeline, "contact:" + player + ":" + npc)) != CanonicalJson(lastContact)
+                            || string.IsNullOrWhiteSpace(ReadString(primary, "heroId", ""))
+                            || ReadInt(primary, "days", 0) < PlayerApproachPolicy.MinimumPrimaryRivalDays
                             || ReadInt(h, "affinity", 0) < MinimumJealousyAffinity
                             || DirectionalApproachAffinity(c, npc, player).GetValueOrDefault() < MinimumJealousyAffinity;
                     })) choice = "cancel";

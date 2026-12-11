@@ -27,6 +27,19 @@ VALUES($timeline,$player,$observer,$target,$day,$name,$location,$exchange,$sourc
             return ReignDatabase.QuerySql(connection, "SELECT COALESCE(MAX(sequence_id),0) AS sequence FROM player_attention_events;", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> SelectAcceptedSessionOpening(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            // The current turn's acceptance receipt is written after attention. Only an earlier
+            // committed NPC source in this exact individual session can identify a follow-up.
+            return ReignDatabase.QuerySql(connection, @"SELECT t.turn_id,t.payload_json
+FROM conversation_turns t
+JOIN conversation_sessions s ON s.session_id=t.session_id
+JOIN conversation_accepted_units u ON u.unit_id=t.event_id
+WHERE t.session_id=$session AND s.player_id=$player AND s.npc_id=$hero
+  AND t.speaker_id=s.npc_id AND t.role='npc' AND t.status='active'
+ORDER BY t.turn_order LIMIT 1;", parameters);
+        }
+
         internal static void Begin2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, "BEGIN;", parameters, transaction);
