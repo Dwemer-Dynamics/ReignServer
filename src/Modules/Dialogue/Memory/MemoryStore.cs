@@ -1436,7 +1436,12 @@ namespace ReignServer
             // A stricter publication budget must not turn an existing local-only
             // compaction into a new provider request.
             if (ReadInt(localSelection, "selectedCharactersWithFraming", int.MaxValue) <= maxChars)
-                return DialogueService.MemoryCompactionOutcome(retained, "local_sources_exceed_serialized_budget");
+            {
+                var outcome = DialogueService.MemoryCompactionOutcome(retained, "local_sources_exceed_serialized_budget");
+                if (localSelection.TryGetValue("localBudget", out var budget))
+                    ReadDictionary(outcome, "compactionDiagnostic")["localBudget"] = budget;
+                return outcome;
+            }
             sourceCharacterLimit = Math.Max(10000, Math.Min(120000, sourceCharacterLimit));
             if (BuildBalancedSummarySource(sourceText, sourceCharacterLimit) != string.Join("\n---\n", sourceText))
                 return DialogueService.MemoryCompactionOutcome(retained, "source_input_exceeds_budget");

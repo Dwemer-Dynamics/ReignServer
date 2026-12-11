@@ -38,8 +38,8 @@ namespace ReignServer
                 && PlayerApproachPolicy.SharedDayInterval(0, 100) == 10
                 && PlayerApproachPolicy.NeglectRefusalPenalty(4, 100, 0) == 8
                 && PlayerApproachPolicy.NeglectRefusalPenalty(1, 0, 100) == 1
-                && PlayerApproachPolicy.NeglectApproachChance(100, 0, 100, 4, 100) == 80
-                && PlayerApproachPolicy.NeglectApproachChance(100, 0, 100, 0, 100) == 0, "Trait extremes, zero neglect and mechanical caps are enforced.");
+                && PlayerApproachPolicy.NeglectApproachChance(100, 0, 100, 4, 100, 5) == 40
+                && PlayerApproachPolicy.NeglectApproachChance(100, 0, 100, 0, 100, 3) == 0, "Trait extremes, zero neglect and mechanical caps are enforced.");
             Check("keep_and_patrol_percentages", PlayerApproachPolicy.KeepApproachChance(19, 0) == 0
                 && PlayerApproachPolicy.KeepApproachChance(19, 250) == 4
                 && PlayerApproachPolicy.KeepApproachChance(95, 9999) == 100
@@ -197,6 +197,7 @@ namespace ReignServer
                         "Accepted opening speech and the heard/contact receipt commit together with no empty player source.");
                     Check("individual_heard_opening_cannot_restart", !PrepareIndividualNpcOpening(campaign, "npc", CloneDictionary(individualOpening)),
                         "A heard invitation cannot reauthorize an empty NPC-first opening.");
+                    RunJealousyAttentionSelfTests(c, campaign, openingSession, people, Check);
                     RelationshipsSelfTestStore.DeletePlayerAttentionEvents(c);
                     foreach (string key in new[] { PlayerApproachOptions.AttentionKey, PlayerApproachOptions.MasterKey })
                     {
@@ -248,6 +249,7 @@ namespace ReignServer
                     var request = TestDict("requestId", "accepted_request", "playerId", "player", "kind", "shared", "status", "accepted", "heroes", new[] { TestDict("heroId", "observer", "name", "Observer", "severityLevel", 2) }, "heard", new List<string>());
                     PutApproachState(c, "attention_test", "request:accepted_request", request);
                     var alreadyHeard = Unit("observer", "approach", 14); alreadyHeard.Payload["approachRequestId"] = "accepted_request";
+                    alreadyHeard.EventType = "dialogue_turn"; alreadyHeard.Payload["authoritativeApproachOpening"] = true;
                     RecordAcceptedPlayerAttention(c, alreadyHeard, Sources("observer", "approach_source"));
                     Check("saved_brief_survives_contact_reset", ReadDictionaryList(ApproachState(c, "attention_test", "request:accepted_request"), "heroes")[0].ContainsKey("severityLevel")
                         && ReadStringList(ApproachState(c, "attention_test", "request:accepted_request"), "heard").Contains("observer"), "The frozen approach reason survives contact reset and remembers its accepted opening.");
@@ -370,16 +372,52 @@ namespace ReignServer
                     cadenceInput["worldDay"] = 8d; PlayerApproachEvaluateApi(cadenceInput);
                     Check("shared_days_pause_and_resume", sameDayCount == 1 && ReadInt(ApproachState(c, "cadence_test", "cadence:player:observer"), "sharedDays", 0) == 2,
                         "A notable at exactly +15 qualifies for cadence even with negative reverse affinity. Same-day checks count once and absent days add no credit.");
+                    void Witness(string hero, int day, string exchange)
+                    {
+                        var turn = Unit(hero, exchange, day);
+                        turn.Payload["timelineId"] = "cadence_test";
+                        turn.Payload["playerAttentionPresence"] = people.Concat(new[] {
+                            TestDict("heroId", "second", "alive", true, "scopes", new[] { "settlement:town" }) }).ToList();
+                        RecordAcceptedPlayerAttention(c, turn, Sources(hero, exchange + "_npc"), new PlayerApproachOptions());
+                    }
+                    int nextDay = 9;
+                    int NextDueChance()
+                    {
+                        for (int i = 0; i < 10; i++)
+                        {
+                            cadenceInput["worldDay"] = (double)nextDay++;
+                            var evaluation = PlayerApproachEvaluateApi(cadenceInput, new PlayerApproachOptions());
+                            var due = ReadDictionaryList(evaluation, "checks").SingleOrDefault();
+                            if (due == null) continue;
+                            int chance = ReadInt(due, "chance", -1);
+                            if (chance == 0 && ReadDictionaryList(evaluation, "requests").Count != 0) return -1;
+                            if (ReadInt(ApproachState(c, "cadence_test", "cadence:player:observer"), "sharedDays", -1) != 0
+                                || ReadDictionaryList(PlayerApproachEvaluateApi(cadenceInput, new PlayerApproachOptions()), "checks").Count != 0) return -1;
+                            return chance;
+                        }
+                        return -1;
+                    }
+                    Witness("npc", 2, "first_day"); Witness("npc", 2, "repeat"); Witness("npc", 5, "second_day");
+                    Witness("second", 5, "different_rival");
+                    int shortChance = NextDueChance();
+                    Witness("npc", nextDay, "third_day");
+                    Check("three_days_one_rival", shortChance == 0 && NextDueChance() > 0,
+                        "Pre-contact evidence, same-day repeats and another rival cannot supply the third day. Each due check consumes one interval.");
                     var savedContact = ApproachState(c, "cadence_test", "contact:player:observer");
-                    Dictionary<string, object> ResolvePendingJealousy(string id, string choice, int savedAffinity)
+                    Dictionary<string, object> ResolvePendingJealousy(string id, string choice, int savedAffinity, int primaryDays = 3)
                     {
                         PutApproachState(c, "cadence_test", "request:" + id, TestDict("requestId", id, "playerId", "player",
                             "kind", "shared", "status", "pending", "heroes", new[] { TestDict("heroId", "observer",
-                                "lastContact", savedContact, "affinity", savedAffinity, "penalty", 8) }));
+                                "lastContact", savedContact, "primaryRival", TestDict("heroId", "npc", "days", primaryDays),
+                                "affinity", savedAffinity, "penalty", 8) }));
                         return ReadDictionary(PlayerApproachDecisionApi(TestDict("campaignId", campaign, "timelineId", "cadence_test",
                             "playerId", "player", "requestId", id, "choice", choice)), "request");
                     }
                     var exactMinimum = ResolvePendingJealousy("exact_minimum", "accept", 15);
+                    var tooFewDays = ResolvePendingJealousy("old_two_day_request", "refuse", 15, 2);
+                    Check("legacy_short_jealousy_cancels", ReadString(tooFewDays, "status", "") == "cancelled"
+                        && ReadDictionaryList(tooFewDays, "receipts").Count == 0,
+                        "An unanswered legacy two-day request cancels without a refusal penalty.");
                     var oldLowAffinity = ResolvePendingJealousy("old_low_affinity", "refuse", 14);
                     SetObserverAffinity(14, 100);
                     var cooledOff = ResolvePendingJealousy("cooled_off", "accept", 15);
@@ -389,7 +427,8 @@ namespace ReignServer
                         "Exact +15 can be accepted. A pending invitation that had or now has too little affinity cancels without an effect.");
                     SetObserverAffinity(15, -100);
                     var stale = TestDict("requestId", "stale", "playerId", "player", "kind", "shared", "status", "pending",
-                        "heroes", new[] { TestDict("heroId", "observer", "lastContact", TestDict("exchange", "older_contact"), "affinity", 15, "penalty", 8) });
+                        "heroes", new[] { TestDict("heroId", "observer", "lastContact", TestDict("exchange", "older_contact"),
+                            "primaryRival", TestDict("heroId", "npc", "days", 3), "affinity", 15, "penalty", 8) });
                     PutApproachState(c, "attention_test", "request:stale", stale);
                     var staleDecision = CloneDictionary(decline); staleDecision["requestId"] = "stale";
                     Check("contact_resolves_queued_neglect", ReadString(ReadDictionary(PlayerApproachDecisionApi(staleDecision), "request"), "status", "") == "cancelled",
@@ -437,6 +476,63 @@ namespace ReignServer
                 PersistenceService.TryDeleteDirectory(CampaignFileService.CampaignDirectory(campaign));
             }
             return results;
+        }
+
+        private static void RunJealousyAttentionSelfTests(ReignDbConnection c, string campaign, string session,
+            Dictionary<string, object>[] people, Action<string, bool, string> check)
+        {
+            const string timeline = "individual_opening_test", id = "individual_invitation";
+            var options = new PlayerApproachOptions();
+            List<string> Observations() => RelationshipsStore.SelectPlayerAttentionEvents3(c,
+                TestDict("timeline", timeline, "player", "player", "hero", "observer")).Select(r => ReadString(r, "source_id", "")).ToList();
+            void Speak(string source, string actualSession, int day, string requestId = "", bool opening = false, string kind = "")
+            {
+                var payload = TestDict("timelineId", timeline, "channel", "in_person", "playerHeroStringId", "player",
+                    "playerAttentionPresence", people, "worldDay", (double)day, "sceneTurnId", source);
+                if (requestId.Length > 0) payload["approachRequestId"] = requestId;
+                if (kind.Length > 0) payload["authoritativeApproachKind"] = kind;
+                if (opening) payload["authoritativeApproachOpening"] = true;
+                var turn = new DialogueService.AcceptedConversationUnit { Campaign = campaign, Hero = "npc", HeroName = "Mira",
+                    Player = "player", EventType = "dialogue_turn", PlayerText = opening ? "" : "Go on.", Reply = "Of course.", Payload = payload };
+                RecordAcceptedPlayerAttention(c, turn, new() { TestDict("speaker_id", "npc", "turn_id", source, "session_id", actualSession) }, options);
+            }
+
+            var saved = ApproachState(c, timeline, "request:" + id);
+            check("jealousy_opening_resets_without_witnesses", Observations().Count == 0
+                && ReadString(saved, "openingSourceId", "") == "individual_opening_accepted_npc"
+                && ReadInt(ApproachState(c, timeline, "contact:player:npc"), "day", -1) == 8,
+                "The actual NPC-first turn binds its accepted source and resets contact without making a rival day.");
+            PutApproachState(c, timeline, "cadence:player:npc", TestDict("day", 8, "sharedDays", 2));
+            for (int i = 1; i <= 8; i++)
+                Speak("follow_" + i, session, i < 5 ? 8 : 9, i == 6 ? "" : i == 7 ? "expired" : id,
+                    kind: i == 6 ? "" : i == 7 ? "keep" : "shared");
+            check("jealousy_whole_session", Observations().Count == 0
+                && ReadString(ApproachState(c, timeline, "contact:player:npc"), "exchange", "") == "follow_8"
+                && ReadInt(ApproachState(c, timeline, "cadence:player:npc"), "sharedDays", -1) == 0,
+                "All eight follow-ups, even across days or with absent or stale metadata, preserve successful contact without reciprocal neglect.");
+
+            var legacy = CloneDictionary(saved); legacy.Remove("openingSourceId");
+            PutApproachState(c, timeline, "request:" + id, legacy);
+            Speak("legacy_follow", session, 9);
+            PutApproachState(c, timeline, "request:" + id, saved);
+            Speak("ordinary", "new_session", 9, id, kind: "shared");
+            Speak("ordinary_repeat", "new_session", 9);
+            Speak("later_follow", session, 9);
+            check("jealousy_same_day_ordinary", Observations().SequenceEqual(new[] { "ordinary" }),
+                "The saved legacy opening still identifies its session. An ordinary same-day conversation counts once even with a stale invitation ID.");
+
+            foreach (string field in new[] { "status", "playerId", "heroes", "kind", "missing" })
+            {
+                var other = CloneDictionary(legacy); other["requestId"] = field; other["heard"] = new List<string>();
+                if (field == "status") other["status"] = "pending";
+                if (field == "playerId") other["playerId"] = "someone_else";
+                if (field == "heroes") other["heroes"] = new[] { TestDict("heroId", "someone_else") };
+                if (field == "kind") other["kind"] = "keep";
+                if (field != "missing") PutApproachState(c, timeline, "request:" + field, other);
+                Speak("ordinary_" + field, "session_" + field, 10 + Observations().Count, field, true, "shared");
+                check("jealousy_authority_" + field, Observations().Contains("ordinary_" + field),
+                    "A caller's shared flag cannot suppress ordinary attention without the exact accepted invitation and participants.");
+            }
         }
 
         private static void RunPatrolApproachSelfTests(ReignDbConnection c, string campaign, Action<string, bool, string> check)

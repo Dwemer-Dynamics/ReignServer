@@ -50,6 +50,7 @@ namespace ReignServer
             Check("leave_introduces_the_saved_purpose_without_changing_terms",
                 ResolveNpcLifeInvitationOpening(state, leaveSource, hero, initialOff)?.Reference.Contains(leave.Purpose) == true
                 && !leave.DepartureDay.HasValue && !leave.ReturnDay.HasValue);
+            state.Leaves.Remove(leave);
 
             using var c = ReignDatabase.OpenCampaignConnection(campaign);
             string generation = NpcLivesGeneration(c);
@@ -90,10 +91,78 @@ namespace ReignServer
                 Check("saved_receipt_and_clock_keep_both_reopen_routes_silent", ReadString(replay, "status", "") == "resume"
                     && ReadString(ordinaryResume, "status", "") == "resume" && Volatile.Read(ref calls) == 1
                     && Json.Deserialize<NpcLivesState>(Json.Serialize(settled)).OperationReceipts.ContainsKey(invitation.ReceiptKey));
+
+                var poll = DeepCloneProfileDictionary(source);
+                poll["generation"] = generation; poll["operationId"] = intro.OpeningOperationId;
+                var finalPoll = NpcLivesOpenApi("opening", poll, initialOff);
+                poll["operationId"] = "unrelated_operation";
+                Check("committed_intro_remains_pollable_only_by_its_operation_with_greetings_off",
+                    ReadString(finalPoll, "status", "") == "opened"
+                    && ReadString(NpcLivesOpenApi("opening", poll, initialOff), "status", "") == "superseded");
+
+                // A private answer does not accept the action. The next session
+                // still carries the offer identity even after the greeting interval.
+                var discussion = DeepCloneProfileDictionary(source);
+                discussion["worldDay"] = 20.5d; discussion["conversationMode"] = "in_person";
+                RecordAcceptedNpcLives(c, new DialogueService.AcceptedConversationUnit {
+                    Campaign = campaign, Hero = hero, Player = "player", Payload = discussion,
+                    Reply = "That settles the last line.", Parsed = TestDict()
+                }, new List<Dictionary<string, object>> {
+                    TestDict("turn_id", "verse_answer", "role", "player", "speaker_id", "player", "text", "End it on the journey home."),
+                    TestDict("turn_id", "verse_reply", "role", "npc", "speaker_id", hero, "text", "That settles the last line.")
+                });
+                const string laterSession = "invitation_return_session";
+                CharactersSelfTestStore.InsertConversationSessions(c, TestDict("session", laterSession, "campaign", campaign,
+                    "hero", hero, "audience", Json.Serialize(new[] { "player", hero }), "payload", Json.Serialize(TestDict("timelineId", timeline))));
+                var later = DeepCloneProfileDictionary(source);
+                later["worldDay"] = 24d; later["conversationSessionId"] = laterSession;
+                Check("delivered_offer_resumes_after_cooldown_when_greetings_off",
+                    ReadString(NpcLivesOpenApi("open", DeepCloneProfileDictionary(later), initialOff), "status", "") == "resume"
+                    && Volatile.Read(ref calls) == 1);
+
+                release.Reset();
+                Dictionary<string, object> greeting = null;
+                NpcOpeningTestProvider = (request, _) => {
+                    greeting = request;
+                    Interlocked.Increment(ref calls);
+                    if (!release.Wait(TimeSpan.FromSeconds(10))) return TestDict("ok", false);
+                    return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", "Good morning.", "activity", "packing")));
+                };
+                var next = NpcLivesOpenApi("open", DeepCloneProfileDictionary(later), options);
+                bool started = SpinWait.SpinUntil(() => Volatile.Read(ref calls) == 2, 2000);
+                var retry = NpcLivesOpenApi("open", DeepCloneProfileDictionary(later), options);
+                later["operationId"] = ReadString(next, "operationId", ""); later["generation"] = generation;
+                var pendingPoll = NpcLivesOpenApi("opening", DeepCloneProfileDictionary(later), options);
+                var waiting = ReadNpcLives(c, campaign, timeline);
+                Check("delayed_approach_reuses_ordinary_job_despite_attached_offer", started
+                    && ReadString(next, "status", "") == "pending" && ReadString(pendingPoll, "status", "") == "pending"
+                    && ReadString(next, "operationId", "") == ReadString(retry, "operationId", "")
+                    && ReadString(next, "operationId", "") == ReadString(pendingPoll, "operationId", "")
+                    && waiting.Encounters.Single().LastAcceptedDay == 20.5d && Volatile.Read(ref calls) == 2);
+                string arrival = greeting == null ? "" : NpcApproachInstructions(greeting)
+                    + NpcLivesPromptBody(waiting, hero, "player", greeting, options);
+                Check("return_omits_intro_and_activity_but_explicit_review_keeps_terms",
+                    greeting != null && arrival.Contains(NpcLifeArrivalCue) && !arrival.Contains("NPC-INITIATED PERSONAL INVITATION")
+                    && !arrival.Contains("Describe your request in speech")
+                    && !arrival.Contains(story.Definition.Phases[0].Prompt) && !arrival.Contains("PENDING PERSONAL INVITATION")
+                    && !greeting.ContainsKey("npcStoryId") && !greeting.ContainsKey("npcLifeInvitationEntry")
+                    && NpcLivesPromptBody(waiting, hero, "player", discussion, options).Contains(story.Definition.Phases[0].Prompt));
+                release.Set();
+                bool published = SpinWait.SpinUntil(() => !ReadNpcLives(c, campaign, timeline).Encounters.Single().OpeningPending, 10000);
+                var saved = ReadNpcLives(c, campaign, timeline);
+                Check("ordinary_greeting_preserves_intro_source_and_pending_consent", published
+                    && saved.Encounters.Single().OpeningText == "Good morning."
+                    && saved.OperationReceipts.TryGetValue(invitation.ReceiptKey, out var original) && original == intro.OpeningOperationId
+                    && saved.Encounters.Single().AcceptedTurns.Contains("verse_reply")
+                    && CharactersSelfTestStore.SelectConversationTurns(c, TestDict("session", laterSession)).Count == 1
+                    && Json.Serialize(saved.Stories.Single()) == Json.Serialize(settled.Stories.Single()) && saved.Effects.Count == 0);
+                saved.Stories.Single().Revision++;
+                later["npcLivesRevision"] = saved.Stories.Single().Revision;
+                Check("next_story_revision_can_still_introduce", ResolveNpcLifeInvitationOpening(saved, later, hero, initialOff) != null);
             }
             finally { release.Set(); NpcOpeningTestProvider = oldProvider; }
 
-            foreach (string mutation in new[] { "revision", "declined", "disabled", "missing_draft" })
+            foreach (string mutation in new[] { "revision", "declined", "disabled", "missing_draft", "already_delivered" })
             {
                 var copy = Json.Deserialize<NpcLivesState>(Json.Serialize(state));
                 var pending = copy.Encounters.Single();
@@ -108,10 +177,12 @@ namespace ReignServer
                 var draft = SealNpcApproachDraft(payload, TestDict("reply", "Would you like to hear my verse?", "activity", "considering a verse"));
                 if (mutation == "revision") copy.Stories[0].Revision++;
                 if (mutation == "declined") copy.Stories[0].Status = "declined";
+                if (mutation == "already_delivered") copy.OperationReceipts[invitation.ReceiptKey] = "earlier_intro";
                 var currentOptions = mutation == "disabled" ? new NpcLivesOptions(k => k != "npcLivesStoriesEnabled", _ => null) : options;
                 CompleteNpcOpening(c, copy, pending, TestDict(), mutation == "missing_draft" ? TestDict() : draft, generation, currentOptions);
                 Check("obsolete_or_failed_intro_cannot_publish_" + mutation, !pending.OpeningPending && pending.LastAcceptedDay == 20
-                    && !copy.OperationReceipts.ContainsKey(invitation.ReceiptKey)
+                    && (mutation == "already_delivered" ? copy.OperationReceipts[invitation.ReceiptKey] == "earlier_intro"
+                        : !copy.OperationReceipts.ContainsKey(invitation.ReceiptKey))
                     && CharactersSelfTestStore.SelectConversationTurns(c, TestDict("session", session)).Count == 1);
             }
             return results;

@@ -15,6 +15,9 @@ namespace ReignServer
             RelationshipsSchema.CreateCorrespondenceDeliveryJobs(connection);
         }
 
+        private static bool IsScopedEventLetter(string source) =>
+            source == Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource || IsDeterministicMarriageLetter(source);
+
         private static bool IsDeterministicMarriageLetter(string source) => source == "reign_marriage_offer"
             || source == "reign_marriage_answer" || source == "reign_marriage_meeting";
 
@@ -78,7 +81,7 @@ namespace ReignServer
         {
             string id = ReadString(letter, "letter_id", "");
             bool toPlayer = ReadString(letter, "recipient_id", "") == player;
-            bool immediatelyComplete = toPlayer || IsDeterministicMarriageLetter(ReadString(letter, "source", ""));
+            bool immediatelyComplete = toPlayer || IsScopedEventLetter(ReadString(letter, "source", ""));
             string status = toPlayer ? "delivered" : "read";
             RelationshipsStore.UpdateLetters(connection, TestDict("id", id, "status", status, "day", day, "read", toPlayer ? 0d : day, "timeline", timeline, "ts", now), transaction);
             letter["status"] = status; letter["delivered_day"] = day;
