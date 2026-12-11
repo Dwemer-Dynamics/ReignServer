@@ -7,12 +7,12 @@
 
 <p align="center"><b>AI Kingdom Framework for Mount &amp; Blade II: Bannerlord.</b><br>Server and Control Center</p>
 
-## Looking for Reign?
+## Looking for REIGN?
 
-**Go to the [Reign repository](https://github.com/Dwemer-Dynamics/Reign).** It has the mod download and the full setup steps.
+**Go to the [REIGN repository](https://github.com/Dwemer-Dynamics/Reign).** It has the mod download and the full setup steps.
 
 <p align="center">
-  <a href="https://github.com/Dwemer-Dynamics/Reign"><img src="https://img.shields.io/badge/Get%20Reign-Bannerlord%20mod-d98f40?style=for-the-badge" alt="Get Reign"></a>
+  <a href="https://github.com/Dwemer-Dynamics/Reign"><img src="https://img.shields.io/badge/Get%20REIGN-Bannerlord%20mod-d98f40?style=for-the-badge" alt="Get REIGN"></a>
 </p>
 
 You don't need to download this repository. DwemerDistro installs, updates and runs ReignServer for you.
