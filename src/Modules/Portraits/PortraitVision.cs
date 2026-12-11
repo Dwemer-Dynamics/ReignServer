@@ -245,7 +245,7 @@ namespace ReignServer
         {
             ValidateCodexPng(source);
             string key = SettingsService.ProviderSecret(settings, "nanoGptApiKey", NanoPortraitVisionChatUrl);
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException(SettingsService.ProviderKeyUnavailable(settings, "nanoGptApiKey", key) ? SettingsService.GlobalKeyUnavailableError : "Save your NanoGPT text API key in API Settings before using NanoGPT portrait vision.");
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException(SettingsService.ProviderKeyUnavailable(settings, "nanoGptApiKey", key) ? SettingsService.GlobalKeyUnavailableError : "No NanoGPT key. Add one in DwemerDistro Global API Keys before using NanoGPT portrait vision.");
             string model = ReadString(settings, "portraitVisionNanoGptModel", DefaultNanoPortraitVisionModel);
             var selected = (catalog ?? GetNanoPortraitVisionModels)().FirstOrDefault(x => ReadString(x, "id", "") == model);
             if (selected == null || !ReadBool(ReadDictionary(selected, "capabilities"), "vision", false))

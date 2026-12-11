@@ -10,7 +10,8 @@ namespace ReignServer
         {
             var rows = new List<Dictionary<string, object>>();
             Action<string, bool> check = (id, passed) => AddSharedPortraitSelfTest(rows, "openrouter_image_" + id, passed, id);
-            var settings = new Dictionary<string, object> { ["openRouterApiKey"] = "fixture-router", ["apiKey"] = "fixture-other" };
+            var settings = new Dictionary<string, object>();
+            using var keys = SettingsService.FixtureGlobalKeysForTests(settings, ("openRouterApiKey", "fixture-router"));
             SettingsService.NormalizePortraitImageSettings(settings);
             byte[] source = { 1, 2, 3 }, generated = { 4, 5, 6 };
             foreach (string prefix in ImageProfilePrefixes)
@@ -42,7 +43,7 @@ namespace ReignServer
                 "{\"error\":{\"message\":\"refused\"},\"input_references\":[{\"image_url\":{\"url\":\"data:image/png;base64,AQID\"}}]}" })
                 check("reject_empty_or_echo_" + rows.Count, !GenerateOpenRouterImage(settings, p, "test", source, "768x1024", (a,b,c,d) => response).Ok);
             check("timeout", !GenerateOpenRouterImage(settings, p, "test", source, "768x1024", (a,b,c,d) => { throw new TimeoutException("fixture"); }).Ok);
-            settings["openRouterApiKey"] = "";
+            settings.Remove("globalKeyBindings");
             int calls = 0;
             check("missing_key_never_falls_back", !GenerateOpenRouterImage(settings, p, "test", source, "768x1024", (a,b,c,d) => { calls++; return "{}"; }).Ok && calls == 0);
             bool rejected = false;

@@ -835,7 +835,7 @@ namespace ReignServer
             {
                 model = ReadString(settings, "portraitOpenRouterImageModel", DefaultOpenRouterImageModel);
                 error = !SettingsService.ProviderKeyConfigured(settings, "openRouterApiKey")
-                    ? "Save your OpenRouter key in API Settings." : "";
+                    ? "Add an OpenRouter key in DwemerDistro Global API Keys." : "";
                 return string.IsNullOrWhiteSpace(error);
             }
             if (provider == LocalModelImageProviderId)
@@ -852,7 +852,7 @@ namespace ReignServer
             error = !atlas && !IsNanoGptImageCredentialDestination(NanoGptImageRequestUrl(settings, model))
                 ? NanoGptImageDestinationError
                 : !SettingsService.ProviderKeyConfigured(settings, atlas ? "portraitAtlasApiKey" : "portraitNanoGptApiKey")
-                    ? "No " + provider + " image API key is configured in AI Image Generation."
+                    ? "No " + provider + " key in DwemerDistro Global API Keys."
                     : "";
             return string.IsNullOrWhiteSpace(error);
         }

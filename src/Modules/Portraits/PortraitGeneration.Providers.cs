@@ -28,7 +28,7 @@ namespace ReignServer
             string apiKey = SettingsService.ProviderSecret(settings, "portraitNanoGptApiKey", url);
             if (string.IsNullOrWhiteSpace(apiKey))
             {
-                return PortraitImageCallResult.Fail("NanoGPT", model, SettingsService.ProviderKeyUnavailable(settings, "portraitNanoGptApiKey", apiKey) ? SettingsService.GlobalKeyUnavailableError : "No NanoGPT image API key is set in the server AI Image Generation tab.");
+                return PortraitImageCallResult.Fail("NanoGPT", model, SettingsService.ProviderKeyUnavailable(settings, "portraitNanoGptApiKey", apiKey) ? SettingsService.GlobalKeyUnavailableError : "No NanoGPT key. Add one in DwemerDistro Global API Keys.");
             }
 
             if (UsesGeminiChatImageAdapter(model))
@@ -152,7 +152,7 @@ namespace ReignServer
             string model = imageProfile.AtlasModel;
             if (string.IsNullOrWhiteSpace(apiKey))
             {
-                return PortraitImageCallResult.Fail("AtlasCloud", model, SettingsService.ProviderKeyUnavailable(settings, "portraitAtlasApiKey", apiKey) ? SettingsService.GlobalKeyUnavailableError : "No AtlasCloud API key is set in the server AI Image Generation tab.");
+                return PortraitImageCallResult.Fail("AtlasCloud", model, SettingsService.ProviderKeyUnavailable(settings, "portraitAtlasApiKey", apiKey) ? SettingsService.GlobalKeyUnavailableError : "No AtlasCloud key. Add one in DwemerDistro Global API Keys.");
             }
 
             Stopwatch total = Stopwatch.StartNew();

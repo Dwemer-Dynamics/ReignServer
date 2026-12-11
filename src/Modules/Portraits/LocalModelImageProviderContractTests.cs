@@ -180,17 +180,15 @@ namespace ReignServer
                 ["portraitProvider"] = "NanoGPT", ["portraitNanoGptImageModel"] = "gpt-image-1.5",
                 ["portraitNanoGptImageGenerationsUrl"] = "http://127.0.0.1:18501/v1/images/generations" };
             SettingsService.NormalizePortraitImageSettings(foreign);
+            using var foreignKeys = SettingsService.FixtureGlobalKeysForTests(foreign, ("portraitNanoGptApiKey", "fixture-only-nanogpt-key"));
             Check("credential_destination_wall",
                 ReadString(foreign, "portraitProvider", "") == "NanoGPT"
-                && !SettingsService.LocalKeyDestinationAllowed(foreign, "portraitNanoGptApiKey",
-                    new[] { NanoGptImageRequestUrl(foreign, "gpt-image-1.5") })
-                && !SettingsService.LocalKeyDestinationAllowed(foreign, "portraitNanoGptApiKey",
-                    new[] { "https://example.invalid/v1/images/generations" })
+                && SettingsService.ProviderSecret(foreign, "portraitNanoGptApiKey", NanoGptImageRequestUrl(foreign, "gpt-image-1.5")) == ""
+                && SettingsService.ProviderSecret(foreign, "portraitNanoGptApiKey", "https://example.invalid/v1/images/generations") == ""
                 && !IsNanoGptImageCredentialDestination("http://nano-gpt.com/api/v1/images/generations")
                 && !IsNanoGptImageCredentialDestination("https://nano-gpt.com.attacker.invalid/v1/images/generations")
                 && !IsNanoGptImageCredentialDestination("https://nano-gpt.com@example.invalid/v1/images/generations")
-                && SettingsService.LocalKeyDestinationAllowed(foreign, "portraitNanoGptApiKey",
-                    new[] { NanoGptImageGenerationsUrl, NanoGptChatCompletionsUrl }),
+                && SettingsService.ProviderSecret(foreign, "portraitNanoGptApiKey", NanoGptImageGenerationsUrl, NanoGptChatCompletionsUrl) == "fixture-only-nanogpt-key",
                 "A custom or local destination cannot resolve or receive the NanoGPT image credential.");
             return rows;
         }
