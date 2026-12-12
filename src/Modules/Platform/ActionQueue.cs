@@ -427,6 +427,8 @@ namespace ReignServer
 
         internal static Dictionary<string, object> ReportAction(Dictionary<string, object> payload)
         {
+            if (payload?.ContainsKey("invalidatedTreatyHearings") == true)
+                return ReconcileInvalidatedTreatyHearings(payload);
             return ReportAction(payload, null, null);
         }
 

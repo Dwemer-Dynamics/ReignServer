@@ -411,7 +411,7 @@ namespace ReignServer
         internal static string BuildProtectedConversationContinuity(string campaignId, string heroId,
             Dictionary<string, object> payload, Dictionary<string, object> state, string suppliedContext = "",
             List<Dictionary<string, object>> priorLines = null, Func<string> projectTranscript = null,
-            bool structuredMessages = false)
+            bool structuredMessages = false, string nobleInquiry = "")
         {
             state = WithoutRecallAbsenceState(state, campaignId, heroId, payload);
             var text = new StringBuilder(ConversationContinuityContract).AppendLine(ConversationSourceContract).AppendLine(ConversationQuestionContract).AppendLine(CharacterCommitmentContract);
@@ -433,7 +433,15 @@ namespace ReignServer
             }
             if (agency != null)
             {
-                text.AppendLine().Append(ConversationAgencyPrompt(agency));
+                // The action validator's ID set also contains remote parties and
+                // current settlements. Keep that authority off the inquiry prompt.
+                var writerAgency = agency;
+                if (nobleInquiry.Length > 0)
+                {
+                    writerAgency = new Dictionary<string, object>(agency);
+                    writerAgency.Remove("objectIds");
+                }
+                text.AppendLine().Append(ConversationAgencyPrompt(writerAgency));
                 sourceIds.AddRange(ReadDictionaryList(agency, "records").Select(r => ReadString(r, "id", "")));
             }
             if (!official && !string.IsNullOrWhiteSpace(campaignId) && !string.IsNullOrWhiteSpace(heroId))
@@ -457,7 +465,8 @@ namespace ReignServer
                     text.AppendLine().Append(BuildQuestionContinuityPrompt(activityConnection, payload, heroId, peer, sourceIds));
                     text.AppendLine().Append(BuildSharedActivityContinuity(activityConnection, timeline, peer, heroId, payload, state, sourceIds));
                 }
-                text.AppendLine().Append(BuildPersonalGossipPrompt(campaignId, heroId, payload, sourceIds, structuredMessages));
+                text.AppendLine().Append(BuildPersonalGossipPrompt(campaignId, heroId, payload, sourceIds, structuredMessages,
+                    omitLocalContacts: nobleInquiry.Length > 0));
                 bool precision = ReadString(ReadDictionary(payload, "memoryPrecisionEvidence"), "mode", "") == "precision";
                 if (!precision)
                 using (var connection = ReignDatabase.OpenCampaignConnection(campaignId))
@@ -542,7 +551,8 @@ namespace ReignServer
                 .Append("; player party=").Append(ReadString(payload, "playerPartyId", "unknown"))
                 .Append("; world day=").Append(ReadDouble(payload, "worldDay", 0d).ToString("0.#####", CultureInfo.InvariantCulture))
                 .Append("; location=").AppendLine(ReadFirstString(payload, "locationId", "settlementId"));
-            text.Append(BuildLocalPresenceContinuityPrompt(payload));
+            text.Append(BuildLocalPresenceContinuityPrompt(payload, nobleInquiry.Length > 0));
+            if (nobleInquiry.Length > 0) text.AppendLine(nobleInquiry);
             text.AppendLine().Append(BuildCurrentConversationGrounding(payload, heroId, structuredMessages));
             string protectedText = OmitExactSuppliedContinuityRecords(text.ToString(), suppliedContext);
             var requiredContent = CapturedRequiredPromptEvidence(payload);
@@ -689,7 +699,7 @@ namespace ReignServer
             return presence;
         }
 
-        private static string BuildLocalPresenceContinuityPrompt(Dictionary<string, object> payload)
+        private static string BuildLocalPresenceContinuityPrompt(Dictionary<string, object> payload, bool inquiring = false)
         {
             var presence = CurrentContinuityPresence(payload);
             if (presence == null) return "Local presence snapshot unavailable. Do not assert unlisted people's attendance or absence.\n";
@@ -700,6 +710,8 @@ namespace ReignServer
                 .AppendLine(". This is present scope only; it does not establish prior-night attendance. The roster is partial: an omitted name is unknown, never proof of absence. Prisoners may be in town without being accessible.");
             foreach (var person in ReadDictionaryList(presence, "people"))
             {
+                if (inquiring && !ReadBool(person, "conversationWitness", false)
+                    && ReadString(person, "roomPresence", "") != "present") continue;
                 // Remote engine locations are intentionally excluded. The model may
                 // avoid a false local claim without acquiring omniscient whereabouts.
                 text.Append("- ").Append(ReadString(person, "name", "unknown")).Append(" [")

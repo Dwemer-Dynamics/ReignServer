@@ -1030,6 +1030,16 @@ AND $audience::jsonb @> t.participants_json::jsonb;", parameters);
             ReignDatabase.ExecuteSql(connection, "UPDATE relationship_pair_chemistry SET " + column + "=$value WHERE pair_key=$pair;", parameters, transaction);
         }
 
+        // One bounded census replaces a separate accepted-unit scan for
+        // every living hero while the native clock is unchanged.
+        internal static List<Dictionary<string, object>> PoliticalReflectionReceipts(ReignDbConnection connection, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT DISTINCT reflection->>'heroId' AS hero_id, reflection->>'receiptId' AS receipt_id
+FROM (SELECT receipt_json::jsonb->'politicalReflection' AS reflection FROM conversation_accepted_units) receipts
+WHERE reflection->>'timelineId'=$timeline AND (reflection->>'worldDay')::double precision<=$day
+LIMIT 513;", parameters);
+        }
+
         internal static List<Dictionary<string, object>> SelectConversationAcceptedUnits(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT receipt_json FROM conversation_accepted_units

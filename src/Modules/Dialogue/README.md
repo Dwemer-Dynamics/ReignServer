@@ -51,6 +51,30 @@ the `Data/` stores sit beside them):
 
 Self-test files sit beside the code they test, and split partial files (`Name.*.cs`) stay in the same folder as `Name.cs`.
 
+## Noble whereabouts
+
+In individual, Party Chat and social-event dialogue, ask a noble “Where was Lady Lena last seen?”
+or “Do you know where Lena of Clan Hawk went?” A short follow-up such as “When was that?”
+uses the last accepted subject in that conversation for that speaker, with a second check against
+the transcript they can hear. Namesakes require clarification. The model receives one lead in
+the protected live turn, for example “Word reached me that Lena rode into Marunath about two
+days ago. I’d ask at the gates, though she may have moved on.” A missing report gives no basis
+for guessing. Someone plainly in the room takes precedence.
+
+Only actual town and castle arrivals of available adult lords count. The campaign behavior keeps
+the three latest distinct arrivals per noble in an optional native string list. Old saves start
+empty. The nearest settlement, a party’s orders, a fief and the player's encyclopedia are never
+used as evidence. Capture, death and changes of allegiance invalidate earlier leads. Both nobles
+must still belong to the same real kingdom. A prisoner or hostile audience cannot obtain a lead.
+
+* Clanmates have an 85% chance per arrival after six campaign hours. Other nobles in the kingdom
+  have a 55% chance after twelve hours, allowing news to travel more slowly outside the household.
+* A stable hash of campaign, listener, traveler, settlement and entry minute decides receipt.
+  A missed or pending report leaves an older heard one usable. A newer heard report replaces it.
+* The speaker gives an approximate age, cautions that news is old from day three, and stops
+  offering it at seven days. No additional model request, background polling or server migration
+  is needed. Save/load preserves the reports. Conversation focus is session-only.
+
 ## Routes
 
 `/memory/conversation/start|finish|recover`, `/memory/conversation_finished`, `GET /memory/background/status`,

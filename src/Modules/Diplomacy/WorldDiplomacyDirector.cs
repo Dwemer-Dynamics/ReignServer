@@ -103,6 +103,7 @@ namespace ReignServer
                 WriteDirectorState(campaignId, state);
             }
             payload["recentDiplomaticEvents"] = ReadDiplomaticEventQueue(campaignId)
+                .Where(IsPublicDirectorAnnouncement)
                 .OrderByDescending(x => ReadDouble(x, "worldDay", 0d))
                 .Take(30)
                 .Select(x => (object)PublicDirectorEventMemory(x))
@@ -371,7 +372,13 @@ namespace ReignServer
                 || string.Equals(ReadString(target, "kingdomId", ""), playerKingdomId, StringComparison.OrdinalIgnoreCase);
             bool accepted = DirectorUnilateralCommands.Contains(command);
             string targetReason = string.Empty;
+            string targetStatement = string.Empty;
+            string initiatorStatement = string.Empty;
             Dictionary<string, object> finalCandidate = candidate;
+            Dictionary<string, object> executionCandidate = candidate;
+            Dictionary<string, object> executingRuler = ruler;
+            string initiatorAnswerReason = string.Empty;
+            string counterofferFailure = string.Empty;
             string negotiationOutcome = accepted ? "unilateral" : "refused";
 
 #if REIGN_EXCLUDE_COURT
@@ -426,6 +433,7 @@ namespace ReignServer
                     AddAllianceAcceptanceAudit(candidate, acceptanceAudit);
                     answerKind = accepted ? "accept" : "refuse";
                     negotiationOutcome = accepted ? "accepted" : "deterministic_willingness_failed";
+                    targetStatement = SelectDiplomaticOutcomeReason(answer, reportedAnswerKind, accepted, "", "");
                     targetReason = SelectDiplomaticOutcomeReason(answer, reportedAnswerKind,
                         accepted,
                         ReadString(target, "leaderName", "The responding ruler") + " accepted after weighing the relationship, strategy, and executable terms.",
@@ -436,19 +444,23 @@ namespace ReignServer
                 if (answerKind == "counter")
                 {
                     finalCandidate = ApplyCounteroffer(candidate, answer);
-                    errors = ValidateDirectorCandidate(finalCandidate, payload, playerKingdomId, mode, fixedTargetId);
+                    targetReason = ReadString(finalCandidate, "counterPublicReason", "");
+                    targetStatement = RequirePublicReason(answer, "");
+                    errors = ValidateDirectorCounteroffer(finalCandidate, ruler, target,
+                        payload, playerKingdomId, mode, fixedTargetId, out executionCandidate);
+                    if (!ReferenceEquals(executionCandidate, finalCandidate))
+                        executingRuler = target;
                     if (errors.Count > 0)
                     {
                         accepted = false;
                         negotiationOutcome = "counteroffer_invalid";
-                        targetReason = InvalidCounterofferPublicReason(
-                            finalCandidate, errors);
+                        counterofferFailure = InvalidCounterofferPublicReason(finalCandidate, errors);
                     }
                     else
                     {
                         Dictionary<string, object> finalResponse =
                             AskRulerToRespond(campaignId, payload, target,
-                                ruler, finalCandidate, mode, true,
+                                ruler, executionCandidate, mode, true,
                                 deferOnProviderQueueTimeout: true);
                         if (!ReadBool(finalResponse, "ok", false))
                         {
@@ -468,7 +480,9 @@ namespace ReignServer
                             acceptanceAudit);
                         negotiationOutcome = accepted
                             ? "counteroffer_accepted" : "counteroffer_refused";
-                        finalCandidate["publicReason"] =
+                        initiatorStatement = SelectDiplomaticOutcomeReason(finalAnswer,
+                            reportedFinalAnswerKind, accepted, "", "");
+                        initiatorAnswerReason =
                             SelectDiplomaticOutcomeReason(finalAnswer,
                                 reportedFinalAnswerKind, accepted,
                                 ReadString(ruler, "leaderName",
@@ -485,32 +499,40 @@ namespace ReignServer
             Dictionary<string, object> normalized = null;
             if (accepted)
             {
-                Dictionary<string, object> normalizationPayload = BuildDirectorNormalizationPayload(payload, ruler);
-                normalized = ActionPipelineService.NormalizeActionCommand(finalCandidate, campaignId, out errors, normalizationPayload, ReadString(finalCandidate, "publicReason", ""));
+                string actionReason = ReferenceEquals(executingRuler, ruler) && initiatorAnswerReason.Length > 0
+                    ? initiatorAnswerReason
+                    : ReadString(executionCandidate, "publicReason", "A ruler-driven diplomatic decision.");
+                Dictionary<string, object> normalizationPayload = BuildDirectorNormalizationPayload(payload, executingRuler);
+                normalized = ActionPipelineService.NormalizeActionCommand(executionCandidate, campaignId,
+                    out errors, normalizationPayload, actionReason);
                 if (normalized == null || errors.Count > 0)
                 {
-                    WriteDirectorAudit(campaignId, "normalization_failed", ruler, finalCandidate, errors);
+                    WriteDirectorAudit(campaignId, "normalization_failed", executingRuler, executionCandidate, errors);
                     return DirectorValidationRejected("accepted_action_normalization_failed", errors);
                 }
 
                 normalized["source"] = "world_diplomacy_director";
                 if (ReadDictionary(ReadDictionary(finalCandidate, "terms"), "marriageTerms") != null)
                     normalized[RelationshipsService.DiplomaticMarriageOriginTimelineField] = timelineId;
-                normalized["reason"] = ReadString(finalCandidate, "publicReason", "A ruler-driven diplomatic decision.");
+                normalized["reason"] = actionReason;
                 normalized["requiresAcceptance"] = false;
                 normalized["serverActionId"] = ReadString(normalized, "actionId", Guid.NewGuid().ToString("N"));
-                Dictionary<string, object> queued = ActionPipelineService.QueueAction(campaignId, normalized);
-                actionId = ReadString(queued, "id", ReadString(normalized, "actionId", ""));
+                actionId = ReadString(normalized, "serverActionId", "");
             }
 
             Dictionary<string, object> diplomaticEvent = BuildDiplomaticEvent(
-                campaignId, worldDay, ruler, target, finalCandidate, accepted, negotiationOutcome, targetReason, actionId);
+                campaignId, worldDay, ruler, target, candidate, finalCandidate,
+                accepted, negotiationOutcome, targetReason, actionId, initiatorAnswerReason,
+                counterofferFailure, !ReferenceEquals(executionCandidate, finalCandidate),
+                targetStatement, initiatorStatement, payload);
             if (debugInitiativeTest)
             {
                 diplomaticEvent["debugCommandId"] = debugCommandId;
                 diplomaticEvent["debugMcmTest"] = true;
             }
+            // Put the pending dispatch on file before the client can report its action.
             QueueDiplomaticEvent(campaignId, diplomaticEvent);
+            if (normalized != null) ActionPipelineService.QueueAction(campaignId, normalized);
             RecordRulerDiplomacyEventActivity(campaignId, diplomaticEvent,
                 "proposal_response", accepted ? "accepted" : "refused");
             if (!accepted && string.IsNullOrWhiteSpace(politicalPressureId))
@@ -1000,7 +1022,7 @@ namespace ReignServer
                 ["targetKingdomId"] = "real kingdom id or empty; player kingdom is allowed as the recipient of an NPC action or proposal",
                 ["targetSettlementId"] = "real settlement id when required",
                 ["terms"] = new Dictionary<string, object>(),
-                ["publicReason"] = "concise public justification",
+                ["publicReason"] = "the words you send with your opening envoy or give to the herald before acting",
                 ["decisionFactors"] = new ArrayList { "personality:...", "strategy:...", "memory:..." },
                 ["confidence"] = 0.0,
                 ["agenda"] = new Dictionary<string, object>
@@ -1047,6 +1069,7 @@ namespace ReignServer
                         + ReadInt(world, "politicalPressureValue", 0).ToString(CultureInfo.InvariantCulture)
                         + " through the " + ReadString(world, "politicalPressureChannel", "general")
                         + " channel. Choose only an action of that polarity that is legal and benefits the kingdom. A command that ends an active war remains positive even when its reparations, tribute, surrender, or settlement terms are harsh; term harshness affects negotiation willingness, not diplomatic polarity. Mixed or ambiguous packages are forbidden. Return none when no credible matching action exists.")
+                + "\n\nPUBLIC WORDS FOR THE HERALD:" + DispatchVoicingPrompt
                 + "\n\nSUPPORTED ACTION CATALOG:\n" + actionCatalogJson
                 + "\n\nWORLD:\n" + worldJson
                 + "\n\nOUTPUT SHAPE:\n" + schemaJson;
@@ -1124,6 +1147,10 @@ namespace ReignServer
                 : DirectorIntentCommands.TryGetValue(mode, out HashSet<string> legalCommands)
                     ? legalCommands.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList()
                     : new List<string>();
+            bool worldDirectorNegotiation = ReadString(candidate, "source", "") == "world_diplomacy_director"
+                && !courtReferral;
+            if (worldDirectorNegotiation)
+                counterCommands.RemoveAll(DirectorUnilateralCommands.Contains);
             string prompt = role
                 + " Personality and strategic reality must govern the answer. Return JSON only. Never invent IDs or assets.\n\nRESPONDER:\n" + DirectorRulerPromptJson(responder)
                 + "\n\nRESPONDER MBTI:\n" + responderMbti
@@ -1146,6 +1173,12 @@ namespace ReignServer
                     + (courtReferral
                         ? ". Keep the referred command, already named captive, and settlement target. Give the complete exact revised terms, including all unchanged material terms. For a Court settlement carried as a promise, keep the original promise text, visibility, and duration if you repeat them."
                         : ". Include only the replacement command's own targetSettlementId and terms; omit assets, payments, treaties, and prisoners that are not part of the replacement."))
+                + (worldDirectorNegotiation
+                    ? (finalCounterDecision
+                        ? "\n\nFor directional peace terms, read actorKingdomStringId and targetKingdomStringId as the executable roles. In an offer of tribute the actor pays the target. In a demand for reparations, settlements, or surrender the target yields the listed terms to the actor."
+                        : "\n\nIf you counter with an offer of tribute, your own realm pays the original proposer. If you counter with a demand for reparations, settlements, or surrender, the original proposer yields those terms to your realm. For recurring tribute, put the positive integer gold per day in terms.dailyTribute and the positive integer number of campaign days in terms.durationDays. Use those exact field names.")
+                    : "")
+                + (worldDirectorNegotiation ? "\n\nPUBLIC WORDS FOR THE HERALD:" + DispatchVoicingPrompt : "")
                 + "\n\nReturn {\"response\":\"accept|refuse" + (finalCounterDecision ? "" : "|counter")
                 + "\",\"command\":\"" + (finalCounterDecision
                     ? "empty"

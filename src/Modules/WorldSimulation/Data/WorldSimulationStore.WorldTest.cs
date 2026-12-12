@@ -577,6 +577,15 @@ WHERE e.timeline_id=$timeline AND e.event_type='social_outcome' AND r.completed=
             return ReignDatabase.QuerySql(connection, "SELECT name FROM sqlite_master WHERE type='table' AND name='relationship_director_actions' LIMIT 1;", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> SelectPendingMarriageMail(ReignDbConnection connection)
+        {
+            return ReignDatabase.QuerySql(connection, @"
+SELECT l.reason,l.source,l.sender_id,l.recipient_id,l.dispatch_day,l.delivery_day,l.delivered_day,l.status,l.payload_json
+FROM letters l JOIN relationship_director_actions a ON a.director_action_id=l.reason
+WHERE a.status='wedding_offer_pending' AND l.source IN ('reign_marriage_offer','reign_marriage_answer')
+ORDER BY l.dispatch_day DESC,l.created_ts DESC,l.letter_id;");
+        }
+
         internal static List<Dictionary<string, object>> SelectRelationshipDirectorActions2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM relationship_director_actions;", parameters, transaction);
@@ -742,6 +751,16 @@ VALUES('arranged_executed','arranged','executed','a','b','clan_a','clan_b','lead
 7,70,1,1,0,0,'{}',1,1,'main'),
 ('arranged_player','arranged','executed','a','player_hero','clan_a','player_clan','leader_a','player_hero',
 7,99,1,1,0,0,'{}',1,1,'main');", parameters, transaction);
+        }
+
+        internal static void InsertWorldTestOfferFixture(ReignDbConnection connection)
+        {
+            ReignDatabase.ExecuteSql(connection, @"INSERT INTO relationship_director_actions(
+director_action_id,action_type,status,world_day,actor_id,target_id,payload_json,created_ts,resolved_ts)
+VALUES ('wt_offer','player_marriage_offer','wedding_offer_pending',6.01,'a','b',
+'{""timelineId"":""main"",""leaderAId"":""leader""}',1,0);
+INSERT INTO letters(letter_id,thread_id,sender_id,recipient_id,body,status,source,reason,dispatch_day,delivery_day,created_ts,updated_ts)
+VALUES ('wt_mail','wt_thread','leader','player','offer','in_transit','reign_marriage_offer','wt_offer',6.01,7.47,1,1);");
         }
 
         internal static void InsertRelationshipDirectorActions(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

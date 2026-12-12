@@ -503,8 +503,9 @@ namespace ReignServer
                 ["outcome"] = ReadString(item, "outcome", ""),
                 ["actorKingdomId"] = ReadString(item, "actorKingdomId", ""),
                 ["targetKingdomId"] = ReadString(item, "targetKingdomId", ""),
-                ["actorPublicReason"] = ReadString(item, "actorPublicReason", ""),
-                ["targetPublicReason"] = ReadString(item, "targetPublicReason", "")
+                ["actorPublicReason"] = IsDirectorDispatch(item) ? "" : ReadString(item, "actorPublicReason", ""),
+                ["targetPublicReason"] = IsDirectorDispatch(item) ? "" : ReadString(item, "targetPublicReason", ""),
+                ["summary"] = IsDirectorDispatch(item) ? ReadString(item, "termsText", "") : ""
             };
         }
 
@@ -664,14 +665,6 @@ namespace ReignServer
         private static string HumanizeDirectorOutcome(string outcome)
         {
             return CultureInfo.InvariantCulture.TextInfo.ToTitleCase((outcome ?? "resolved").Replace('_', ' '));
-        }
-
-        private static string BuildDirectorEventSummary(string command, string actorName, string actorKingdom, string targetName, string targetKingdom, bool accepted, string outcome)
-        {
-            if (DirectorUnilateralCommands.Contains(command)) return actorName + " of " + actorKingdom + " has acted against " + targetKingdom + ".";
-            return accepted
-                ? actorName + " of " + actorKingdom + " and " + targetName + " of " + targetKingdom + " have concluded an agreement."
-                : actorName + " of " + actorKingdom + " approached " + targetName + " of " + targetKingdom + ", but no agreement was reached.";
         }
 
         private static string BuildDirectorTermsText(Dictionary<string, object> terms)

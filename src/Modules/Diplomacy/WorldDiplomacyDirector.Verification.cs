@@ -75,6 +75,7 @@ namespace ReignServer
                     && !ReadBool(validationRejection, "retryable", true),
                 "world-data validation failures are recorded without masquerading as an AI-service outage");
             AddDiplomacyModelOutputSelfTests(add);
+            AddPoliticalPressureTraitSelectorTests(add);
             Dictionary<string, object> dualOutcomeReasons = new Dictionary<string, object>
             {
                 ["publicReason"] = "I accept these terms.",
@@ -514,6 +515,8 @@ namespace ReignServer
                         x.Contains("requires positive gold")),
                 "an empty ransom package is rejected");
 
+            AddDirectorPeaceCounterofferSelfTests(add);
+
             Dictionary<string, object> compactScopeWorld =
                 new Dictionary<string, object>
                 {
@@ -683,6 +686,80 @@ namespace ReignServer
             return new Dictionary<string, object> { ["passed"] = passedAll, ["count"] = tests.Count, ["tests"] = tests };
         }
 
+        private static void AddPoliticalPressureTraitSelectorTests(Action<string, bool, string> add)
+        {
+            var incident = PoliticalPressureCatalog.First(x => x.Polarity == "hostile");
+            var origin = TestDict("strength", 200d, "leaderHeroId", "origin_ruler");
+            var target = TestDict("strength", 100d, "leaderHeroId", "target_ruler");
+            var request = BuildPoliticalPressureTraitRequest("fixture", "incident", incident, "minor",
+                origin, target, new List<string> { "A" }, new List<string> { "B" });
+            string system = ReadString(request, "system", "");
+            var settings = TestDict("llmProvider", LlmProviderService.OpenRouterProvider, "reasoningMode", "selective");
+            const string model = "z-ai/glm-5.3";
+            var body = LlmProviderService.BuildChatRequestBody(settings, request, new List<Dictionary<string, object>>
+            {
+                TestDict("role", "system", "content", system),
+                TestDict("role", "user", "content", request["prompt"])
+            }, model);
+            DialogueService.ConfigureReasoningRouting(settings, request, body, LlmProviderService.OpenRouterChatUrl,
+                model, ReadString(request, "requestType", ""));
+            add("pressure_selector_completion_budget",
+                ReadBool(request, "reasoningDisabled", false) && ReadString(ReadDictionary(body, "reasoning"), "effort", "") == "low"
+                && ReadInt(body, "max_tokens", 0) == 1024 && ReadDouble(body, "temperature", -1) == 0
+                && ReadString(ReadDictionary(body, "response_format"), "type", "") == "json_object",
+                "Mandatory reasoning and six trait explanations share one completion budget.");
+            add("pressure_selector_prompt",
+                ReadString(request, "requestType", "") == "political_pressure_trait_selector"
+                && ReadString(request, "correlationId", "") == "incident:traits"
+                && PoliticalPressureVirtues.SequenceEqual(DirectorCourtVirtueKeys) && PoliticalPressureVirtues.All(system.Contains)
+                && system.Contains("id, highFavors, reason") && system.Contains("support_lords") && system.Contains("preserve_relations"),
+                "The request identifies the incident and names the accepted fields, court virtues and directions.");
+
+            const string complete = """
+                {"origin":{"traits":[
+                    {"id":"responsibility","highFavors":"preserve_relations","reason":"Protect the realm."},
+                    {"id":"honor","highFavors":"preserve_relations","reason":"Respect commitments."},
+                    {"id":"judgment","highFavors":"preserve_relations","reason":"Avoid escalation."}]},
+                 "target":{"traits":[
+                    {"id":"compassion","highFavors":"preserve_relations","reason":"Avoid suffering."},
+                    {"id":"loyalty","highFavors":"support_lords","reason":"Stand by petitioners."},
+                    {"id":"judgment","highFavors":"preserve_relations","reason":"Limit risk."}]}}
+                """;
+            var fallback = DefaultPoliticalPressureTraitRoutes(incident, origin, target);
+            string Judgment(string side) => ReadString(ReadDictionaryList(ReadDictionary(fallback, side), "traits")
+                .Single(t => ReadString(t, "id", "") == "judgment"), "highFavors", "");
+            add("pressure_selector_hostile_fallback", Judgment("origin") == "support_lords" && Judgment("target") == "preserve_relations",
+                "The fallback still accounts for the strategic position of each ruler.");
+            Dictionary<string, object> ReadRoutes(string content, out string status, string finish = "stop", bool ok = true) =>
+                ReadPoliticalPressureTraitRoutes(TestDict("ok", ok, "finishReason", finish,
+                    "content", DialogueService.SanitizeReasoningContent(content)), fallback, out status);
+            var accepted = ReadRoutes(complete, out string source);
+            add("pressure_selector_complete", source == "llm" && CanonicalJson(accepted) == CanonicalJson(TryParseJsonObject(complete)),
+                "All six selected virtues, directions and reasons survive a complete response.");
+            string varied = complete.Replace("loyalty", "Loyalty").Replace("support_lords", "SUPPORT_LORDS");
+            var mixed = ReadRoutes("```json\n" + varied + "\n```", out source);
+            add("pressure_selector_normalization", source == "llm" && CanonicalJson(mixed) == CanonicalJson(accepted),
+                "A whole JSON fence and case differences do not change the selected routes.");
+            add("pressure_selector_length_empty", ReferenceEquals(ReadRoutes("{}", out source, "length"), fallback) && source == "invalid_fallback",
+                "A capped completion that returns an empty object cannot supply either ruler's route.");
+            add("pressure_selector_unavailable", ReferenceEquals(ReadRoutes(complete, out source, ok: false), fallback) && source == "unavailable_fallback",
+                "Failed provider calls never supply a route, even with usable-looking content.");
+            foreach (var (name, invalid) in new[]
+            {
+                ("partial", complete[..^4]),
+                ("unknown_id", complete.Replace("loyalty", "wisdom")),
+                ("duplicate_id", complete.Replace("loyalty", "Judgment")),
+                ("unknown_stance", complete.Replace("support_lords", "declare_war")),
+                ("missing_id", complete.Replace("\"id\":\"loyalty\"", "\"trait\":\"loyalty\"")),
+                ("missing_side", complete.Replace("\"target\"", "\"other\"")),
+                ("short_side", complete.Replace("{\"id\":\"loyalty\",\"highFavors\":\"support_lords\",\"reason\":\"Stand by petitioners.\"},", "")),
+                ("extra_trait", complete.Replace("]}}", ",{\"id\":\"honor\",\"highFavors\":\"support_lords\"}]}}")),
+                ("extra_entry", complete.Replace("]}}", ",null]}}"))
+            })
+                add("pressure_selector_" + name, ReferenceEquals(ReadRoutes(invalid, out source), fallback) && source == "invalid_fallback",
+                    "Invalid output uses the entire deterministic fallback without mixing sides.");
+        }
+
         private static void AddDiplomacyModelOutputSelfTests(Action<string, bool, string> add)
         {
             Dictionary<string, object> Output(string content, bool ok = true) =>
@@ -792,6 +869,373 @@ namespace ReignServer
                         "Usable responses still yield the authoritative willingness outcome.");
                 }
             }
+        }
+#endif
+
+#if !REIGN_EXCLUDE_VERIFICATION
+        private static void AddDirectorPeaceCounterofferSelfTests(Action<string, bool, string> add)
+        {
+            const string openingReason = "The Aserai offer a clean peace.";
+            const string counterReason = "The Aserai must pay us 150,000 gold for peace.";
+            const string finalReason = "I would put my seal to terms that let my riders go home.";
+            const string publicCounter = "I will ask my nobles to put up their swords when our losses are acknowledged.";
+            const double worldDay = 91120d;
+            var aserai = TestDirectorKingdom("aserai", false, "empire_s");
+            var empire = TestDirectorKingdom("empire_s", false, "aserai");
+            aserai["name"] = "Aserai";
+            aserai["leaderName"] = "Unqid";
+            aserai["leaderGold"] = 224915;
+            empire["name"] = "Southern Empire";
+            empire["leaderName"] = "Rhagaea";
+            empire["leaderGold"] = 127346;
+            var world = new Dictionary<string, object>
+            {
+                ["kingdoms"] = new ArrayList { aserai, empire },
+                ["clans"] = new ArrayList
+                {
+                    new Dictionary<string, object> { ["clanId"] = "aserai_clan", ["kingdomId"] = "aserai" },
+                    new Dictionary<string, object> { ["clanId"] = "empire_s_clan", ["kingdomId"] = "empire_s" }
+                },
+                ["settlements"] = new ArrayList
+                {
+                    new Dictionary<string, object> { ["settlementId"] = "town_aserai", ["ownerKingdomId"] = "aserai" }
+                }
+            };
+            var opening = BuildDirectorCandidate(new Dictionary<string, object>
+            {
+                ["command"] = "make_peace", ["targetKingdomId"] = "empire_s",
+                ["publicReason"] = openingReason
+            }, aserai);
+            ApplyDirectorTargetIdentity(opening, empire);
+            opening["requiredPolarity"] = "positive";
+
+            List<string> ValidateCounter(Dictionary<string, object> proposal, out Dictionary<string, object> execution,
+                string player = "", string mode = "peace", string fixedTarget = "empire_s") =>
+                ValidateDirectorCounteroffer(proposal, aserai, empire, world, player, mode, fixedTarget, out execution);
+
+            var terms = new Dictionary<string, object> { ["reparationsGold"] = 150000, ["durationDays"] = 252 };
+            var answer = new Dictionary<string, object>
+            {
+                ["command"] = "demand_reparations_peace", ["terms"] = terms, ["publicReason"] = counterReason,
+                ["actorKingdomStringId"] = "foreign_actor", ["targetKingdomId"] = "foreign_target"
+            };
+            var counter = ApplyCounteroffer(opening, answer);
+            List<string> issues = ValidateCounter(counter, out var executable);
+            Dictionary<string, object> normalized = ActionPipelineService.NormalizeActionCommand(executable,
+                "director_peace_counteroffer_selftest", out List<string> normalizationIssues,
+                BuildDirectorNormalizationPayload(world, empire), counterReason);
+            var normalizedTerms = TryParseJsonObject(ReadString(normalized, "termsJson", "{}"));
+            add("peace_counter_demand_debits_original_proposer", issues.Count == 0 && normalizationIssues.Count == 0
+                && ReadString(normalized, "type", "") == "DiplomacyDemandReparationsPeace"
+                && ReadString(normalized, "actorKingdomStringId", "") == "empire_s"
+                && ReadString(normalized, "targetKingdomStringId", "") == "aserai"
+                && ReadString(normalized, "actorHeroStringId", "") == "empire_s_ruler"
+                && ReadString(normalized, "targetHeroStringId", "") == "aserai_ruler"
+                && ReadString(normalized, "actorClanStringId", "") == "empire_s_clan"
+                && ReadString(normalized, "targetClanStringId", "") == "aserai_clan"
+                && ReadInt(normalizedTerms, "reparationsGold", 0) == 150000
+                && ReadInt(normalizedTerms, "durationDays", 0) == 252,
+                string.Join("; ", issues.Concat(normalizationIssues).DefaultIfEmpty(
+                    "Reparations queue Southern Empire as demanding actor and Aserai as the paying target.")));
+
+            var acceptedEvent = BuildDiplomaticEvent("test", worldDay, aserai, empire, opening, counter,
+                true, "counteroffer_accepted", counterReason, "action", finalReason, "", true, publicCounter, finalReason);
+            bool pendingIsPrivate = !IsPublicDirectorAnnouncement(acceptedEvent)
+                && ReadString(acceptedEvent, "summary", "") == "";
+            acceptedEvent["executionStatus"] = "completed";
+            acceptedEvent["announcementReady"] = true;
+            bool dispatchCompleted = TryFinalizeDirectorDispatch(acceptedEvent);
+            add("peace_counter_receipt_preserves_each_rulers_words", pendingIsPrivate && dispatchCompleted
+                && ReadString(acceptedEvent, "actorHeroId", "") == "aserai_ruler"
+                && ReadString(acceptedEvent, "targetHeroId", "") == "empire_s_ruler"
+                && ReadString(ReadDictionary(acceptedEvent, "originalProposal"), "command", "") == "make_peace"
+                && ReadString(acceptedEvent, "actorPublicReason", "") == openingReason
+                && ReadString(acceptedEvent, "summary", "").Contains("Unqid replied, \u201c" + finalReason + "\u201d")
+                && ReadString(acceptedEvent, "initiatorAnswerReason", "") == finalReason
+                && ReadString(acceptedEvent, "targetPublicReason", "") == counterReason
+                && ReadString(acceptedEvent, "termsText", "").Contains("Aserai to pay Southern Empire 150,000 denars"),
+                "Original terms and final decision are attributed to the initiator and revised terms to the countering ruler.");
+
+            aserai["leaderGold"] = 149999;
+            List<string> unaffordable = ValidateCounter(counter, out _);
+            string failure = InvalidCounterofferPublicReason(counter, unaffordable);
+            var refusedEvent = BuildDiplomaticEvent("test", worldDay, aserai, empire, opening, counter,
+                false, "counteroffer_invalid", counterReason, "", "", failure, true);
+            add("peace_counter_rejects_unfunded_actual_payer", unaffordable.Any(x => x.Contains("target cannot afford"))
+                && ReadString(refusedEvent, "summary", "").Contains(failure)
+                && ReadString(refusedEvent, "actorPublicReason", "") == openingReason
+                && ReadString(refusedEvent, "targetPublicReason", "") == counterReason
+                && ReadString(refusedEvent, "actionId", "").Length == 0,
+                "Unaffordable terms are discarded and the system explanation appears outside both rulers' quotes.");
+            aserai.Remove("leaderGold");
+            add("peace_counter_missing_payer_balance_fails_closed",
+                ValidateCounter(counter, out _).Any(x => x.Contains("balance is unavailable")), "Recipient wealth cannot stand in for the actual payer's balance.");
+            aserai["leaderGold"] = 224915;
+
+            var tribute = ApplyCounteroffer(opening, new Dictionary<string, object>
+            {
+                ["command"] = "offer_tribute_peace",
+                ["terms"] = new Dictionary<string, object> { ["dailyTribute"] = 100, ["durationDays"] = 30 }
+            });
+            List<string> tributeIssues = ValidateCounter(tribute, out var tributeExecution);
+            var cleanPeace = BuildDirectorCounterofferExecutionCandidate(
+                ApplyCounteroffer(opening, new Dictionary<string, object> { ["command"] = "make_peace" }), aserai, empire);
+            var alliance = ApplyCounteroffer(opening, new Dictionary<string, object>
+            {
+                ["command"] = "diplomatic_package",
+                ["terms"] = new Dictionary<string, object>
+                {
+                    ["treatyKind"] = "alliance_package", ["goldFromHeroStringId"] = "empire_s_ruler",
+                    ["goldToHeroStringId"] = "aserai_ruler", ["gold"] = 1000
+                }
+            });
+            add("peace_counter_only_projects_directional_commands",
+                ReadString(tributeExecution, "actorKingdomStringId", "") == "empire_s"
+                && tributeIssues.Count == 0
+                && ReadString(cleanPeace, "actorKingdomStringId", "") == "aserai"
+                && ReferenceEquals(alliance, BuildDirectorCounterofferExecutionCandidate(alliance, aserai, empire)),
+                "Tribute offers pay from their author. Clean peace and explicitly directed alliance packages keep established roles.");
+
+            var territorialCounter = ApplyCounteroffer(opening, new Dictionary<string, object>
+            {
+                ["command"] = "demand_settlement_peace", ["targetSettlementId"] = "town_aserai", ["terms"] = terms
+            });
+            add("peace_counter_validates_land_and_gold_against_executing_roles",
+                ValidateCounter(territorialCounter, out _).Count == 0,
+                "A settlement-and-gold counteroffer checks holdings and the ruler balance of the kingdom yielding both.");
+            var unilateral = ApplyCounteroffer(opening, new Dictionary<string, object> { ["command"] = "break_treaty" });
+            add("peace_counter_preserves_negotiation_safety_gates",
+                ValidateCounter(counter, out _, fixedTarget: "other").Any(x => x.Contains("evaluated war"))
+                && ValidateCounter(counter, out _, player: "empire_s").Any(x => x.Contains("player kingdom"))
+                && ValidateCounter(unilateral, out _).Any(x => x.Contains("polarity"))
+                && ValidateCounter(unilateral, out _, mode: "expansion").Any(x => x.Contains("bilateral")),
+                "Execution roles cannot change the fixed pair, authorize a player action or bypass intent and polarity.");
+
+            const string tributeReason = "The Aserai must pay the Empire 600 gold a day for 120 days.";
+            var tributeAnswer = ReadDictionary(ParseDiplomacyModelOutput(new Dictionary<string, object>
+            {
+                ["ok"] = true,
+                ["content"] = "{\"response\":\"counter\",\"command\":\"demand_reparations_peace\","
+                    + "\"publicReason\":\"" + tributeReason + "\",\"terms\":{\"tributeDays\":120,\"dailyTribute\":600}}"
+            }, "response"), "response");
+            var recurringCounter = ApplyCounteroffer(opening, tributeAnswer);
+            List<string> recurringIssues = ValidateCounter(recurringCounter, out var recurringExecution);
+            var recurringRecord = ActionPipelineService.NormalizeActionCommand(recurringExecution,
+                "director_tribute_counteroffer_selftest", out List<string> recurringNormalizationIssues,
+                BuildDirectorNormalizationPayload(world, empire), tributeReason);
+            var recurringTerms = TryParseJsonObject(ReadString(recurringRecord, "termsJson", "{}"));
+            var recurringReceipt = BuildDiplomaticEvent("test", worldDay, aserai, empire, opening, recurringCounter,
+                false, "counteroffer_refused", tributeReason, "", finalReason, "", true);
+            add("peace_counter_normalizes_observed_tribute_duration", recurringIssues.Count == 0
+                && recurringNormalizationIssues.Count == 0
+                && ReadString(recurringRecord, "type", "") == "DiplomacyDemandReparationsPeace"
+                && ReadString(recurringRecord, "actorKingdomStringId", "") == "empire_s"
+                && ReadString(recurringRecord, "targetKingdomStringId", "") == "aserai"
+                && ReadInt(recurringTerms, "dailyTribute", 0) == 600
+                && ReadInt(recurringTerms, "durationDays", 0) == 120
+                && !recurringTerms.ContainsKey("tributeDays")
+                && ReadInt(ReadDictionary(recurringReceipt, "terms"), "durationDays", 0) == 120
+                && ReadString(recurringReceipt, "termsText", "").Contains("Aserai to pay Southern Empire 600 denars each day for 120 days")
+                && ReadInt(ReadDictionary(ApplyCounteroffer(opening, tributeAnswer), "terms"), "tributeDays", 0) == 120,
+                "The exact provider JSON authorizes Aserai-to-Empire tribute for 120 days; the shared replacement keeps its source values.");
+
+            Dictionary<string, object> TributeCounter(string replacement, params (string Key, object Value)[] duration)
+            {
+                var proposedTerms = new Dictionary<string, object> { ["dailyTribute"] = 600 };
+                foreach (var term in duration) proposedTerms[term.Key] = term.Value;
+                return ApplyCounteroffer(opening, new Dictionary<string, object>
+                    { ["command"] = replacement, ["terms"] = proposedTerms });
+            }
+
+            const string demandTribute = "demand_reparations_peace";
+            var matchingDuration = TributeCounter(demandTribute, ("durationDays", 120), ("tributeDays", 120));
+            var offeredDuration = TributeCounter("offer_tribute_peace", ("tributeDays", 120));
+            add("peace_counter_matching_and_offered_tribute_durations",
+                ValidateCounter(matchingDuration, out var matchingExecution).Count == 0
+                && ReadInt(ReadDictionary(matchingExecution, "terms"), "durationDays", 0) == 120
+                && !ReadDictionary(matchingExecution, "terms").ContainsKey("tributeDays")
+                && ValidateCounter(offeredDuration, out var offeredExecution).Count == 0
+                && ReadString(offeredExecution, "actorKingdomStringId", "") == "empire_s"
+                && ReadInt(ReadDictionary(offeredExecution, "terms"), "durationDays", 0) == 120,
+                "Equal fields collapse to one canonical duration, and tribute offered by the countering ruler still pays toward the original proposer.");
+
+            var conflictingDuration = TributeCounter(demandTribute, ("durationDays", 90), ("tributeDays", 120));
+            List<string> conflictingIssues = ValidateCounter(conflictingDuration, out _);
+            add("peace_counter_missing_conflicting_and_malformed_tribute_durations_fail_closed",
+                conflictingIssues.Any(x => x.Contains("same duration"))
+                && InvalidCounterofferPublicReason(conflictingDuration, conflictingIssues).Contains("single valid duration")
+                && ValidateCounter(TributeCounter(demandTribute), out _).Any(x => x.Contains("durationDays"))
+                && ValidateCounter(TributeCounter(demandTribute, ("durationDays", "120 days"), ("tributeDays", 120)),
+                    out _).Any(x => x.Contains("positive integer durationDays"))
+                && new object[] { null, false, 0, -120, 120.5m, 2147483648L, "120" }.All(badValue =>
+                    ValidateCounter(TributeCounter(demandTribute, ("durationDays", 120), ("tributeDays", badValue)),
+                        out _).Any(x => x.Contains("positive integer durationDays"))),
+                "A missing, contradictory, non-integer, nonpositive or overflowing duration cannot supply a payable term.");
+
+            var excessiveTribute = TributeCounter(demandTribute, ("tributeDays", 120));
+            ReadDictionary(excessiveTribute, "terms")["dailyTribute"] = 5000001;
+            add("peace_counter_tribute_duration_does_not_bypass_amount_ceiling",
+                ValidateCounter(excessiveTribute, out _).Any(x => x.Contains("dailyTribute exceeds")),
+                "A valid duration does not authorize a recurring payment above the diplomacy safety ceiling.");
+
+            Dictionary<string, object> DailyGoldCounter(string command, object amount, params (string Key, object Value)[] extra)
+            {
+                var payment = new Dictionary<string, object> { ["dailyGold"] = amount, ["tributeDays"] = 120 };
+                foreach (var term in extra) payment[term.Key] = term.Value;
+                return ApplyCounteroffer(opening, new Dictionary<string, object>
+                    { ["command"] = command, ["terms"] = payment, ["publicReason"] = tributeReason });
+            }
+            var aliasCounter = DailyGoldCounter(demandTribute, 600);
+            var aliasIssues = ValidateCounter(aliasCounter, out var aliasExecution);
+            var aliasRecord = ActionPipelineService.NormalizeActionCommand(aliasExecution,
+                "director_daily_gold_counteroffer_selftest", out List<string> aliasNormalizationIssues,
+                BuildDirectorNormalizationPayload(world, empire), tributeReason);
+            var aliasTerms = TryParseJsonObject(ReadString(aliasRecord, "termsJson", "{}"));
+            const string counterSpeech = "My people have borne the cost of this war. I ask the Aserai to share that burden.";
+            var aliasNotice = ProjectDiplomaticAnnouncement(BuildDiplomaticEvent("test", worldDay, aserai, empire,
+                opening, aliasCounter, false, "counteroffer_refused", tributeReason, "", finalReason, "", true,
+                counterSpeech, finalReason), false);
+            add("peace_counter_daily_gold_canonical_execution_and_herald", aliasIssues.Count == 0
+                && aliasNormalizationIssues.Count == 0
+                && ReadString(aliasRecord, "actorKingdomStringId", "") == "empire_s"
+                && ReadString(aliasRecord, "targetKingdomStringId", "") == "aserai"
+                && ReadInt(aliasTerms, "dailyTribute", 0) == 600 && ReadInt(aliasTerms, "durationDays", 0) == 120
+                && !aliasTerms.ContainsKey("dailyGold") && !aliasTerms.ContainsKey("tributeDays")
+                && ReadInt(aliasTerms, "reparationsGold", 0) == 0
+                && ReadString(aliasNotice, "termsText", "").Contains("Rhagaea's counter called for Aserai to pay Southern Empire 600 denars each day for 120 days.")
+                && ReadString(aliasNotice, "summary", "").Contains("Rhagaea answered, \u201c" + counterSpeech + "\u201d")
+                && ReadString(aliasNotice, "summary", "").Contains("Unqid replied, \u201c" + finalReason + "\u201d")
+                && !ReadString(aliasNotice, "summary", "").Contains(tributeReason)
+                && DirectorDispatchStatement(tributeReason) == "",
+                "The Herald attributes the counter to the responding ruler and reports the executable daily amount and duration.");
+            var dual = DailyGoldCounter("offer_tribute_peace", 600, ("dailyTribute", 600), ("durationDays", 120));
+            var dualIssues = ValidateCounter(dual, out var dualExecution);
+            var dualTerms = ReadDictionary(dualExecution, "terms");
+            var mixed = DailyGoldCounter(demandTribute, 600, ("reparationsGold", 2000));
+            add("peace_counter_daily_gold_agreement_and_reparations", dualIssues.Count == 0
+                && ReadInt(dualTerms, "dailyTribute", 0) == 600 && !dualTerms.ContainsKey("dailyGold")
+                && ReadString(dualExecution, "actorKingdomStringId", "") == "empire_s"
+                && ReadString(dualExecution, "command", "") == "offer_tribute_peace"
+                && ValidateCounter(mixed, out var mixedExecution).Count == 0
+                && ReadInt(ReadDictionary(mixedExecution, "terms"), "reparationsGold", 0) == 2000
+                && ReadInt(ReadDictionary(mixedExecution, "terms"), "dailyTribute", 0) == 600,
+                "Matching aliases count once. Tribute offered by the responder and one-time reparations stay distinct.");
+            add("peace_counter_daily_gold_rejects_conflicts_and_invalid_amounts",
+                ValidateCounter(DailyGoldCounter(demandTribute, 700, ("dailyTribute", 600)), out _)
+                    .Any(error => error.Contains("same amount"))
+                && ValidateCounter(DailyGoldCounter(demandTribute, 600, ("durationDays", 90)), out _)
+                    .Any(error => error.Contains("same duration"))
+                && ValidateCounter(DailyGoldCounter(demandTribute, 5000001), out _)
+                    .Any(error => error.Contains("dailyTribute exceeds"))
+                && new object[] { null, false, 0, -1, 1.5m, 2147483648L, "600" }.All(value =>
+                    ValidateCounter(DailyGoldCounter(demandTribute, value, ("dailyTribute", 600)), out _)
+                        .Any(error => error.Contains("positive integer dailyTribute"))),
+                "A contradictory, malformed or excessive recurring charge cannot authorize execution.");
+
+            AddDirectorDispatchSelfTests(add, aserai, empire, recurringCounter);
+
+            var aseraiState = new Dictionary<string, object>();
+            var empireState = new Dictionary<string, object>();
+            var state = new Dictionary<string, object>
+            {
+                ["rulers"] = new Dictionary<string, object> { ["aserai"] = aseraiState, ["empire_s"] = empireState }
+            };
+            ApplyDirectorCooldowns(state, aseraiState, counter, false, worldDay);
+            add("peace_counter_preserves_initiator_and_pair_cooldowns",
+                ReadDouble(aseraiState, "lastInitiativeDay", 0) == worldDay
+                && !empireState.ContainsKey("lastInitiativeDay")
+                && ReadDouble(ReadDictionary(aseraiState, "pairCooldowns"), "empire_s", 0) == worldDay + 15d
+                && ReadDouble(ReadDictionary(empireState, "pairCooldowns"), "aserai", 0) == worldDay + 15d,
+                "Both sides receive the same pair cooldown and the author of the counter has not spent a separate initiative.");
+        }
+
+        private static void AddDirectorDispatchSelfTests(Action<string, bool, string> add,
+            Dictionary<string, object> aserai, Dictionary<string, object> empire, Dictionary<string, object> counter)
+        {
+            const string unqid = "I have no quarrel with the folk who till the Empire's fields. Let me bring my riders home while there is still a home for them to defend.";
+            const string rhagaea = "A crown that forgets the cost of its peace will pay it twice. My court has buried enough sons to know the worth of a promise.";
+            const string closing = "My tents are open to another embassy, but I will send no such promise back with this one.";
+            var initial = BuildDirectorCandidate(new Dictionary<string, object>
+                { ["command"] = "make_peace", ["targetKingdomId"] = "empire_s", ["publicReason"] = unqid }, aserai);
+            var dispatch = BuildDiplomaticEvent("test", 91120, aserai, empire, initial, counter, false,
+                "counteroffer_refused", "Untrusted reason with internal_hero", "", "Fallback reason", "",
+                true, rhagaea, closing);
+            var popup = ProjectDiplomaticAnnouncement(dispatch, false);
+            var history = PublicDiplomaticAnnouncements(new List<Dictionary<string, object>> { dispatch }, 10).Single();
+            string RenderView(Dictionary<string, object> view) =>
+                Reign.Core.Contracts.World.ReignNewsCopy.AnnouncementReport(
+                    ReadString(view, "summary", ""), ReadString(view, "termsText", ""),
+                    ReadString(view, "actorName", ""), ReadString(view, "actorPublicReason", ""),
+                    ReadString(view, "targetName", ""), ReadString(view, "targetPublicReason", ""), false);
+            string popupText = RenderView(popup);
+            string speech = ReadString(popup, "summary", "");
+            int start = speech.IndexOf(unqid, StringComparison.Ordinal);
+            int answer = speech.IndexOf(rhagaea, StringComparison.Ordinal);
+            int reply = speech.IndexOf(closing, StringComparison.Ordinal);
+            add("herald_dispatch_preserves_distinct_public_voices_across_views",
+                start >= 0 && answer > start && reply > answer
+                && speech.Contains("Unqid sent word, \u201c" + unqid, StringComparison.Ordinal)
+                && speech.Contains("Rhagaea answered, \u201c" + rhagaea, StringComparison.Ordinal)
+                && speech.Contains("The envoys departed without an accord.")
+                && popupText.Contains("Rhagaea's counter called for Aserai to pay Southern Empire 600 denars each day for 120 days.")
+                && popupText == RenderView(history)
+                && ReadString(popup, "actorPublicReason", "").Length == 0
+                && ReadString(popup, "targetPublicReason", "").Length == 0
+                && !popup.ContainsKey("dispatchDraft") && !popup.ContainsKey("terms")
+                && !popupText.Contains("internal_hero"),
+                "The courier sequence carries each ruler's authored voice. Both surfaces use one report with exact offered terms.");
+
+            var pending = BuildDiplomaticEvent("test", 91120, aserai, empire, initial, counter, true,
+                "counteroffer_accepted", "", "action", "", "", true, rhagaea, closing);
+            var failed = new Dictionary<string, object>(pending) { ["executionStatus"] = "failed" };
+            var debug = new Dictionary<string, object>(dispatch) { ["debugMcmTest"] = true };
+            bool noPrematureReport = !TryFinalizeDirectorDispatch(pending) && !TryFinalizeDirectorDispatch(failed)
+                && PublicDiplomaticAnnouncements(new List<Dictionary<string, object>> { pending, failed, debug }, 10).Count == 0;
+            pending["executionStatus"] = "completed";
+            pending["announcementReady"] = true;
+            add("herald_dispatch_finalizes_only_at_public_disposition",
+                noPrematureReport && TryFinalizeDirectorDispatch(pending) && !TryFinalizeDirectorDispatch(pending)
+                && IsPublicDirectorAnnouncement(pending)
+                && ReadString(pending, "summary", "").Contains("The two realms have made peace.")
+                && ReadString(pending, "termsText", "").StartsWith("Unqid's opening offer", StringComparison.Ordinal)
+                && ReadString(pending, "termsText", "").Contains("The agreement calls for Aserai to pay Southern Empire"),
+                "A pending, failed or debug event cannot enter public history or new director memory; a terminal dispatch renders once.");
+
+            var govt = BuildDiplomaticEvent("test", 91120, aserai, empire, initial, counter, true,
+                "counteroffer_accepted", "", "action", "", "", true, rhagaea, closing);
+            govt["executionStatus"] = "rejected";
+            govt["governmentResolution"] = "government_authorization_refused";
+            govt["governmentResolutionMessage"] = "debugMessage internal vote numbers";
+            govt["announcementReady"] = true;
+            bool governmentFinalized = TryFinalizeDirectorDispatch(govt);
+            var governmentPublic = ProjectDiplomaticAnnouncement(govt, true);
+            string governmentText = RenderView(governmentPublic);
+            add("herald_dispatch_uses_public_government_narration",
+                governmentFinalized && !TryFinalizeDirectorDispatch(govt)
+                && governmentText.Contains("No agreement took effect.")
+                && governmentText.Contains(rhagaea, StringComparison.Ordinal)
+                && !governmentText.Contains(closing, StringComparison.Ordinal)
+                && !governmentText.Contains("debugMessage", StringComparison.Ordinal)
+                && !governmentPublic.ContainsKey("governmentResolutionMessage"),
+                "A court's refusal is narrated and earlier counterterms stay proposals; no debug failure or apparent signature is published.");
+
+            string generatedFallback = SelectDiplomaticOutcomeReason(new Dictionary<string, object>(), "accept", false, "", "");
+            add("herald_dispatch_rejects_unattributed_or_private_speech",
+                generatedFallback == "" && DirectorDispatchStatement(unqid) == unqid
+                && new[] { "My base willingness is 62.", "I sent them to empire_s.", "I have signed the treaty.",
+                    "In confidence, our treasury balance is slipping.", "I would pay 800 denars." }
+                    .All(reason => DirectorDispatchStatement(reason) == ""),
+                "Missing model words are omitted. Numeric, internal or falsely executed assertions cannot become a public quote.");
+
+            var legacy = new Dictionary<string, object> { ["announcementReady"] = true,
+                ["summary"] = "Saved notice", ["termsText"] = "Saved terms", ["actorPublicReason"] = "Saved reason" };
+            var legacyPublic = ProjectDiplomaticAnnouncement(legacy, true);
+            add("herald_dispatch_keeps_legacy_public_notice_text",
+                !TryFinalizeDirectorDispatch(legacy)
+                && ReadString(legacyPublic, "summary", "") == "Saved notice"
+                && ReadString(legacyPublic, "termsText", "") == "Saved terms"
+                && ReadString(legacyPublic, "actorPublicReason", "") == "Saved reason",
+                "Saved pre-dispatch entries replay with their original published fields.");
         }
 #endif
 

@@ -21,9 +21,17 @@ namespace ReignServer
 {
     internal static partial class DialogueService
     {
+        // Native clients include this raw name list as well as the structured roster.
+        // Role attribution supplies the observer-safe identities for the writer.
+        internal static string RemoveRepeatedPartyChatRoster(string sceneContext) =>
+            string.Join("\n", sceneContext.Split('\n')
+                .Where(line => !line.StartsWith("Selected speakers: ", StringComparison.Ordinal)));
+
         internal static string BuildEventJsonForPrompt(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
+            bool regularPartyChat = IsRegularPartyChat(payload)
+                && ReadString(payload, "mode", "").Equals("party_chat", StringComparison.OrdinalIgnoreCase);
             Dictionary<string, object> compact = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (string key in new[]
             {
@@ -40,7 +48,7 @@ namespace ReignServer
                 }
             }
 
-            if (payload.ContainsKey("activeHeroIds"))
+            if (!regularPartyChat && payload.ContainsKey("activeHeroIds"))
             {
                 compact["activeHeroIds"] = payload["activeHeroIds"];
             }
@@ -136,22 +144,18 @@ namespace ReignServer
                         ReadBool(attendee, "isRuler", false);
                     compactAttendee["relationToPlayer"] =
                         ReadInt(attendee, "relationToPlayer", 0);
-                    compactAttendee["spouseId"] =
-                        ReadString(attendee, "spouseId", "");
-                    compactAttendee["spouseName"] =
-                        ReadString(attendee, "spouseName", "");
-                    compactAttendee["fatherId"] =
-                        ReadString(attendee, "fatherId", "");
-                    compactAttendee["fatherName"] =
-                        ReadString(attendee, "fatherName", "");
-                    compactAttendee["motherId"] =
-                        ReadString(attendee, "motherId", "");
-                    compactAttendee["motherName"] =
-                        ReadString(attendee, "motherName", "");
-                    compactAttendee["childrenIds"] =
-                        ReadStringList(attendee, "childrenIds");
-                    compactAttendee["childrenNames"] =
-                        ReadStringList(attendee, "childrenNames");
+                    // Party Chat renders these in the authoritative native family block.
+                    if (!regularPartyChat)
+                    {
+                        compactAttendee["spouseId"] = ReadString(attendee, "spouseId", "");
+                        compactAttendee["spouseName"] = ReadString(attendee, "spouseName", "");
+                        compactAttendee["fatherId"] = ReadString(attendee, "fatherId", "");
+                        compactAttendee["fatherName"] = ReadString(attendee, "fatherName", "");
+                        compactAttendee["motherId"] = ReadString(attendee, "motherId", "");
+                        compactAttendee["motherName"] = ReadString(attendee, "motherName", "");
+                        compactAttendee["childrenIds"] = ReadStringList(attendee, "childrenIds");
+                        compactAttendee["childrenNames"] = ReadStringList(attendee, "childrenNames");
+                    }
                     compactAttendee["sovereignHeroStringId"] =
                         ReadString(attendee, "sovereignHeroStringId", "");
                     compactAttendee["sovereignName"] =

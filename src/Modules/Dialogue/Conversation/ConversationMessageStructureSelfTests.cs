@@ -168,12 +168,37 @@ namespace ReignServer
                 Line("peer1", "npc", "other_a", "Ulagara", "Ready at dawn. Keep an eye on the bridge.", "current"),
                 Line("peer2", "npc", "other_b", "Ulpara", "I can get a scout there before the rest of us.", "current"),
                 Line("peer3", "npc", "other_c", "Diasca", "The bridge toll comes out of my share.", "current")
-            };
+            }.Concat(Enumerable.Range(4, 6).Select(i =>
+                Line("peer" + i, "npc", "other_" + i, "Traveler " + i, "I can cover marker " + i + ".", "current"))).ToArray();
+
+            var partyIds = Enumerable.Range(1, 10).Select(i => "party_npc_" + i).ToArray();
+            var partyProfiles = partyIds.Select((id, i) => TestDict("heroStringId", id, "name",
+                i == 9 ? "HIDDEN_CANONICAL_NAME" : "Traveler " + i, "spouseId", "family_link_" + i)).ToList();
+            var rosterPayload = TestDict("mode", "party_chat", "activeHeroIds", partyIds, "attendees", partyProfiles,
+                "speakerHeroStringId", partyIds[0], "observerParticipantIdentityViews", new[] {
+                    TestDict("subjectHeroStringId", partyIds[9], "identityView", TestDict("safeLabel", "a guard"))
+                });
+            string partyJson = BuildEventJsonForPrompt(rosterPayload);
+            var compactParty = ReadDictionaryList(TryParseJsonObject(partyJson), "attendees");
+            Check("full_party_roster_keeps_every_id_and_observer_safe_identity",
+                compactParty.Select(CampaignFileService.CharacterIdFrom).SequenceEqual(partyIds)
+                && ReadString(compactParty.Last(), "name", "") == "a guard"
+                && !partyJson.Contains("HIDDEN_CANONICAL_NAME", StringComparison.Ordinal));
+            const string rawRoster = "Location: a camp\nSelected speakers: HIDDEN_CANONICAL_NAME\nDo not invent witnesses.";
+            Check("party_scene_removes_raw_duplicate_names",
+                RemoveRepeatedPartyChatRoster(rawRoster) == "Location: a camp\nDo not invent witnesses.");
+            rosterPayload["mode"] = "social_event";
+            string eventJson = BuildEventJsonForPrompt(rosterPayload);
+            Check("party_omits_duplicate_ids_and_family_fields_only_from_its_event_json",
+                !partyJson.Contains("\"activeHeroIds\"", StringComparison.Ordinal)
+                && !partyJson.Contains("\"spouseId\"", StringComparison.Ordinal)
+                && eventJson.Contains("\"activeHeroIds\"", StringComparison.Ordinal)
+                && eventJson.Contains("\"spouseId\"", StringComparison.Ordinal));
             const string partyInput = "*I unfold the map.* Zotyra, what do you think we should pay the scout?";
             string partySourceTemplate = template + "\n" + stockBeatInstruction;
             string revisedPartyTemplate = RefinePartyChatBeatInstruction(partySourceTemplate);
             var currentPlayer = Line("", "player", "player", "Player", partyInput, "current");
-            foreach (int previousSpeakers in new[] { 0, 1, 2, 3 })
+            foreach (int previousSpeakers in new[] { 0, 1, 2, 3, 9 })
             {
                 var nativeRows = lines.Append(currentPlayer).Concat(partyReplies.Take(previousSpeakers)).ToList();
                 var nativeRequest = new Dictionary<string, object>(partyExchange) { ["groupTranscript"] = nativeRows };

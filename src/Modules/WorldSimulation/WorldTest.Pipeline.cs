@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Reign.Core.Contracts.Government;
 
 namespace ReignServer
 {
@@ -15,10 +16,12 @@ namespace ReignServer
             string timelineId, double latestDay, Dictionary<string, object> nativePayload, bool witnessedPolicy, double rumorEvidenceDay)
         {
             EnsureWorldHistorySchema(connection);
-            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId);
+            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId, timelineId);
             int failed = actions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")));
             int pending = actions.Count(x => IsPendingStatus(ReadString(x, "status", "")));
-            int overdue = actions.Count(x => WorldTestActionOverdue(x, latestDay));
+            int overdue = actions.Count(x => WorldTestActionOverdue(x, latestDay, nativePayload));
+            int unknownOffers = actions.Count(x => ReadString(x, "status", "") == "wedding_offer_pending"
+                && ReadDouble(x, "offerDeadline", -1) < 0);
             int unknownWeddingSchedules = actions.Count(x => ReadString(x, "status", "") == "wedding_pending"
                 && WorldTestWeddingEndDay(x) < 0);
             Dictionary<string, object> saveSync = ReadDictionary(nativePayload, "saveSync") ?? new Dictionary<string, object>();
@@ -65,13 +68,14 @@ namespace ReignServer
             int compactionBacklog = ReadInt(storage, "compactionBacklog", 0);
             string status = failed > 0 || !string.IsNullOrWhiteSpace(relationshipMbtiError)
                 || ReadBool(nativePayload, "timelineRegression", false) ? "error"
-                : overdue > 0 || unknownWeddingSchedules > 0 || alignmentPending || relationshipLag > 1d
+                : overdue > 0 || unknownOffers > 0 || unknownWeddingSchedules > 0 || alignmentPending || relationshipLag > 1d
                     || nativeProjectionLag > 1d || relationshipInputBacklog > 1
                     || compactionBacklog > WorldHistoryCompactionBatchSize ? "warning"
                 : nativePayload.Count == 0 ? "insufficient_data" : "healthy";
             List<string> anomalies = new List<string>();
             if (failed > 0) anomalies.Add(failed + " world actions have terminal failures.");
             if (overdue > 0) anomalies.Add(overdue + " world actions are past their processing or scheduled completion window.");
+            if (unknownOffers > 0) anomalies.Add(unknownOffers + " pending marriage offers lack reliable courier or response timing.");
             if (unknownWeddingSchedules > 0) anomalies.Add(unknownWeddingSchedules + " pending weddings have no reported ceremony window; timing cannot be evaluated.");
             if (alignmentPending) anomalies.Add("Save Sync alignment is pending.");
             if (relationshipLag > 1d) anomalies.Add("Relationship processing is "
@@ -88,7 +92,8 @@ namespace ReignServer
             {
                 ["name"] = "Supporting Pipeline Health", ["status"] = status, ["latestSuccessfulDay"] = latestDay,
                 ["actionStatuses"] = CountBy(actions, "status"), ["pendingActions"] = pending, ["failedActions"] = failed,
-                ["overdueActions"] = overdue, ["weddingsWithoutSchedule"] = unknownWeddingSchedules, ["saveSync"] = saveSync,
+                ["overdueActions"] = overdue, ["weddingsWithoutSchedule"] = unknownWeddingSchedules,
+                ["offersWithoutTiming"] = unknownOffers, ["saveSync"] = saveSync,
                 ["relationshipProcessingLagDays"] = relationshipLag,
                 ["latestRelationshipIngestedDay"] = latestRelationshipIngestedDay,
                 ["latestRelationshipCompletedDay"] = relationshipDay,
@@ -226,6 +231,7 @@ namespace ReignServer
                 else if (key == "pipeline")
                 {
                     compact["pendingActions"] = ReadInt(source, "pendingActions", 0);
+                    compact["offersWithoutTiming"] = ReadInt(source, "offersWithoutTiming", 0);
                     compact["overdueActions"] = ReadInt(source, "overdueActions", 0);
                     compact["failedActions"] = ReadInt(source, "failedActions", 0);
                 }
@@ -330,46 +336,103 @@ namespace ReignServer
             return byId.Values.ToList();
         }
 
-        private static List<Dictionary<string, object>> ReadWorldTestActions(string campaignId)
+        private static string WorldTestStatus(string status) =>
+            ActionPipelineService.NormalizeLookup(status).Replace(' ', '_');
+
+        private static Dictionary<string, Dictionary<string, object>> ResolveWorldTestActions(
+            IEnumerable<Dictionary<string, object>> history, IEnumerable<Dictionary<string, object>> queue, string timelineId)
         {
-            Dictionary<string, Dictionary<string, object>> byId = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-            foreach (Dictionary<string, object> row in Program.ReadJsonLinesFromPath(CampaignFileService.CampaignFile(campaignId, "actions", "actions.jsonl")))
+            var actions = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            // A new enqueue record starts a lifecycle. A client acknowledgement does not.
+            // Report arrival order can differ from native execution order.
+            var rows = history.Concat(queue).Select(row =>
             {
-                string id = ReadString(row, "id", ReadFirstString(ReadDictionary(row, "report"), "serverActionId", "actionId"));
-                if (string.IsNullOrWhiteSpace(id)) continue;
-                if (!byId.TryGetValue(id, out Dictionary<string, object> existing))
+                var report = ReadDictionary(row, "report");
+                var record = ReadDictionary(row, "record");
+                return new
                 {
-                    existing = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                    byId[id] = existing;
-                }
-                foreach (KeyValuePair<string, object> pair in row) existing[pair.Key] = pair.Value;
-                Dictionary<string, object> report = ReadDictionary(row, "report");
-                if (report != null)
+                    Row = row, Record = record,
+                    Id = ReadString(row, "id", ReadFirstString(report, "serverActionId", "actionId")),
+                    Timeline = FirstNonEmpty(ReadString(report, "timelineId", ""), ReadString(row, "timelineId", ""),
+                        ReadString(record, "timelineId", "")),
+                    Status = WorldTestStatus(FirstNonEmpty(ReadString(row, "status", ""), ReadString(report, "status", ""))),
+                    Attempt = ReadInt(report, "attemptCount", ReadInt(row, "attemptCount", ReadInt(record, "attemptCount", 0))),
+                    Day = ReadDouble(report, "worldDay", ReadDouble(row, "worldDay", -1)),
+                    Time = ReadLong(row, "reportTs", ReadLong(row, "ts", 0))
+                };
+            }).Where(x => !string.IsNullOrWhiteSpace(x.Id) && (x.Timeline.Length == 0 || x.Timeline == timelineId));
+            foreach (var group in rows.GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
+            {
+                var start = group.Where(x => x.Record != null).OrderByDescending(x => ReadLong(x.Row, "ts", 0)).FirstOrDefault();
+                long opened = ReadLong(start?.Row, "ts", 0);
+                double created = ReadDouble(start?.Record, "createdDay", -1);
+                var current = group.Where(x => (x == start || x.Time == 0 || x.Time >= opened)
+                    && (x.Record == null || ReadLong(x.Row, "ts", 0) == opened)
+                    && (x == start || x.Day < 0 || x.Day >= created))
+                    .OrderBy(x => x.Attempt).ThenBy(x => x.Day).ThenBy(x => x.Time)
+                    .ThenBy(x => IsTerminalFailureStatus(x.Status)).ThenBy(x => x.Status, StringComparer.Ordinal);
+                var winner = current.Aggregate((prior, next) =>
                 {
-                    existing["report"] = report;
-                    existing["status"] = ReadString(report, "status", ReadString(row, "status", ""));
-                }
+                    if (next.Attempt > prior.Attempt) return next;
+                    if (ActionPipelineService.IsTerminalActionReportStatus(next.Status) || IsTerminalFailureStatus(next.Status))
+                        return next;
+                    return !IsTerminalFailureStatus(prior.Status)
+                        && ActionPipelineService.ShouldAcceptActionStatusTransition(prior.Status, next.Status) ? next : prior;
+                });
+                var action = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                if (start != null)
+                    foreach (var pair in start.Row) action[pair.Key] = pair.Value;
+                action.Remove("report");
+                foreach (var pair in winner.Row) action[pair.Key] = pair.Value;
+                action["id"] = group.Key;
+                action["status"] = winner.Status;
+                actions[group.Key] = action;
             }
+            return actions;
+        }
+
+        private static Dictionary<string, Dictionary<string, object>> ReadWorldTestLedger(string campaignId, string timelineId)
+        {
+            // The gameplay queue reader heals and persists receipts. Diagnostics must never do that.
+            var durable = DialogueService.ReadDurableConversationActions(campaignId);
+            string path = CampaignFileService.CampaignFile(campaignId, "actions", "action-queue.json");
             List<Dictionary<string, object>> queue;
-            lock (Program.FileLock) queue = ActionPipelineService.ReadActionQueueUnlocked(campaignId);
-            foreach (Dictionary<string, object> row in queue)
+            bool global;
+            lock (Program.FileLock)
             {
-                string id = ReadString(row, "id", "");
-                if (string.IsNullOrWhiteSpace(id)) continue;
-                if (!byId.TryGetValue(id, out Dictionary<string, object> existing)) byId[id] = row;
-                else foreach (KeyValuePair<string, object> pair in row) existing[pair.Key] = pair.Value;
+                global = durable.Count == 0 && !File.Exists(path);
+                if (global) path = Path.Combine(Program.DataDir, "action-queue.json");
+                queue = File.Exists(path) ? ActionPipelineService.ReadActionQueueFromPath(path) : new List<Dictionary<string, object>>();
             }
+            var history = Program.ReadJsonLinesFromPath(CampaignFileService.CampaignFile(campaignId, "actions", "actions.jsonl"));
+            bool Legacy(Dictionary<string, object> row) =>
+                !DialogueService.DurableConversationAction(ReadString(row, "id", ""))
+                && ReadString(row, "campaignId", campaignId) == campaignId;
+            // Save Sync restores the outbox. JSON from an undone conversation must not override it.
+            var scopedQueue = queue.Where(x => Legacy(x) && (!global || ReadString(x, "campaignId", "default") == campaignId));
+            return ResolveWorldTestActions(history.Where(Legacy), scopedQueue.Concat(durable), timelineId);
+        }
+
+        private static List<Dictionary<string, object>> ReadWorldTestActions(string campaignId, string timelineId)
+        {
+            var byId = ReadWorldTestLedger(campaignId, timelineId);
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 if (WorldSimulationStore.SelectSqliteMaster3(connection).Any())
                 {
-                    foreach (Dictionary<string, object> row in WorldSimulationStore.SelectRelationshipDirectorActions2(connection))
+                    var directors = WorldSimulationStore.SelectRelationshipDirectorActions2(connection);
+                    var mail = directors.Any(x => ReadString(x, "status", "") == "wedding_offer_pending")
+                        && TableExists(connection, "letters")
+                        ? WorldSimulationStore.SelectPendingMarriageMail(connection).ToLookup(x => ReadString(x, "reason", ""))
+                        : null;
+                    foreach (Dictionary<string, object> row in directors)
                     {
                         string id = ReadString(row, "director_action_id", "");
                         if (string.IsNullOrWhiteSpace(id)) continue;
                         Dictionary<string, object> payload = TryParseJsonObject(
                             ReadString(row, "payload_json", "{}")) ?? new Dictionary<string, object>();
-                        byId["relationship_director:" + id] = new Dictionary<string, object>
+                        if (ReadString(payload, "timelineId", timelineId) != timelineId) continue;
+                        var action = new Dictionary<string, object>
                         {
                             ["id"] = id,
                             ["source"] = "relationship_director",
@@ -386,6 +449,9 @@ namespace ReignServer
                                 ["payload"] = payload
                             }
                         };
+                        if (ReadString(action, "status", "") == "wedding_offer_pending")
+                            action["offerDeadline"] = WorldTestOfferDeadline(mail?[id], timelineId, ReadString(payload, "leaderAId", ""));
+                        byId["relationship_director:" + id] = action;
                     }
                 }
             }
@@ -545,8 +611,41 @@ namespace ReignServer
 
         internal static bool IsTerminalFailureStatus(string status)
         {
-            string value = ActionPipelineService.NormalizeLookup(status);
-            return DialogueService.ContainsAny(value, "failed", "blocked", "expired", "validation_failed");
+            return WorldTestStatus(status) is "failed" or "blocked" or "expired" or "validation_failed";
+        }
+
+        private static double WorldTestOfferDeadline(IEnumerable<Dictionary<string, object>> letters,
+            string timeline, string leader)
+        {
+            if (letters == null) return -1;
+            bool Matches(Dictionary<string, object> letter) =>
+                ReadString(TryParseJsonObject(ReadString(letter, "payload_json", "{}")), "timelineId", timeline) == timeline;
+            double Courier(Dictionary<string, object> letter)
+            {
+                double due = ReadDouble(letter, "delivery_day", 0);
+                return ReadString(letter, "status", "") == "in_transit" && double.IsFinite(due)
+                    && due > 0 && due >= ReadDouble(letter, "dispatch_day", 0) ? due : -1;
+            }
+
+            var offer = letters.FirstOrDefault(x => ReadString(x, "source", "") == "reign_marriage_offer"
+                && (leader.Length == 0 || ReadString(x, "sender_id", "") == leader) && Matches(x));
+            if (offer == null) return -1;
+            double delivered = ReadDouble(offer, "delivered_day", 0);
+            if (delivered == 0) return Courier(offer);
+            if (!double.IsFinite(delivered) || delivered < 0 || delivered < ReadDouble(offer, "dispatch_day", 0)) return -1;
+
+            // Reading the letter does not restart the native reply window. A timely
+            // reply may still be in transit after the original offer has expired.
+            double expires = delivered + Reign.Relationships.ArrangedMarriagePolicy.PlayerReplyDays;
+            var answer = letters.FirstOrDefault(x => ReadString(x, "source", "") == "reign_marriage_answer"
+                && ReadString(x, "recipient_id", "") == ReadString(offer, "sender_id", "")
+                && ReadString(x, "sender_id", "") == ReadString(offer, "recipient_id", "")
+                && Reign.Relationships.ArrangedMarriagePolicy.PlayerReplyWindow(delivered, ReadDouble(x, "dispatch_day", -1))
+                && Matches(x));
+            if (answer == null) return expires;
+            double received = ReadDouble(answer, "delivered_day", 0);
+            if (received == 0) return Courier(answer);
+            return double.IsFinite(received) && received >= ReadDouble(answer, "dispatch_day", -1) ? received : -1;
         }
 
         private static double WorldTestWeddingEndDay(Dictionary<string, object> action)
@@ -556,10 +655,28 @@ namespace ReignServer
             return Reign.Shared.Rulers.ReignRulerPolicy.Finite(end) && end > 0 ? end : -1;
         }
 
-        private static bool WorldTestActionOverdue(Dictionary<string, object> action, double day)
+        private static bool WorldTestActionOverdue(Dictionary<string, object> action, double day,
+            Dictionary<string, object> nativePayload = null)
         {
-            string status = ReadString(action, "status", "");
+            string status = WorldTestStatus(ReadString(action, "status", ""));
             if (!IsPendingStatus(status)) return false;
+            if (TreatyHearingRecovery.IsAwaitingGovernment(action))
+            {
+                var report = ReadDictionary(action, "report");
+                var native = ReadDictionaryList(ReadDictionary(nativePayload, "nativeOutcomes"), "actions")
+                    .FirstOrDefault(x => ReadString(x, "actionId", "") == ReadString(action, "id", "")
+                        && ReadString(x, "source", "") == TreatyHearingRecovery.Director
+                        && ReadString(x, "type", "") == ReadString(report, "type", "")
+                        && string.Equals(ReadString(x, "status", ""), "executing", StringComparison.OrdinalIgnoreCase));
+                return TreatyHearingRecovery.MissingProgress(day, ReadDouble(report, "worldDay", -1d),
+                    ReadDouble(native, "lastAttemptDay", -1d));
+            }
+            if (status == "wedding_offer_pending")
+            {
+                double deadline = ReadDouble(action, "offerDeadline", -1);
+                // Same one-day processing allowance as the native ceremony receipt.
+                return deadline > 0 && day > deadline + 1d;
+            }
             if (status == "wedding_pending")
             {
                 double end = WorldTestWeddingEndDay(action);
@@ -567,13 +684,18 @@ namespace ReignServer
                 // is a coverage gap, not proof a legitimately booked wedding stalled.
                 return end >= 0 && day > end + 1d;
             }
-            return day - ReadDouble(ReadDictionary(action, "record") ?? action, "createdDay", day) > 1d;
+            double created = ReadDouble(ReadDictionary(action, "record") ?? action, "createdDay", -1);
+            double progress = ReadDouble(ReadDictionary(action, "report"), "worldDay", -1);
+            bool newAttempt = ReadInt(ReadDictionary(action, "report"), "attemptCount", 0) > 1;
+            double since = status == "retry" || newAttempt || created < 0 ? Math.Max(created, progress) : created;
+            return since >= 0 && day - since > 1d;
         }
 
         private static bool IsPendingStatus(string status)
         {
-            string value = ActionPipelineService.NormalizeLookup(status);
-            return DialogueService.ContainsAny(value, "queued", "pending", "delivered", "executing", "retry", "proposed");
+            return WorldTestStatus(status) is "queued" or "enqueued" or "enqueued_immediate" or "pending"
+                or "delivered" or "executing" or "retry" or "proposed" or "in_progress"
+                or "wedding_offer_pending" or "wedding_pending";
         }
 
         private static string WorstWorldTestStatus(IEnumerable<string> statuses)
@@ -688,6 +810,7 @@ namespace ReignServer
                 ["ok"] = true, ["passed"] = passed, ["suite"] = "world_test", ["caseId"] = id,
                 ["name"] = id, ["summary"] = summary, ["durationMs"] = 0
             });
+            VerifyWorldTestActionRollups(add);
             var scheduledWedding = TestDict("status", "wedding_pending", "createdDay", 1d,
                 "result", TestDict("scheduledStartDay", 20d, "scheduledEndDay", 21d));
             add("scheduled_wedding_overdue_uses_ceremony_window",
@@ -1243,6 +1366,22 @@ namespace ReignServer
                         {
                             ["worldTest"] = worldTestRows, ["backups"] = backupRows, ["latest"] = SettingsService.LatestCampaignId()
                         }));
+
+                using var rollupDb = ReignDatabase.OpenCampaignConnection(campaign);
+                RelationshipsService.EnsureRelationshipAndCorrespondenceSchema(rollupDb);
+                Dictionary<string, object> Pipeline() =>
+                    BuildWorldTestPipeline(rollupDb, campaign, "main", 7.25, heartbeat, false, -1);
+                var before = Pipeline();
+                WorldSimulationStore.InsertWorldTestOfferFixture(rollupDb);
+                var after = Pipeline();
+                var summary = ReadDictionary(CompactWorldTestRollup(TestDict("pipeline", after)), "pipeline");
+                add("offer_pipeline_matches_compact_rollup",
+                    ReadInt(summary, "pendingActions", -1) == ReadInt(before, "pendingActions", -1) + 1
+                    && ReadInt(summary, "overdueActions", -1) == ReadInt(before, "overdueActions", -2)
+                    && ReadInt(summary, "offersWithoutTiming", -1) == 0
+                    && after["actionStatuses"] is Dictionary<string, int> counts
+                    && counts.GetValueOrDefault("wedding_offer_pending") == 1,
+                    "Director and letter rows produce one pending offer without a false overdue flag in either view.");
             }
             finally
             {
@@ -1273,6 +1412,70 @@ namespace ReignServer
                 PersistenceService.TryDeleteDirectory(isolatedCampaignsRoot);
             }
             return results;
+        }
+
+        private static void VerifyWorldTestActionRollups(Action<string, bool, string> add)
+        {
+            var offer = TestDict("status", "wedding_offer_pending", "createdDay", 91126.01857);
+            var mail = TestDict("source", "reign_marriage_offer", "sender_id", "leader", "recipient_id", "player",
+                "status", "in_transit", "dispatch_day", 91126.01857, "delivery_day", 91127.47644);
+            bool Late(double day, params Dictionary<string, object>[] letters)
+            {
+                offer["offerDeadline"] = WorldTestOfferDeadline(letters, "main", "leader");
+                return WorldTestActionOverdue(offer, day);
+            }
+            add("offer_courier_window", !Late(91127.02859, mail) && !Late(91128.47644, mail)
+                && Late(91128.47645, mail), "Dispatch gets the actual journey and one processing day.");
+            mail["status"] = "read";
+            mail["delivered_day"] = 91127.48888;
+            mail["read_day"] = 91127.50364;
+            add("offer_reply_window", !Late(91157.48888, mail) && !Late(91158.48888, mail)
+                && Late(91158.48889, mail), "Delivery starts the response period. Reading does not extend it.");
+            var reply = TestDict("source", "reign_marriage_answer", "sender_id", "player", "recipient_id", "leader",
+                "status", "in_transit", "dispatch_day", 91157.4, "delivery_day", 91160d);
+            add("offer_reply_courier", !Late(91161d, mail, reply) && Late(91161.01, mail, reply),
+                "A timely answer may arrive after expiry.");
+            reply["delivered_day"] = 91159d;
+            add("offer_answer_receipt", Late(91160.01, mail, reply), "A delivered answer needs a director receipt.");
+            mail["payload_json"] = Json.Serialize(TestDict("timelineId", "other"));
+            add("offer_missing_evidence", !Late(91200d) && !Late(91200d, mail)
+                && ReadDouble(offer, "offerDeadline", 0) < 0, "Absent or foreign mail leaves timing unknown.");
+
+            Dictionary<string, object> Report(string id, string status, int attempt, int day, string timeline = "main") =>
+                TestDict("id", id, "ts", day, "report", TestDict("timelineId", timeline, "status", status,
+                    "attemptCount", attempt, "worldDay", day));
+            var rows = new List<Dictionary<string, object>>();
+            for (int n = 0; n < 13; n++)
+            {
+                rows.Add(Report("a" + n, n == 12 ? "failed" : "completed", 1, 3));
+                rows.Add(Report("a" + n, "enqueued_immediate", 1, 4));
+            }
+            var empty = Array.Empty<Dictionary<string, object>>();
+            foreach (bool reverse in new[] { false, true })
+            {
+                var actions = ResolveWorldTestActions(reverse ? rows.AsEnumerable().Reverse() : rows, rows.Take(2), "main").Values;
+                var pipeline = TestDict("pendingActions", actions.Count(a => IsPendingStatus(ReadString(a, "status", ""))),
+                    "failedActions", actions.Count(a => IsTerminalFailureStatus(ReadString(a, "status", ""))),
+                    "overdueActions", actions.Count(a => WorldTestActionOverdue(a, 10)));
+                var compact = ReadDictionary(CompactWorldTestRollup(TestDict("pipeline", pipeline)), "pipeline");
+                add("action_terminal_rollup_" + (reverse ? "reverse" : "forward"),
+                    actions.Count(a => ReadString(a, "status", "") == "completed") == 12
+                    && ReadInt(compact, "pendingActions", -1) == 0 && ReadInt(compact, "overdueActions", -1) == 0
+                    && ReadInt(compact, "failedActions", -1) == 1,
+                    "Duplicate acknowledgements preserve twelve completions and one failure in the compact rollup.");
+            }
+            var retried = ResolveWorldTestActions(rows.Concat(new[] { Report("a12", "retry", 2, 5),
+                Report("a12", "failed", 3, 6, "other") }), empty, "main")["a12"];
+            var lateReceipt = Report("a0", "failed", 3, 3);
+            lateReceipt["ts"] = 6;
+            var reopened = ResolveWorldTestActions(rows.Append(lateReceipt), new[] {
+                TestDict("id", "a0", "ts", 5, "status", "queued", "record", TestDict("createdDay", 5d)) }, "main")["a0"];
+            add("action_retry_and_reopen", ReadString(retried, "status", "") == "retry"
+                && !WorldTestActionOverdue(retried, 6) && WorldTestActionOverdue(retried, 6.01)
+                && WorldTestActionOverdue(reopened, 7) && !reopened.ContainsKey("report")
+                && IsPendingStatus("enqueued_immediate") && !IsPendingStatus("not_queued")
+                && !IsTerminalFailureStatus("failed_then_recovered"),
+                "New attempts and reopened records remain visible without cross-timeline receipts or substring matches.");
         }
 
         private static void VerifySocialEventPlayerGainTimeline(Action<string, bool, string> add)
