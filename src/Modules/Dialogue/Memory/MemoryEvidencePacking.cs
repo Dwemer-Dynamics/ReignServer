@@ -148,6 +148,7 @@ namespace ReignServer
                 SourceId = source.SourceId, SourceHash = source.SourceHash, Kind = source.Kind, Text = text ?? source.Text, RankingText = source.RankingText,
                 Owner = source.Owner, Session = source.Session, Revision = source.Revision, Day = source.Day,
                 Score = source.Score, Required = source.Required, RelationshipFoundation = source.RelationshipFoundation,
+                RecallAnswerAnchor = source.RecallAnswerAnchor,
                 SourceTurns = turns ?? source.SourceTurns, SelectionRank = source.SelectionRank, SelectionRelevance = source.SelectionRelevance,
                 PackingText = source.PackingText, PackingTurns = source.PackingTurns, PackingAudit = source.PackingAudit };
 

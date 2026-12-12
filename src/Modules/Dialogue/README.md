@@ -1,5 +1,27 @@
 # Dialogue module (server)
 
+## Conversation budget and memory selection
+
+The writer budgets the final request at 64,000 estimated tokens, including the reply, a 2,048-token margin
+and any provider runtime reserve. The smaller of the configured limit, verified model capacity and writer
+budget controls. Unverified routes keep the existing 48,000-input fallback. Short requests retain their
+existing reply allowance. When space is tight the automatic structured allowance can fall to 8,192 for
+dialogue or 6,144 for events. Higher explicit settings are respected. Diagnostics record adjustments.
+The final check includes provider metadata and tools. It measures serialized characters and estimates the
+cost of decoded message content and framing. It cannot certify a provider token count. An over-budget or
+incomplete request stops before dispatch and preserves required evidence.
+
+The recent window is a candidate set. Keep recent original speech, identity, relationship milestones,
+obligations and the current exchange. Rank older complete exchanges against the current question and search
+for later qualifications. Use bounded summaries and relevant public news as secondary evidence. Recall
+can establish the speaker's report of a story event. Native actions, recipient knowledge and delivery
+require separate evidence. Banter retains its smaller shared-audience budget. Shared group state never
+authorizes a participant to read another participant's private history.
+
+The isolated memory precision suite exercises production retrieval, envelope assembly and wire preflight.
+Compare the historySelection diagnostic with the final provider preflight. The former measures memory
+alone and the latter covers the full request. Neither is a billing record.
+
 The conversation pipeline and memory: conversation sessions and continuity, prompt composition and caching,
 structured actions in dialogue, grounding and claim validation, categorized, semantic and specialist memory, group
 and party conversation, drinking and intoxication, personal gossip, communications, temporary guests, and the final

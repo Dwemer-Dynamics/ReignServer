@@ -243,6 +243,18 @@ namespace ReignServer
                         ollamaKey(ollamaDedicated, "ollama_cloud") }).Single(), "key_id", "") == ollamaDedicated
                     && !GlobalKeyProviderFits(("openrouter", OpenRouterOrigin), "ollama_cloud"));
 
+                var ploofy = GlobalKeyTarget(TestDict(), "ploofyApiKey", catalog);
+                var ploofyKeys = new List<Dictionary<string, object>> {
+                    TestDict("key_id", other, "provider", "custom_openai", "origin", "https://ploofy.ai:443", "configured", true),
+                    TestDict("key_id", keyId, "provider", "ploofy", "origin", "https://ploofy.ai:8443", "configured", true),
+                    ollamaKey(ollamaDedicated, "ollama_cloud") };
+                check("ploofy_custom_key_exact_origin", ploofy == ("ploofy", "https://ploofy.ai:443")
+                    && ReadString(MatchingGlobalKeys(ploofy, ploofyKeys).Single(), "key_id", "") == other
+                    && !GlobalKeyProviderFits(ploofy, "ollama_cloud")
+                    && !GlobalKeyProviderFits(("custom_openai", ploofy.Origin), "ploofy"));
+                ploofyKeys.Add(TestDict("key_id", keyId, "provider", "ploofy", "origin", ploofy.Origin, "configured", true));
+                check("ploofy_prefer_dedicated", ReadString(MatchingGlobalKeys(ploofy, ploofyKeys).Single(), "key_id", "") == keyId);
+
                 // IPv6 literals keep the store's bracketed form; malformed or scoped origins are refused.
                 const string loopback6 = "http://[::1]:1234";
                 var v6 = new Dictionary<string, object> { ["apiUrl"] = loopback6 + "/v1", ["globalKeyBindings"] = new Dictionary<string, object> {

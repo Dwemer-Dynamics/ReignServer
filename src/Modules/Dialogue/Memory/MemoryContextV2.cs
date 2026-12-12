@@ -44,6 +44,9 @@ namespace ReignServer
             // Broad raw pair history is protected for the character writer, but
             // does not by itself make a passage mandatory for the evidence reader.
             internal bool RelationshipFoundation;
+            // Retain the retrieval distinction between an answer-bearing original
+            // and a later question or failed recollection that echoes its terms.
+            internal bool? RecallAnswerAnchor;
             internal List<Dictionary<string, object>> SourceTurns = new List<Dictionary<string, object>>();
             internal int? SelectionRank;
             internal double? SelectionRelevance;
@@ -798,8 +801,8 @@ namespace ReignServer
                 var recalledExchanges = FindPrecisionExchanges(connection, plan, knowledge, MemoryRecallLexicalLimit);
                 diagnostics["recallCandidateLimit"] = MemoryRecallLexicalLimit + MemoryRecallSupplementLimit;
                 diagnostics["retainedRecallCandidates"] = recalledExchanges.Count(e => e.Score >= 80);
-                // Preserve the bounded original pool through final allocation;
-                // selecting six again here would lose compound/long replies.
+                // Retain the original pool for small packets. Large packets rank complete
+                // exchanges against the current question before budget admission.
                 foreach (var original in recalledExchanges.Where(e => e.Score >= 80)) original.Required = true;
                 candidates.AddRange(recalledExchanges);
                 foreach (var hit in SemanticHits(semantic, "conversation_turn").Take(24))
@@ -848,12 +851,21 @@ namespace ReignServer
             diagnostics["initialRetrievalMs"] = timer.ElapsedMilliseconds;
             // The guaranteed recent window is independent of relevance ranking and source discovery limits.
             if (durableRead == null) candidates.AddRange(recentWindow);
+            if (durableRead == null)
+                candidates = SelectCompactHistory(candidates, plan, diagnostics);
             candidates = ApplyLocalMemorySelection(candidates, plan, context, settings, diagnostics, shadow);
             var packet = SelectPrecisionEvidence(candidates, Math.Clamp(ReadInt(settings, "memoryPrecisionOrdinaryTokens", 4000), 2000, 8000), plan.SuppliedSources);
             FinalizeMemorySelectionAudit(diagnostics, packet, shadow);
+            if (ReadDictionary(diagnostics, "historySelection") is { } selection)
+            {
+                selection["packetCharacters"] = packet.Text.Length;
+                selection["packetEstimatedTokens"] = WriterTextEstimate(packet.Text);
+            }
             packet.Unresolved.AddRange(unresolved.Distinct(StringComparer.Ordinal));
             var audit = PrecisionEvidenceAudit(packet, plan, shadow ? "shadow" : "precision");
             audit["campaignId"] = campaign;
+            audit["selectedSummaryCount"] = packet.Selected.Count(e => e.Kind == "recent_summary");
+            audit["selectedOriginalCount"] = packet.Selected.SelectMany(e => e.SourceTurns).Select(t => ReadString(t, "id", "")).Distinct().Count();
             audit["exchangeRanking"] = MemoryRecallRankingPolicy;
             audit["recallPolicy"] = MemoryRecallRankingPolicy;
             foreach (var pair in diagnostics) audit[pair.Key] = pair.Value;

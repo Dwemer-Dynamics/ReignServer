@@ -13,10 +13,126 @@ namespace ReignServer
         private const int ConversationUnverifiedInputLimit = 48000;
         private const int ConversationCapacitySafetyReserve = 1024;
         private const int CodexConversationRuntimeReserve = 16384;
-        // Preparation uses the capacity estimates to choose optional context.
-        // Final dispatch enforces source integrity, never an estimated token ceiling.
+        // Scope the conversation budget to writers and their follow-up requests.
+        // Background indexing, profile construction and image requests have separate contracts.
+        private const int WriterWindow = 64000;
+        private const int WriterMargin = 2048;
+        private const string WriterEstimator = "decoded_message_lexical_v1_plus_serialized_metadata_and_framing_estimate";
+
+        private static bool IsConversationWriter(Dictionary<string, object> payload, string requestType)
+        {
+            if (ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight") != null) return true;
+            string route = (requestType ?? "").ToLowerInvariant();
+            return route is "dialogue" or "social_event" or "party_chat" or "party_banter" or "npc_approach"
+                or "correspondence" or "generated_wilderness_event"
+                || route.Contains("continuity_repair", StringComparison.Ordinal)
+                || new[] { "dialogue_", "party_chat_", "social_event_", "correspondence_", "npc_approach_" }
+                    .Any(prefix => route.StartsWith(prefix, StringComparison.Ordinal) && route.Contains("repair", StringComparison.Ordinal));
+        }
+
+        // Avoid treating JSON escaping of dialogue as model text. Measure the entire
+        // final request: replace each escaped string content by its decoded cost,
+        // leaving role labels, schemas, tools, arrays and provider overlays charged.
+        // This is deliberately reported as an estimate. Never infer a cache discount.
+        private static int WriterTextEstimate(string text)
+        {
+            int words = 0, ascii = 0, wide = 0;
+            for (int i = 0; i < text.Length;)
+            {
+                char c = text[i++];
+                if (c > 127)
+                {
+                    if (c is '’' or '“' or '”' or '—' or '–' or '…') wide++;
+                    else if (char.IsSurrogatePair(text, i - 1)) { wide += 4; i++; }
+                    else wide += c < 2048 ? 2 : 3;
+                    continue;
+                }
+                int start = i - 1;
+                if (char.IsAsciiLetter(c))
+                {
+                    while (i < text.Length && char.IsAsciiLetter(text[i]))
+                    {
+                        if (char.IsAsciiLetterUpper(text[i]) && char.IsAsciiLetterLower(text[i - 1])) words++;
+                        i++;
+                    }
+                    int length = i - start;
+                    words += 1 + Math.Max(0, length - 4) / 5;
+                    if (length >= 20) words += length / 4; // opaque IDs or encoded material
+                }
+                else if (char.IsAsciiDigit(c))
+                {
+                    while (i < text.Length && char.IsAsciiDigit(text[i])) i++;
+                    words += (i - start + 2) / 3;
+                }
+                else if (c == ' ')
+                {
+                    while (i < text.Length && text[i] == ' ') i++;
+                    words += (i - start) / 4;
+                }
+                else
+                {
+                    if (i < text.Length && char.IsPunctuation(c) && char.IsPunctuation(text[i])) i++;
+                    words++;
+                }
+                ascii += i - start;
+            }
+            return wide + Math.Max(words, (ascii + 3) / 4);
+        }
+
+        private static int WriterRequestEstimate(Dictionary<string, object> body, string serialized = null)
+        {
+            int remaining = (serialized ?? Json.Serialize(body)).Length;
+            int tokens = 128;
+            foreach (var message in ReadDictionaryList(body, "messages"))
+            {
+                tokens += 8;
+                if (message.TryGetValue("content", out object value) && value is string text)
+                {
+                    remaining -= Json.Serialize(text).Length;
+                    tokens += WriterTextEstimate(text);
+                }
+            }
+            return tokens + Math.Max(0, (remaining + 2) / 3);
+        }
+
+        private static int CompactOutputReserve(string route, int requested, Dictionary<string, object> settings)
+        {
+            // Only the automatic structured-writer floor can be adapted. Keep explicit
+            // larger allowances, small routes, correspondence and repair budgets intact.
+            if (requested != 16000 || route is not ("dialogue" or "social_event" or "party_chat" or "npc_approach")) return requested;
+            return Math.Min(requested, Math.Max(ReadInt(settings, "maxTokens", 900),
+                route is "social_event" or "party_chat" ? 6144 : 8192));
+        }
+
+        internal static void ReserveConversationReply(Dictionary<string, object> settings,
+            Dictionary<string, object> payload, Dictionary<string, object> body)
+        {
+            string route = ReadString(payload, "requestType", "");
+            int output = PositiveCapacityInteger(body, "max_tokens");
+            int compact = CompactOutputReserve(route, output, settings);
+            var prepared = ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight");
+            if (prepared == null || compact >= output || ReadDictionary(payload, "extra")?.ContainsKey("max_tokens") == true) return;
+            int provider = ReadInt(prepared, "verifiedContextTokens", 0);
+            int window = provider > 0 ? Math.Min(provider, WriterWindow) : WriterWindow;
+            int ceiling = ReadInt(prepared, "maxOutputTokens", 0);
+            if ((long)WriterRequestEstimate(body) + output + WriterMargin + ReadInt(prepared, "runtimeReserve", 0) < window
+                && (ceiling == 0 || ceiling >= output)) return;
+            body["max_tokens"] = compact;
+        }
+
+        private static Dictionary<string, object> WriterCapacity(Dictionary<string, object> policy)
+        {
+            int provider = ReadInt(policy, "verifiedContextTokens", 0);
+            int window = provider > 0 ? Math.Min(WriterWindow, provider) : WriterWindow;
+            long remaining = (long)window - ReadInt(policy, "outputReserve", 0) - WriterMargin - ReadInt(policy, "runtimeReserve", 0);
+            policy["inputAllowance"] = (int)Math.Max(0, Math.Min(remaining, ReadInt(policy, "inputAllowance", 0)));
+            policy["safetyReserve"] = WriterMargin;
+            policy["writerWindow"] = window;
+            return policy;
+        }
         internal static bool ConversationProviderPreflightAllowsDispatch(Dictionary<string, object> preflight) =>
-            preflight == null || ReadBool(preflight, "requiredSourceCoverageComplete", false);
+            preflight == null || ReadBool(preflight, "requiredSourceCoverageComplete", false)
+                && (!preflight.ContainsKey("writerWindow") || ReadBool(preflight, "fits", false));
         internal static readonly AsyncLocal<string> CodexCapacityMetadataOverride = new AsyncLocal<string>();
         private static readonly object CodexCapacityMetadataGate = new object();
         private static string CodexCapacityRefreshHome = "";
@@ -186,7 +302,7 @@ namespace ReignServer
 
         internal static bool NeedsContinuityProviderPreflight(Dictionary<string, object> settings,
             Dictionary<string, object> payload, string requestType, bool codexSubscription) =>
-            codexSubscription || settings?.ContainsKey("conversationInputTokenLimit") == true
+            IsConversationWriter(payload, requestType) || codexSubscription || settings?.ContainsKey("conversationInputTokenLimit") == true
                 || ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight") != null
                 || (requestType ?? "").IndexOf("continuity_repair", StringComparison.OrdinalIgnoreCase) >= 0;
 
@@ -267,11 +383,13 @@ namespace ReignServer
             string endpoint = LlmProviderService.UsesCodexSubscription(settings) ? "codex-app-server://local" : LlmProviderService.LlmApiUrl(settings);
             int output = ReadInt(payload, "continuityOutputReserve", requestType == "social_event"
                 ? DialogueService.StructuredEventResponseMaxTokens(settings) : DialogueService.StructuredDialogueResponseMaxTokens(settings));
+            if (requestType == "correspondence") output = ReadInt(payload, "continuityOutputReserve", 2400);
+            if (payload?.ContainsKey("continuityOutputReserve") != true) output = CompactOutputReserve(requestType, output, settings);
             var request = new Dictionary<string, object> { ["maxTokens"] = output, ["requestType"] = requestType };
             var body = LlmProviderService.BuildChatRequestBody(settings, request, new List<Dictionary<string, object>>(), model);
             ConfigurePromptCacheRouting(settings, request, body, endpoint, model, requestType);
             ConfigureReasoningRouting(settings, request, body, endpoint, model, requestType);
-            return ResolveConversationCapacity(settings, body, endpoint, ReadString(body, "model", model), catalog);
+            return WriterCapacity(ResolveConversationCapacity(settings, body, endpoint, ReadString(body, "model", model), catalog));
         }
     }
 }

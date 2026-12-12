@@ -15,7 +15,7 @@ namespace ReignServer
         internal static readonly string[] ChatModelKeys = { "dialogueModel", "characterConstructionModel", "diplomacyModel",
             "eventsModel", "fastModel", "memoryModel", "relationshipModel", "correspondenceModel", "strategyModel",
             "actionPlannerModel", "actionRouterModel" };
-        internal static readonly string[] ChatProviders = { NanoGptProvider, OpenRouterProvider, OllamaCloudProvider, OpenAiCompatibleProvider, CodexSubscriptionProvider };
+        internal static readonly string[] ChatProviders = { NanoGptProvider, OpenRouterProvider, OllamaCloudProvider, PloofyProvider, OpenAiCompatibleProvider, CodexSubscriptionProvider };
 
         // Compatibility only: old settings must not resurrect retired remote memory stages.
         private static readonly string[] RetiredMemorySettings = { "highMemoryMode", "memoryCheckerModel", "memoryCheckerTimeoutMs", "memoryEvidenceModel", "memoryEvidenceTimeoutMs", "memoryEvidenceReasoningEffort", "memoryEvidencePlanningReasoningEffort", "memoryEvidenceInputTokenBudget", "memoryEvidenceAdaptiveRetrieval", "memoryFinalCheckEnabled", "enableMemoryPrecisionHelper", "selectorModel" };
@@ -73,17 +73,30 @@ namespace ReignServer
             var body = new Dictionary<string, object> { ["model"] = model, ["messages"] = messages,
                 ["temperature"] = ReadDouble(payload, "temperature", ReadDouble(settings, "temperature", 0.7d)),
                 ["max_tokens"] = ReadInt(payload, "maxTokens", ReadInt(settings, "maxTokens", 900)), ["stream"] = false };
+            ollamaConversation = false;
+            // Ploofy supports text chat. Keep the selected model, output budget and messages
+            // authoritative, even if a caller supplies another provider's extra options.
+            if (UsesPloofy(settings))
+            {
+                body.Remove("temperature");
+                int budget = ReadInt(body, "max_tokens", 0);
+                int extraBudget = ReadInt(ReadDictionary(payload, "extra"), "max_tokens", budget);
+                if (extraBudget > 0 && extraBudget < budget) body["max_tokens"] = extraBudget;
+                body["messages"] = CharactersService.RequiredPoliticalMessages(payload, messages);
+                DialogueService.ReserveConversationReply(settings, payload, body);
+                return body;
+            }
             foreach (string key in new[] { "response_format", "tools", "tool_choice", "stop", "seed" }) ActionPipelineService.CopyOptional(payload, body, key);
             var extra = ReadDictionary(payload, "extra");
             if (extra != null) foreach (var pair in extra) body[pair.Key] = pair.Value;
             var wireMessages = CharactersService.RequiredPoliticalMessages(payload, ReadDictionaryList(body, "messages"));
             body["messages"] = wireMessages;
-            ollamaConversation = false;
             if (NormalizeLlmProvider(ReadString(settings, "llmProvider", "")) == OllamaCloudProvider)
             {
                 body.Remove("response_format");
                 ollamaConversation = AppendOllamaConversationContract(payload, wireMessages);
             }
+            DialogueService.ReserveConversationReply(settings, payload, body);
             return body;
         }
 
@@ -94,7 +107,7 @@ namespace ReignServer
         private static bool IsNamedLlmApiProvider(Dictionary<string, object> settings)
         {
             string provider = NormalizeLlmProvider(ReadString(settings, "llmProvider", ""));
-            return provider == NanoGptProvider || provider == OpenRouterProvider || provider == OllamaCloudProvider;
+            return provider == NanoGptProvider || provider == OpenRouterProvider || provider == OllamaCloudProvider || provider == PloofyProvider;
         }
 
         // Outbound provider URLs are absolute http(s) with a host and no embedded credentials; anything else (file:, ftp:,
@@ -129,7 +142,8 @@ namespace ReignServer
             return key;
         }
 
-        private static string DefaultChatProviderModel(string provider) => provider == OllamaCloudProvider ? DefaultOllamaCloudModel
+        private static string DefaultChatProviderModel(string provider) => provider == PloofyProvider ? DefaultPloofyModel
+            : provider == OllamaCloudProvider ? DefaultOllamaCloudModel
             : provider == OpenRouterProvider ? "openai/gpt-5.5" : provider == CodexSubscriptionProvider ? "gpt-5.5" : "zai-org/glm-5.2";
 
         internal static bool IsOpenRouterApiUrl(string value)
@@ -142,6 +156,7 @@ namespace ReignServer
         {
             string provider = NormalizeLlmProvider(ReadString(settings, "llmProvider", ""));
             return provider == OpenRouterProvider ? OpenRouterChatUrl
+                : provider == PloofyProvider ? PloofyChatUrl
                 : provider == OllamaCloudProvider ? OllamaCloudChatUrl
                 : provider == NanoGptProvider ? PortraitsService.NanoGptChatCompletionsUrl : ReadString(settings, "apiUrl", "");
         }
@@ -190,7 +205,8 @@ namespace ReignServer
             foreach (string id in ChatProviders)
             {
                 var source = ReadDictionary(supplied, id) ?? ReadDictionary(previousBank, id);
-                bank[id] = ChatModelProfile(source, id == OllamaCloudProvider ? DefaultOllamaCloudModel : id == OpenRouterProvider ? "openai/gpt-5.5" : "gpt-5.5");
+                bank[id] = ChatModelProfile(source, id == PloofyProvider || id == OllamaCloudProvider || id == OpenRouterProvider
+                    ? DefaultChatProviderModel(id) : "gpt-5.5");
             }
             var active = ReadDictionary(bank, provider);
             foreach (string key in ChatModelKeys)
