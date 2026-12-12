@@ -92,10 +92,8 @@ namespace ReignServer
         private static string ReadMarriageAppeal(string content)
         {
             var draft = content.Length > 1500 ? null : TryParseStrictJsonObject(content);
-            return draft != null && draft.Count == 3 && draft.TryGetValue("question", out var question) && question is string q
-                && draft.TryGetValue("wish", out var wish) && wish is string w
-                && draft.TryGetValue("closing", out var closing) && closing is string c
-                ? MarriageLetter.Appeal(q, w, c) : "";
+            return draft != null && draft.Count == 1 && draft.TryGetValue("appeal", out var appeal) && appeal is string text
+                ? MarriageLetter.Appeal(text) : "";
         }
 
         // Project only coarse style signals. Never serialize names, personal memories, private
@@ -116,7 +114,16 @@ namespace ReignServer
             string dreams = string.Join(" ", ReadStringList(motivations, "dreams"));
             string[] Matching(string text, params string[] cues) =>
                 cues.Where(c => text.IndexOf(c, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+            // Only broad aptitudes from the two participants in the evaluated match.
+            // No raw levels, private profile text, hidden traits or invented biography.
+            string[] Strengths(Dictionary<string, object> person)
+            {
+                var skills = ReadDictionary(person, "skills");
+                return new[] { "leadership", "riding", "steward", "tactics", "charm", "medicine", "engineering" }
+                    .Where(skill => ReadInt(skills, skill, 0) >= 100).Take(3).ToArray();
+            }
             return TestDict("writerProposesFor", Role(a, sender), "recipientConsideringFor", Role(b, player),
+                "writerSideStrengths", Strengths(a), "recipientSideStrengths", Strengths(b),
                 "voice", Matching(style, "ironic", "humor", "practical", "blunt", "formal", "warm", "quiet", "restrained", "stern", "poetic"),
                 "imagery", Matching(dreams, "home", "generations", "independent", "honor", "wealth", "peace", "family", "freedom"),
                 "temperament", new[] { "valor", "generosity", "honor", "mercy", "calculating" }
