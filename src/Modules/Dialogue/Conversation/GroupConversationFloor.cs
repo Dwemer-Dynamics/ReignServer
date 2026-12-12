@@ -9,11 +9,47 @@ namespace ReignServer
     {
         internal static bool IsPartyChatWait(Dictionary<string, object> payload) => ReadBool(payload, "partyChatWait", false);
 
+        internal static bool IsRegularPartyChat(Dictionary<string, object> payload)
+        {
+            string sceneInterface = ReadString(payload, "sceneInterface", "");
+            string lifeContext = ReadString(payload, "npcLifeContext", "party");
+            return ReadString(payload, "mode", "party_chat").Equals("party_chat", StringComparison.OrdinalIgnoreCase)
+                && !ReadBool(payload, "familyChambers", false)
+                && !ReadBool(payload, "castleOpening", false)
+                && string.IsNullOrWhiteSpace(ReadFirstString(payload, "castleDialoguePrompt", "approachRequestId"))
+                && !lifeContext.StartsWith("castle:", StringComparison.OrdinalIgnoreCase)
+                && !lifeContext.StartsWith("home:", StringComparison.OrdinalIgnoreCase)
+                && sceneInterface != "castle_keep_location"
+                && sceneInterface != "settlement_home"
+                && sceneInterface != "temporary_guest_review";
+        }
+
+        internal static Dictionary<string, object> PartyChatAudienceError(Dictionary<string, object> payload)
+        {
+            if (!IsRegularPartyChat(payload)) return null;
+
+            string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
+            var participants = GroupConversationParticipantIds(payload)
+                .Concat(ReadStringList(payload, "participants"))
+                .Concat(ReadStringList(payload, "npcLifeAudienceIds"));
+            if (ReadStringList(payload, "activeHeroIds").Count == 0)
+                participants = participants.Concat(ReadDictionaryList(payload, "attendees").Select(CampaignFileService.CharacterIdFrom));
+            string speaker = FirstNonEmpty(ReadFirstString(payload, "speakerHeroStringId", "heroStringId", "heroId", "characterId"),
+                CampaignFileService.CharacterIdFrom(ReadDictionary(payload, "speaker") ?? new Dictionary<string, object>()));
+            int npcCount = participants.Append(speaker)
+                .Where(id => !string.IsNullOrWhiteSpace(id) && !id.Equals(player, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            return npcCount <= PartyChatAudience.MaximumNpcSpeakers ? null : TestDict(
+                "ok", false, "error", $"Party Chat allows up to {PartyChatAudience.MaximumSpeakers} active speakers, including the player.");
+        }
+
         // Provider-free ordering and retry binding only. Every present NPC gets
         // a contextual writer opportunity; personality and scene context guide
         // the writer's speech-or-quiet decision, never a mechanical prefilter.
         internal static Dictionary<string, object> GroupConversationFloorApi(Dictionary<string, object> payload)
         {
+            var audienceError = PartyChatAudienceError(payload);
+            if (audienceError != null) return audienceError;
             string contribution = ReadString(payload, "contributionId", "");
             if (contribution.Length > 0) payload["sceneTurnId"] = contribution;
             var plan = ResolveGroupConversationFloor(payload);
@@ -64,7 +100,8 @@ namespace ReignServer
             string text = ReadString(payload, "playerText", "");
             string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
             var profiles = ReadDictionaryList(payload, "attendees");
-            var active = ReadStringList(payload, "activeHeroIds").Where(id => id.Length > 0 && id != player)
+            var active = ReadStringList(payload, "activeHeroIds")
+                .Where(id => id.Length > 0 && !id.Equals(player, StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (campaign.Length == 0 || session.Length == 0 || beat.Length == 0 || active.Count == 0 || active.Count > 64)
                 return TestDict("ok", false, "error", "A group speaking turn requires a campaign, session, turn and bounded audience.");

@@ -522,7 +522,7 @@ namespace ReignServer
                 }
                 else if (subsystem == "actions")
                 {
-                    rows = ReadWorldTestActions(campaignId);
+                    rows = ReadWorldTestActions(campaignId, timelineId);
                     rows.AddRange(WorldSimulationStore.SelectRelationshipNativeTargets2(connection));
                 }
                 else

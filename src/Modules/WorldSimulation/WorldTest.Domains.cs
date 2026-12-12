@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Reign.Core.Contracts.Government;
 
 namespace ReignServer
 {
@@ -502,7 +503,7 @@ namespace ReignServer
         {
             List<Dictionary<string, object>> events = ReadWorldTestDiplomacyEvents(campaignId);
             Dictionary<string, object> state = DiplomacyService.ReadDirectorState(campaignId);
-            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId);
+            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId, timelineId);
             List<Dictionary<string, object>> diplomaticActions = actions.Where(x =>
             {
                 Dictionary<string, object> record = ReadDictionary(x, "record") ?? x;
@@ -510,6 +511,8 @@ namespace ReignServer
             }).ToList();
             int failed = diplomaticActions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")));
             int pending = diplomaticActions.Count(x => IsPendingStatus(ReadString(x, "status", "")));
+            var stalledHearings = diplomaticActions.Where(x => TreatyHearingRecovery.IsAwaitingGovernment(x)
+                && WorldTestActionOverdue(x, latestDay, nativePayload)).ToList();
             List<Dictionary<string, object>> nativeAgreements =
                 ReadDictionaryList(ReadDictionary(nativePayload,
                     "nativeOutcomes") ?? new Dictionary<string, object>(),
@@ -534,7 +537,7 @@ namespace ReignServer
             bool enabled = LatestFeatureFlagFromPayload(campaignId, "worldDiplomacyEnabled", true);
             string status = !enabled ? "disabled" : lastEvaluation < 0 ? "insufficient_data"
                 : failed > 0 || missingAgreementReceipts.Count > 0 ? "error"
-                : latestDay - lastEvaluation > 3d ? "warning" : "healthy";
+                : stalledHearings.Count > 0 || latestDay - lastEvaluation > 3d ? "warning" : "healthy";
             Dictionary<string, int> commands = CountBy(events, "command");
             Dictionary<string, int> outcomes = CountBy(events, "outcome");
             Dictionary<string, int> actors = CountBy(events, "actorKingdomName");
@@ -542,6 +545,9 @@ namespace ReignServer
             if (failed > 0) anomalies.Add(failed + " diplomatic actions failed.");
             if (lastEvaluation >= 0 && latestDay - lastEvaluation > 3d) anomalies.Add("Diplomacy evaluation is past its three-day cadence.");
             if (pending > 0) anomalies.Add(pending + " diplomatic actions remain pending.");
+            foreach (var stalled in stalledHearings.Take(10))
+                anomalies.Add("Government hearing action " + ReadString(stalled, "id", "")
+                    + " has no fresh native progress for over a campaign day. Check its saved hearing and action queue.");
             if (missingAgreementReceipts.Count > 0)
                 anomalies.Add(missingAgreementReceipts.Count
                     + " completed treaty actions are absent from the next native agreement heartbeat.");

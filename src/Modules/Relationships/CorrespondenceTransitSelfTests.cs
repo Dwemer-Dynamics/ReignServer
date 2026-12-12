@@ -84,6 +84,45 @@ namespace ReignServer
                         && Near(ReadDouble(scaledReplay, "deliveryDay", 0), 302.375d)
                         && ReadBool(scaledReplay, "replayed", false));
                 }
+                var proposal = TestDict("campaignId", campaign, "senderId", "rhydan", "recipientId", "player",
+                    "source", "reign_marriage_offer", "reason", "offer_rhydan", "timelineId", "main",
+                    "body", Reign.Relationships.MarriageInvitationText.Render("Rhydan", "Michael", "my daughter Owelis", "you", false, true),
+                    "composeMarriageInvitation", true, "dispatchDay", 190d, "deliveryDay", 194d);
+                int calls = 0;
+                string Offline(Dictionary<string, object> _) { calls++; throw new TimeoutException(); }
+                var first = DispatchMarriageInvitation(proposal, Offline);
+                var replay = DispatchMarriageInvitation(proposal, Offline);
+                Check("marriage_provider_failure_sends_once", calls == 1 && ReadBool(first, "ok", false)
+                    && ReadBool(replay, "deduplicated", false) && ReadString(first, "letterId", "") == ReadString(replay, "letterId", "-")
+                    && Near(ReadDouble(first, "deliveryDay", 0), ReadDouble(replay, "deliveryDay", -1)));
+                var context = InvitationContext(TestDict("heroA", TestDict("fatherId", "rhydan",
+                    "skills", TestDict("riding", 135, "steward", 44, "private", 150)),
+                    "heroB", TestDict("heroStringId", "player"), "marriageTerms", TestDict("fee", 1933)), "rhydan", "player",
+                    TestDict("nativeVoice", "ironic", "socialMask", "hidden"), TestDict("valor", 1),
+                    TestDict("dreams", new[] { "private home" }), TestDict("trust", -10));
+                string visible = Json.Serialize(context);
+                Check("marriage_style_excludes_private_payload", visible.Contains("ironic") && visible.Contains("guarded")
+                    && visible.Contains("child") && visible.Contains("self") && !visible.Contains("hidden")
+                    && visible.Contains("riding") && !visible.Contains("steward") && !visible.Contains("135")
+                    && !visible.Contains("1933") && !visible.Contains("private"));
+                const string originalAppeal = "I hope the road between our halls might wear smooth beneath the feet of guests. " +
+                    "Could a marriage find a better measure of its worth?";
+                var answer = TestDict("appeal", originalAppeal);
+                string prose = ReadMarriageAppeal(Json.Serialize(answer));
+                answer["terms"] = "Rhydan receives 1933 denars";
+                Check("marriage_original_prose_survives", prose == originalAppeal);
+                Check("marriage_draft_is_closed_to_terms",
+                    ReadMarriageAppeal(Json.Serialize(TestDict("appeal", originalAppeal + " I hope you pay me in gold."))) == ""
+                    && ReadMarriageAppeal(Json.Serialize(answer)) == "" && ReadMarriageAppeal("not json") == "");
+                proposal["reason"] = "second_offer";
+                var written = DispatchMarriageInvitation(proposal, _ => prose);
+                using (var stored = ReignDatabase.OpenCampaignConnection(campaign))
+                {
+                    var original = RelationshipsStore.SelectLetters9(stored, TestDict("id", ReadString(first, "letterId", ""))).Single();
+                    var generated = RelationshipsStore.SelectLetters9(stored, TestDict("id", ReadString(written, "letterId", ""))).Single();
+                    Check("marriage_stored_prose_preserves_proposal", ReadString(original, "body", "") == (string)proposal["body"]
+                        && ReadString(generated, "body", "") == ((string)proposal["body"]).Replace(Reign.Relationships.MarriageInvitationText.Fallback, prose));
+                }
                 string invitationId = Guid.NewGuid().ToString("N");
                 var invitation = TestDict("campaignId", campaign, "senderId", "unmet_ruler", "recipientId", "player",
                     "source", Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource, "reason", invitationId,

@@ -467,13 +467,28 @@ namespace ReignServer
             List<string> originLords, List<string> targetLords, out string status)
         {
             Dictionary<string, object> fallback = DefaultPoliticalPressureTraitRoutes(archetype, origin, target);
-            Dictionary<string, object> request = new Dictionary<string, object>
+            var request = BuildPoliticalPressureTraitRequest(campaignId, incidentId, archetype, severity,
+                origin, target, originLords, targetLords);
+            return ReadPoliticalPressureTraitRoutes(RequestPoliticalPressurePreparation(request), fallback, out status);
+        }
+
+        private static Dictionary<string, object> BuildPoliticalPressureTraitRequest(string campaignId,
+            string incidentId, PoliticalPressureArchetype archetype, string severity,
+            Dictionary<string, object> origin, Dictionary<string, object> target,
+            List<string> originLords, List<string> targetLords)
+        {
+            return new Dictionary<string, object>
             {
                 ["requestType"] = "political_pressure_trait_selector", ["campaignId"] = campaignId,
                 ["correlationId"] = incidentId + ":traits", ["eventId"] = incidentId,
-                ["reasoningDisabled"] = true, ["temperature"] = 0d, ["maxTokens"] = 220,
+                // Mandatory reasoning shares the completion budget with all six trait objects.
+                ["reasoningDisabled"] = true, ["temperature"] = 0d, ["maxTokens"] = 1024,
                 ["response_format"] = new Dictionary<string, object> { ["type"] = "json_object" },
-                ["system"] = "You are Reign's bounded political-pressure trait classifier. Choose exactly three distinct IDs from compassion,boldness,honor,loyalty,responsibility,courage,judgment for each ruler. For every trait return highFavors as support_lords or preserve_relations and a reason under 12 words. Use only supplied facts. Do not output trait scores, dice, calculations, actions, or outcomes. Return JSON with origin and target objects, each containing a traits array.",
+                ["system"] = "You are Reign's bounded political-pressure trait classifier. Return only compact JSON with origin and target objects. "
+                    + "Each ruler's traits array must contain exactly three objects with keys id, highFavors, reason. "
+                    + "For each ruler choose three distinct id values from " + string.Join(", ", PoliticalPressureVirtues) + ". "
+                    + "Set highFavors to support_lords or preserve_relations and give a reason under 12 words for each trait. "
+                    + "Use only supplied facts. Do not output trait scores, dice, calculations, actions, or outcomes.",
                 ["prompt"] = Json.Serialize(new Dictionary<string, object>
                 {
                     ["polarity"] = archetype.Polarity, ["channel"] = archetype.Channel, ["severity"] = severity,
@@ -482,7 +497,11 @@ namespace ReignServer
                     ["target"] = CompactPoliticalPressureRulerContext(target, origin, targetLords)
                 })
             };
-            Dictionary<string, object> llm = RequestPoliticalPressurePreparation(request);
+        }
+
+        private static Dictionary<string, object> ReadPoliticalPressureTraitRoutes(
+            Dictionary<string, object> llm, Dictionary<string, object> fallback, out string status)
+        {
             Dictionary<string, object> parsed = ReadBool(llm, "ok", false)
                 ? TryParseJsonObject(ReadString(llm, "content", "")) : null;
             if (ValidatePoliticalPressureTraitRoutes(parsed))
@@ -553,6 +572,8 @@ namespace ReignServer
             foreach (string side in new[] { "origin", "target" })
             {
                 Dictionary<string, object> route = ReadDictionary(routes, side);
+                // ReadDictionaryList skips non-objects. Check the actual array length first.
+                if (route == null || !route.TryGetValue("traits", out var raw) || raw is not IList { Count: 3 }) return false;
                 List<Dictionary<string, object>> traits = ReadDictionaryList(route, "traits");
                 if (traits.Count != 3) return false;
                 if (traits.Select(x => ReadString(x, "id", "")).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3) return false;

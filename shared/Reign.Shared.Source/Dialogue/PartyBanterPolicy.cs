@@ -8,6 +8,17 @@ namespace Reign.Shared.Dialogue
     {
         public const int DefaultResponses = 6, DefaultCharacters = 360;
         public const double CooldownDays = 8d / 24d;
+        // Status can only reveal new drafts while generation is in progress.
+        // Re-evaluate readability every frame so opening the panel wakes a
+        // waiting reader immediately. Delivery itself has its own reading clock.
+        public static double PollSeconds(bool active, bool generationDone, bool readable,
+            bool waitingForDraft, bool traveling)
+        {
+            if (!active) return traveling ? 5 : 60;
+            if (generationDone || !readable) return 30; // settings and recovery
+            return waitingForDraft ? .5 : 5;
+        }
+
         public static bool CanStart(bool enabled, bool traveling, bool active, bool chatOpen,
             int eligibleCount, double worldDay, double endedDay, double realSeconds, double retryAfter) =>
             enabled && traveling && !active && !chatOpen && eligibleCount >= 2

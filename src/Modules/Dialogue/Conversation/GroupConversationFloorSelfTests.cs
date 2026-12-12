@@ -84,6 +84,10 @@ namespace ReignServer
                 var changed = CloneDictionary(payload); changed["playerText"] = "A different request with the same turn id.";
                 Check("changed_retry_input_rejected", !ReadBool(GroupConversationFloorApi(changed), "ok", true));
                 var waitBeat = CloneDictionary(payload);
+                // A native Wait is a fresh beat without the preceding Send receipt.
+                waitBeat.Remove("contributionId");
+                waitBeat.Remove("inputSourceId");
+                waitBeat.Remove("inputReceipt");
                 string waitId = "floor-session_wait_" + Guid.NewGuid().ToString("N");
                 waitBeat["sceneTurnId"] = waitBeat["turnId"] = waitId;
                 waitBeat["playerText"] = "";
@@ -111,9 +115,9 @@ namespace ReignServer
                     "Lysa, let us go to the river.", "wait-reply", 12);
                 using (var waitConnection = ReignDatabase.OpenCampaignConnection(campaign))
                 {
-                    var saved = DialogueStore.SelectConversationTurns31(waitConnection, TestDict("session", "floor-session", "beat", waitId));
+                    var saved = DialogueStore.SelectConversationTurns12(waitConnection, TestDict("session", "floor-session", "exchange", waitId));
                     Check("wait_publication_has_only_the_npc_row", saved.Count == 1 && ReadString(saved[0], "role", "") == "npc"
-                        && ReadStringList(storedWait, "turnIds").Count == 1);
+                        && ReadStringList(storedWait, "turnIds").SequenceEqual(new[] { ReadString(saved[0], "turn_id", "") }));
                 }
                 payload = CloneDictionary(payload);
                 payload["sceneTurnId"] = "floor-2"; payload["turnId"] = "floor-2"; payload["contributionId"] = "floor-2";
@@ -286,7 +290,75 @@ namespace ReignServer
                 ReignPostgreSqlStorage.DropCampaign(campaign);
                 PersistenceService.TryDeleteDirectory(Path.Combine(CampaignFileService.CampaignsRoot(), CampaignFileService.SafePathSegment(campaign, "campaign")));
             }
+            CheckWidePartyChatAudience(Check);
             return tests;
+        }
+
+        private static void CheckWidePartyChatAudience(Action<string, bool, object> check)
+        {
+            string campaign = "group_floor_wide_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                var fullRoster = Enumerable.Range(1, 11).Select(i => "party_npc_" + i).ToArray();
+                Dictionary<string, object> WideTurn(string turn, string[] npcs, string address) => TestDict(
+                    "campaignId", campaign, "conversationSessionId", "wide-party-session", "sceneTurnId", turn,
+                    "timelineId", "floor-timeline", "worldDay", 1d, "mode", "party_chat",
+                    "playerHeroStringId", "player", "playerText", address + ", what do you think?",
+                    "activeHeroIds", npcs, "participants", npcs.Append("player").ToArray(),
+                    "attendees", npcs.Select(id => TestDict("heroStringId", id, "name", id)).ToList());
+                var tenNpcs = fullRoster.Take(10).ToArray();
+                var fullTurn = WideTurn("full", tenNpcs, tenNpcs.Last());
+                var fullPlan = GroupConversationFloorApi(fullTurn);
+                check("ten_npcs_plus_player_reserves_each_response_and_prioritizes_named_npc",
+                    ReadBool(fullPlan, "ok", false)
+                    && ReadStringList(fullPlan, "responseOrder").FirstOrDefault() == tenNpcs.Last()
+                    && ReadStringList(fullPlan, "responseOrder").ToHashSet().SetEquals(tenNpcs)
+                    && ReadInt(fullPlan, "providerCalls", -1) == 0, fullPlan);
+                var rotated = fullRoster.Skip(1).ToArray();
+                var rotatedPlan = GroupConversationFloorApi(WideTurn("rotated", rotated, rotated.Last()));
+                check("rotation_releases_one_seat_and_routes_to_the_new_speaker",
+                    ReadBool(rotatedPlan, "ok", false)
+                    && ReadStringList(rotatedPlan, "responseOrder").FirstOrDefault() == rotated.Last()
+                    && ReadStringList(rotatedPlan, "responseOrder").ToHashSet().SetEquals(rotated), rotatedPlan);
+                var waiting = WideTurn("wide-party-session_wait_" + Guid.NewGuid().ToString("N"), rotated, "");
+                waiting["playerText"] = "";
+                waiting["partyChatWait"] = true;
+                var waitPlan = GroupConversationFloorApi(waiting);
+                check("ten_npc_wait_preserves_the_floor_without_new_player_speech",
+                    ReadBool(waitPlan, "partyChatWait", false)
+                    && ReadStringList(waitPlan, "responseOrder").ToHashSet().SetEquals(rotated)
+                    && !waitPlan.ContainsKey("inputReceipt"), waitPlan);
+
+                var overflowTurn = WideTurn("overflow", fullRoster, fullRoster.Last());
+                var overflow = GroupConversationFloorApi(overflowTurn);
+                check("party_rejects_eleventh_npc_before_planning",
+                    !ReadBool(overflow, "ok", true) && ReadString(overflow, "error", "").Contains("including the player"), overflow);
+                var legacyOverflow = CloneDictionary(overflowTurn);
+                legacyOverflow.Remove("activeHeroIds");
+                check("party_legacy_response_cannot_bypass_cap",
+                    !ReadBool(PartyChatRespond(legacyOverflow), "ok", true), null);
+                var extraListener = WideTurn("extra-listener", tenNpcs, tenNpcs.Last());
+                extraListener["participants"] = fullRoster.Append("player").ToArray();
+                check("extra_audience_member_cannot_bypass_cap",
+                    !ReadBool(GroupConversationFloorApi(extraListener), "ok", true), null);
+
+                var castleTurn = WideTurn("castle", fullRoster, fullRoster.Last());
+                castleTurn["sceneInterface"] = "castle_keep_location";
+                var castlePlan = GroupConversationFloorApi(castleTurn);
+                check("castle_planner_keeps_its_previous_audience_limit",
+                    ReadBool(castlePlan, "ok", false) && ReadStringList(castlePlan, "responseOrder").Count == 11, castlePlan);
+                var eventTurn = WideTurn("event", fullRoster, fullRoster.Last());
+                eventTurn["mode"] = "social_event";
+                var wideEventPlan = GroupConversationFloorApi(eventTurn);
+                check("social_event_planner_keeps_its_previous_audience_limit",
+                    ReadBool(wideEventPlan, "ok", false) && ReadStringList(wideEventPlan, "responseOrder").Count == 11, wideEventPlan);
+            }
+            catch (Exception ex) { check("wide_party_exception", false, DialogueService.LimitText(ex.ToString(), 2200)); }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(Path.Combine(CampaignFileService.CampaignsRoot(), CampaignFileService.SafePathSegment(campaign, "campaign")));
+            }
         }
     }
 }

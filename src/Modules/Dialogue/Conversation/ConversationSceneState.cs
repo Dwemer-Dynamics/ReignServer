@@ -1087,6 +1087,9 @@ Use only supplied heroStringId values.";
         {
             List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
             Action<string, bool, object> add = (id, pass, data) => rows.Add(new Dictionary<string, object> { ["id"] = id, ["passed"] = pass, ["data"] = data });
+#if !REIGN_EXCLUDE_VERIFICATION
+            CheckNobleWhereabouts(add);
+#endif
 
             // Pin this user-approved snapshot, including UTF-8 BOM and EOF.
             var expectedBaths = new Dictionary<string, string>

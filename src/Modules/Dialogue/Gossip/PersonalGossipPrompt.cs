@@ -64,7 +64,7 @@ The server independently binds the exact public quotation to accepted source tur
 Use public_accusation or public_commendation when the author makes a substantive public allegation or commendation. Its subject is the person praised or accused, who can be absent. A name used to address the listener is separate. Give the actual subject's spoken name and keep the original attribution, exact words and qualifications. An allegation establishes only who said it. A defense, opinion on policy, performance, denial or quotation of somebody else's words does not make its speaker the accuser. Use public_familiarity for an intimate form of address that actually risks a breach of public etiquette given the relationship and occasion, improper_flirtation for overt improper courtship, or sovereign_humiliation for a deliberate insult to the sovereign being addressed. A publicly addressed endearment may qualify even if the other person does not reciprocate. Family affection, friendly manners, disagreement and a discussion of love do not establish a breach. Use none for routine conduct. For reciprocal_married_flirtation supply reciprocalQuote from the other participant's publicly spoken response in this same exchange. Your character decides freely what to say.";
 
         private static string BuildPersonalGossipPrompt(string campaign, string hero, Dictionary<string, object> payload, List<string> sourceIds,
-            bool separateIdentitySystemMessage = false)
+            bool separateIdentitySystemMessage = false, bool omitLocalContacts = false)
         {
             if (ReadBool(payload, "officialMemoryFirewall", false)) return "";
             if (!ReadBool(PersonalGossipSettings(), "enabled", true))
@@ -91,7 +91,9 @@ Use public_accusation or public_commendation when the author makes a substantive
                     if (fresh) PublishReadyPersonalGossip(c, campaign, payload);
                     if (fresh) DeliverPersonalGossip(c, campaign, timeline, day);
                     text.AppendLine(PersonalGossipSignalContract);
-                    if (fresh)
+                    // Contact selection itself signals proximity, even without the
+                    // suffix. Preserve delivery and history, omit that list only.
+                    if (fresh && !omitLocalContacts)
                     {
                         var people = ReadDictionaryList(ReadDictionary(payload, "gossipPresence"), "people");
                         var self = people.FirstOrDefault(p => GossipSameId(GossipHeroId(p), hero));
