@@ -229,6 +229,22 @@ namespace ReignServer
                         "evidenceQuote", "That winter has convinced me to care more about public welfare.") }) };
                 var reflection = CharactersService.AcceptedPoliticalReflection(unit, false);
                 bool good = reflection.Count > 0;
+                using (var c = ReignDatabase.OpenCampaignConnection(campaign))
+                {
+                    DialogueService.EnsureAcceptedConversationUnitSchema(c);
+                    DialogueStore.InsertConversationAcceptedUnits(c, TestDict("unit", unit.EventId, "hash", "test",
+                        "generation", "test", "receipt", Json.Serialize(TestDict("politicalReflection", reflection)), "ts", 1L));
+                }
+                Dictionary<string, object> Probe(string timeline, double day) => CharactersService.PoliticalProfilesSync(
+                    TestDict("campaignId", campaign, "timelineId", timeline, "worldDay", day, "reflectionProbe", true, "heroes", Array.Empty<object>()));
+                var probe = Probe("original", 20);
+                var pending = ReadDictionaryList(probe, "reflections");
+                add("government.participation_stationary_reflection_probe", ReadBool(probe, "reflectionProbeComplete", false)
+                    && pending.Count == 1 && ReadString(pending[0], "heroId", "") == "local_notable"
+                    && ReadString(pending[0], "receiptId", "") == ReadString(reflection, "receiptId", "")
+                    && ReadDictionaryList(Probe("original", 19.99999), "reflections").Count == 0
+                    && ReadDictionaryList(Probe("other", 20), "reflections").Count == 0,
+                    "A paused discussion wakes only its speaker on the owning timeline once its clock is reached.", null);
                 unit.CommitEffects = false;
                 bool draftIgnored = CharactersService.AcceptedPoliticalReflection(unit, false).Count == 0;
                 unit.CommitEffects = true; unit.Reply = "Perhaps, but I am not convinced.";

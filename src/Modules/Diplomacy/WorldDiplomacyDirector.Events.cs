@@ -10,15 +10,33 @@ namespace ReignServer
 {
     internal static partial class DiplomacyService
     {
-        private static Dictionary<string, object> BuildDiplomaticEvent(string campaignId, double worldDay, Dictionary<string, object> actor, Dictionary<string, object> target, Dictionary<string, object> candidate, bool accepted, string outcome, string targetReason, string actionId)
+        private static Dictionary<string, object> BuildDiplomaticEvent(string campaignId, double worldDay,
+            Dictionary<string, object> actor, Dictionary<string, object> target,
+            Dictionary<string, object> original, Dictionary<string, object> candidate,
+            bool accepted, string outcome, string targetReason, string actionId,
+            string initiatorAnswerReason, string counterofferFailure, bool counterpartyExecutes,
+            string targetStatement = "", string initiatorStatement = "", Dictionary<string, object> world = null)
         {
             string command = ReadString(candidate, "command", "");
             string actorName = ReadString(actor, "leaderName", "An unnamed ruler");
             string targetName = ReadString(target, "leaderName", "another ruler");
             string actorKingdom = ReadString(actor, "name", "an unnamed kingdom");
             string targetKingdom = ReadString(target, "name", "another kingdom");
-            string summary = BuildDirectorEventSummary(command, actorName, actorKingdom, targetName, targetKingdom, accepted, outcome);
-            return new Dictionary<string, object>
+            bool hasCounteroffer = !ReferenceEquals(original, candidate);
+            Dictionary<string, object> terms = ReadDictionary(candidate, "terms") ?? new Dictionary<string, object>();
+            var dispatchDraft = new Dictionary<string, object>
+            {
+                ["originalCommand"] = ReadString(original, "command", ""),
+                ["hasCounteroffer"] = hasCounteroffer,
+                ["openingStatement"] = ReadString(original, "dispatchOpeningStatement", ""),
+                ["targetStatement"] = DirectorDispatchStatement(targetStatement),
+                ["initiatorStatement"] = DirectorDispatchStatement(initiatorStatement),
+                ["counterofferFailure"] = counterofferFailure,
+                ["openingTerms"] = DirectorDispatchTerms(original, actor, target, world),
+                ["finalTerms"] = DirectorDispatchTerms(candidate,
+                    counterpartyExecutes ? target : actor, counterpartyExecutes ? actor : target, world)
+            };
+            Dictionary<string, object> diplomaticEvent = new Dictionary<string, object>
             {
                 ["eventId"] = Guid.NewGuid().ToString("N"),
                 ["campaignId"] = campaignId,
@@ -29,15 +47,16 @@ namespace ReignServer
                 ["command"] = command,
                 ["accepted"] = accepted,
                 ["outcome"] = HumanizeDirectorOutcome(outcome),
-                ["title"] = IsDirectorAllianceProposal(candidate) ? (accepted ? "Alliance Package" : "Alliance Package Refused") : DirectorEventTitle(command, accepted),
-                ["summary"] = summary,
-                ["terms"] = ReadDictionary(candidate, "terms") ?? new Dictionary<string, object>(),
-                ["termsText"] = BuildDirectorTermsText(ReadDictionary(candidate, "terms")),
+                ["title"] = "News from the courts",
+                ["summary"] = "",
+                ["terms"] = terms,
+                ["termsText"] = "",
+                ["dispatchDraft"] = dispatchDraft,
                 ["actorHeroId"] = ReadString(actor, "leaderHeroId", ""),
                 ["actorName"] = actorName,
                 ["actorKingdomId"] = ReadString(actor, "kingdomId", ""),
                 ["actorKingdomName"] = actorKingdom,
-                ["actorPublicReason"] = ReadString(candidate, "publicReason", ""),
+                ["actorPublicReason"] = ReadString(original, "publicReason", ""),
                 ["targetHeroId"] = ReadString(target, "leaderHeroId", ""),
                 ["targetName"] = targetName,
                 ["targetKingdomId"] = ReadString(target, "kingdomId", ""),
@@ -66,6 +85,20 @@ namespace ReignServer
                 ["delivered"] = false,
                 ["acknowledged"] = false
             };
+            if (hasCounteroffer)
+            {
+                diplomaticEvent["originalProposal"] = new Dictionary<string, object>
+                {
+                    ["command"] = ReadString(original, "command", ""),
+                    ["targetSettlementId"] = ReadString(original, "targetSettlementId", ""),
+                    ["terms"] = ReadDictionary(original, "terms") ?? new Dictionary<string, object>(),
+                    ["publicReason"] = ReadString(original, "publicReason", "")
+                };
+                diplomaticEvent["initiatorAnswerReason"] = initiatorAnswerReason;
+                diplomaticEvent["counterofferFailure"] = counterofferFailure;
+            }
+            TryFinalizeDirectorDispatch(diplomaticEvent);
+            return diplomaticEvent;
         }
 
         internal static void QueueDiplomaticEvent(string campaignId, Dictionary<string, object> diplomaticEvent)
@@ -79,6 +112,14 @@ namespace ReignServer
                 CampaignFileService.AppendJsonLineToPath(CampaignFileService.CampaignFile(campaignId, "diplomacy", "events.jsonl"), diplomaticEvent);
                 if (!ReadBool(diplomaticEvent, "accepted", false)) AppendDiplomaticConsequence(campaignId, diplomaticEvent);
             }
+            PublishDiplomaticWorldMemory(campaignId, diplomaticEvent);
+        }
+
+        private static void PublishDiplomaticWorldMemory(string campaignId,
+            Dictionary<string, object> diplomaticEvent)
+        {
+            if (IsDirectorDispatch(diplomaticEvent) && !IsPublicDirectorAnnouncement(diplomaticEvent))
+                return;
             try
             {
                 List<string> participants = new[]
@@ -93,7 +134,7 @@ namespace ReignServer
                     ["eventType"] = "world_diplomacy",
                     ["eventSubtype"] = ReadFirstString(diplomaticEvent, "command", "actionType", "intent"),
                     ["worldDay"] = ReadDouble(diplomaticEvent, "worldDay", 0d),
-                    ["summary"] = ReadString(diplomaticEvent, "summary", ""),
+                    ["summary"] = JoinDirectorDispatchReport(diplomaticEvent),
                     ["participants"] = participants,
                     ["aboutEntityIds"] = participants,
                     ["visibility"] = "public",
@@ -128,10 +169,14 @@ namespace ReignServer
             lock (Program.FileLock)
             {
                 List<Dictionary<string, object>> queue = ReadDiplomaticEventQueue(campaignId);
-                foreach (Dictionary<string, object> item in queue.Where(x => ReadBool(x, "announcementReady", false) && !ReadBool(x, "acknowledged", false)).Take(limit))
+                foreach (Dictionary<string, object> item in queue.Where(x =>
+                    ReadBool(x, "announcementReady", false) && !ReadBool(x, "acknowledged", false)
+                    && (!IsDirectorDispatch(x) || ReadBool(x, "dispatchRendered", false))).Take(limit))
                 {
                     item["lastFetchedTs"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    selected.Add(new Dictionary<string, object>(item, StringComparer.OrdinalIgnoreCase));
+                    selected.Add(IsDirectorDispatch(item)
+                        ? ProjectDiplomaticAnnouncement(item, false)
+                        : new Dictionary<string, object>(item, StringComparer.OrdinalIgnoreCase));
                 }
                 WriteDiplomaticEventQueue(campaignId, queue);
             }
@@ -139,24 +184,33 @@ namespace ReignServer
             {
                 item.Remove("privateDecisionFactors");
                 item.Remove("initiativeDiagnostics");
+                item.Remove("originalProposal");
             }
             return DiplomaticEventsNextResponse.Popups(campaignId, selected).ToDictionary();
         }
 
         private static List<Dictionary<string, object>> PublicDiplomaticAnnouncements(List<Dictionary<string, object>> queue, int limit)
         {
+            return queue.Where(IsPublicDirectorAnnouncement)
+                .Take(Math.Max(1, Math.Min(500, limit)))
+                .Select(item => ProjectDiplomaticAnnouncement(item, true)).ToList();
+        }
+
+        private static Dictionary<string, object> ProjectDiplomaticAnnouncement(
+            Dictionary<string, object> item, bool publicHistory)
+        {
             string[] fields = { "eventId", "actionId", "title", "outcome", "summary", "termsText", "worldDay", "accepted", "acknowledged",
                 "actorHeroId", "actorName", "actorKingdomId", "actorKingdomName", "actorPublicReason",
                 "targetHeroId", "targetName", "targetKingdomId", "targetKingdomName", "targetPublicReason" };
-            // This dedicated director queue already publishes public world-memory
-            // events. Only ready announcements qualify; pending proposals do not.
-            return queue.Where(item => ReadBool(item, "announcementReady", false)
-                    && ReadString(item, "visibility", "public") == "public")
-                .Take(Math.Max(1, Math.Min(500, limit))).Select(item => {
-                    var result = fields.Where(item.ContainsKey).ToDictionary(key => key, key => item[key]);
-                    result["publicAnnouncement"] = true;
-                    return result;
-                }).ToList();
+            var result = fields.Where(item.ContainsKey).ToDictionary(key => key, key => item[key]);
+            if (IsDirectorDispatch(item))
+            {
+                // Stage speech is already attributed inside the dispatch.
+                result["actorPublicReason"] = "";
+                result["targetPublicReason"] = "";
+            }
+            if (publicHistory) result["publicAnnouncement"] = true;
+            return result;
         }
 
         internal static Dictionary<string, object> AcknowledgeDiplomaticEvent(Dictionary<string, object> payload)
@@ -200,6 +254,8 @@ namespace ReignServer
             List<Dictionary<string, object>> pendingRelationshipFeedback =
                 new List<Dictionary<string, object>>();
             List<Dictionary<string, object>> pendingRulerActivity =
+                new List<Dictionary<string, object>>();
+            List<Dictionary<string, object>> pendingPublicDispatches =
                 new List<Dictionary<string, object>>();
             lock (Program.FileLock)
             {
@@ -258,10 +314,13 @@ namespace ReignServer
                             "The ruler yielded to the realm's government and abandoned the proposed action.");
                         string command = ReadString(item, "command", "");
                         item["accepted"] = false;
-                        item["outcome"] = HumanizeDirectorOutcome(resultCode);
-                        item["title"] = DirectorEventTitle(command, false);
-                        item["summary"] = message;
-                        item["governmentResolution"] = resultCode;
+                        if (!IsDirectorDispatch(item))
+                        {
+                            item["outcome"] = HumanizeDirectorOutcome(resultCode);
+                            item["title"] = DirectorEventTitle(command, false);
+                            item["summary"] = message;
+                        }
+                        item["governmentResolution"] = FirstNonEmpty(resultCode, "government_authorization_refused");
                         item["governmentResolutionMessage"] = message;
                         item["consequenceTags"] = DirectorConsequenceTags(command,
                             false, ReadDictionary(item, "terms"));
@@ -273,10 +332,15 @@ namespace ReignServer
                         item["announcementReady"] = false;
                         item["executionError"] = ReadString(report, "message", "Diplomatic action failed in the game client.");
                     }
+                    if (TryFinalizeDirectorDispatch(item))
+                        pendingPublicDispatches.Add(new Dictionary<string, object>(item, StringComparer.OrdinalIgnoreCase));
                     changed = true;
                 }
                 if (changed) WriteDiplomaticEventQueue(campaignId, queue);
             }
+
+            foreach (Dictionary<string, object> item in pendingPublicDispatches)
+                PublishDiplomaticWorldMemory(campaignId, item);
 
             foreach (Dictionary<string, object> item in pendingRulerActivity)
                 RecordRulerDiplomacyEventActivity(campaignId, item,

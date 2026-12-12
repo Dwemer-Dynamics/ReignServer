@@ -136,6 +136,19 @@ namespace ReignServer
             string campaign = ReadString(payload, "campaignId", ""), timeline = ReadString(payload, "timelineId", "main");
             var heroes = ReadDictionaryList(payload, "heroes");
             if (campaign.Length == 0 || heroes.Count > 64) return TestDict("ok", false, "error", "A campaign and at most 64 named characters are required.");
+            if (heroes.Count == 0 && ReadBool(payload, "reflectionProbe", false))
+            {
+                double day = ReadDouble(payload, "worldDay", -1);
+                if (!double.IsFinite(day) || day < 0 || timeline.Length == 0) return TestDict("ok", false);
+                using var c = ReignDatabase.OpenCampaignConnection(campaign);
+                DialogueService.EnsureAcceptedConversationUnitSchema(c);
+                var receipts = CharactersStore.PoliticalReflectionReceipts(c, TestDict("timeline", timeline, "day", day));
+                // Oversized sets use the original full refresh, never a partial result.
+                return TestDict("ok", true, "campaignId", campaign, "timelineId", timeline,
+                    "reflectionProbeComplete", receipts.Count <= 512,
+                    "reflections", receipts.Take(512).Select(r => TestDict("heroId", ReadString(r, "hero_id", ""),
+                        "receiptId", ReadString(r, "receipt_id", ""))).ToList());
+            }
             var profiles = new List<object>();
             foreach (var hero in heroes)
             {

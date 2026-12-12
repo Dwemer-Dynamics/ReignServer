@@ -45,7 +45,16 @@ namespace ReignServer
             check("timeout", !GenerateOpenRouterImage(settings, p, "test", source, "768x1024", (a,b,c,d) => { throw new TimeoutException("fixture"); }).Ok);
             settings.Remove("globalKeyBindings");
             int calls = 0;
-            check("missing_key_never_falls_back", !GenerateOpenRouterImage(settings, p, "test", source, "768x1024", (a,b,c,d) => { calls++; return "{}"; }).Ok && calls == 0);
+            // Keep this missing-key fixture independent of an enrolled installation,
+            // just as the chat provider fixtures do. The unrelated API key remains.
+            bool previousAutoSelection = SettingsService.GlobalKeyAutoSelectionOffForTests;
+            try
+            {
+                SettingsService.GlobalKeyAutoSelectionOffForTests = true;
+                check("missing_key_never_falls_back", !GenerateOpenRouterImage(settings, p, "test", source, "768x1024",
+                    (a,b,c,d) => { calls++; return "{}"; }).Ok && calls == 0);
+            }
+            finally { SettingsService.GlobalKeyAutoSelectionOffForTests = previousAutoSelection; }
             bool rejected = false;
             try { BuildOpenRouterImagePayload("gpt-image-1.5", "test", source, "768x1024"); } catch (ArgumentException) { rejected = true; }
             check("unknown_model_rejected", rejected);

@@ -221,6 +221,7 @@ namespace ReignServer
                 AdvanceCommunications(c, campaign, "main", 10, people);
                 Check("unresolved_revision_never_dispatches_the_stale_version", DialogueSelfTestStore.SelectCommunicationHistory(c).Count == 0
                     && ReadString(DialogueSelfTestStore.SelectCommunicationMessages2(c, TestDict("id", originalId)).Single(), "status", "") == "needs_clarification");
+                Check("clarification_alone_does_not_need_presence", CommunicationIdle(c, "main"));
                 request = "Tell target that I now offer 2400 denars for the school, provided the teachers are paid first.";
                 reply = "I will tell target about your revised offer.";
                 payload = CloneDictionary(payload); payload["playerText"] = request;
@@ -237,10 +238,12 @@ namespace ReignServer
                 AdvanceCommunications(c, campaign, "main", 10, people);
                 Check("open_conversation_has_no_history", DialogueSelfTestStore.SelectCommunicationHistory(c).Count == 0);
                 ReleaseCommunicationSession(c, session, "closed_by_player", 10);
+                Check("queued_message_wakes_only_its_timeline", !CommunicationIdle(c, "main") && CommunicationIdle(c, "other"));
                 AdvanceCommunications(c, campaign, "main", 10, people);
                 row = DialogueSelfTestStore.SelectCommunicationMessages(c).Single();
                 double due = ReadDouble(row, "due_day", 0);
                 Check("dispatch_has_a_real_future_deadline", due > 10 && ReadString(row, "status", "") == "in_transit");
+                Check("transit_keeps_fractional_deadline", !CommunicationIdle(c, "main"));
                 Check("sender_knows_dispatch_without_early_recipient_history", DialogueSelfTestStore.SelectCommunicationHistory(c).Count == 1
                     && ReadString(DialogueSelfTestStore.SelectCommunicationHistory(c).Single(), "owner_id", "") == "source");
                 AdvanceCommunications(c, campaign, "main", due - .00001, people);
@@ -250,6 +253,7 @@ namespace ReignServer
                 Check("unavailable_recipient_waits_without_early_history", DialogueSelfTestStore.SelectCommunicationHistory2(c).Count == 0
                     && ReadString(DialogueSelfTestStore.SelectCommunicationMessages(c).Single(), "status", "") == "awaiting_recipient"
                     && ReadLong(CommunicationReadiness(c, "main", due), "due", -1) == 0);
+                Check("waiting_recipient_needs_presence_even_without_due_count", !CommunicationIdle(c, "main"));
                 target["available"] = true;
                 AdvanceCommunications(c, campaign, "main", due, people);
                 AdvanceCommunications(c, campaign, "main", due + .00001, people);
@@ -267,6 +271,7 @@ namespace ReignServer
                 payload.Remove("memoryAsOfAcceptedSequence");
                 var readiness = CommunicationReadiness(c, "main", due);
                 Check("checkpoint_blocks_pending_reply", ReadLong(readiness, "pending", 0) == 1);
+                Check("real_time_reply_keeps_ticking_when_paused", !CommunicationIdle(c, "main"));
                 var meetingKnowledge = new NpcLivesState { CampaignId = campaign, TimelineId = "main" };
                 meetingKnowledge.Meetings.Add(new NpcSummonedMeeting { Id = "meeting_" + originalId, ProposalId = originalId,
                     IssuerId = "source", TargetId = "target", Purpose = "School meeting", DestinationId = "meeting_town", StayDays = 3, Status = "travelling" });

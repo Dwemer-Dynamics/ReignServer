@@ -47,19 +47,47 @@ namespace Reign.Core.Contracts.Actions
                 // Speech only ranks discovery candidates. It cannot create consent,
                 // change terms, or cause an action to execute.
                 selected.AddRange(rows.Except(pinned)
-                    .OrderByDescending(x => Mentioned(x, conversationText))
+                    .OrderByDescending(x => MentionScore(x, conversationText))
                     .Take(AlternativesPerActorAndKind));
             }
             return selected;
         }
 
-        private static bool Mentioned(ActionPromptAsset asset, string text)
+        // Preserve word and identifier boundaries (e.g. town_1 versus town_10).
+        // The longer exact name wins over a generic part of the same name.
+        public static bool MentionsName(string text, string name)
         {
-            if (string.IsNullOrWhiteSpace(text)) return false;
+            if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(name) || name.Length < 2) return false;
+            bool Word(char c) => c == '_' || char.IsLetterOrDigit(c)
+                || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark;
+            for (int start = 0; start <= text.Length - name.Length;)
+            {
+                int index = text.IndexOf(name, start, StringComparison.OrdinalIgnoreCase);
+                if (index < 0) return false;
+                int end = index + name.Length;
+                if ((index == 0 || !Word(text[index - 1])) && (end == text.Length || !Word(text[end]))) return true;
+                start = index + 1;
+            }
+            return false;
+        }
+
+        private static int MentionScore(ActionPromptAsset asset, string text)
+        {
             string id = Arg(asset.Clause, "assetId");
-            string name = asset.Name.Split('(')[0].Trim();
-            return (id.Length > 2 && text.IndexOf(id, StringComparison.OrdinalIgnoreCase) >= 0)
-                || (name.Length > 2 && text.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (id.Length > 2 && MentionsName(text, id)) return int.MaxValue;
+            string name = asset.Name.Trim();
+            if (MentionsName(text, name)) return name.Length;
+            if (asset.Clause.ActionId == "give.item")
+            {
+                foreach (string suffix in new[] { " (personal)", " (battle)", " (civilian)" })
+                    if (name.EndsWith(suffix, StringComparison.Ordinal)) name = name.Substring(0, name.Length - suffix.Length);
+            }
+            if (asset.Clause.ActionId == "give.workshop")
+            {
+                int separator = name.LastIndexOf(" — ", StringComparison.Ordinal);
+                if (separator > 0 && MentionsName(text, name.Substring(separator + 3))) return separator;
+            }
+            return MentionsName(text, name) ? name.Length : 0;
         }
     }
 
@@ -100,7 +128,7 @@ namespace Reign.Core.Contracts.Actions
         public const int ProtocolVersion = 1;
 
         public static List<string> ValidateDecision(ActionAgreement? offered, ActionDecision decision,
-            string playerId, string npcId, string conversationId, double now)
+            string playerId, string npcId, string conversationId, double now, AgreementChannel channel = AgreementChannel.Unknown)
         {
             var errors = new List<string>();
             if (decision == null || decision.Clauses == null || decision.Reason == null || decision.Kind == null
@@ -135,7 +163,7 @@ namespace Reign.Core.Contracts.Actions
             {
                 try
                 {
-                    var proposal = CreateProposal(offered, decision, playerId, npcId, conversationId, now);
+                    var proposal = CreateProposal(offered, decision, playerId, npcId, conversationId, now, channel);
                     errors.AddRange(AgreementRules.Validate(proposal, ReignActionCatalog.Find, now));
                     if (decision.Kind == "counter" && offered != null && SameExecutableClauses(offered, proposal))
                         errors.Add("A counteroffer must change the offered terms. Include every requested payment or supported condition; use none while still negotiating, or accept only for unconditional consent to the exact offer.");
@@ -151,25 +179,33 @@ namespace Reign.Core.Contracts.Actions
             && offer.PlayerId == playerId && offer.NpcId == npcId && offer.ProposerId == npcId
             && offer.ConversationId == conversationId && offer.Channel == channel
             && !string.IsNullOrEmpty(offer.NpcAcceptedHash) && string.IsNullOrEmpty(offer.PlayerAcceptedHash)
-            && (offer.ExpiresDay == 0 || offer.ExpiresDay >= now);
+            && (offer.ExpiresDay == 0 || offer.ExpiresDay >= now)
+            && offer.NpcAcceptedHash == offer.TermsHash();
 
         public static bool RepeatsPendingNpcOffer(ActionAgreement pending, ActionAgreement candidate, double now) =>
             IsPendingNpcOffer(pending, candidate.PlayerId, candidate.NpcId, candidate.ConversationId, candidate.Channel, now)
-            && pending.AdvancePayment == candidate.AdvancePayment && SameExecutableClauses(pending, candidate)
-            && pending.NpcAcceptedHash == pending.TermsHash();
+            && pending.AdvancePayment == candidate.AdvancePayment && SameExecutableClauses(pending, candidate);
 
-        private static bool SameExecutableClauses(ActionAgreement offered, ActionAgreement proposal)
+        public static bool IsReplyTo(ActionAgreement previous, ActionAgreement current, double now) =>
+            previous.Id == current.Id && previous.Revision < current.Revision
+            && current.ProposerId == current.PlayerId && current.Origin == ActionOrigin.Conversation
+            && current.State == AgreementState.Offered && current.PlayerAcceptedHash == current.TermsHash()
+            && IsPendingNpcOffer(previous, current.PlayerId, current.NpcId, current.ConversationId, current.Channel, now);
+
+        private static bool SameExecutableClauses(ActionAgreement offered, ActionAgreement proposal, bool ignorePrice = false)
         {
             if (offered.Clauses.Count != proposal.Clauses.Count) return false;
             for (int index = 0; index < offered.Clauses.Count; index++)
             {
                 var before = offered.Clauses[index]; var after = proposal.Clauses[index];
+                bool Include(KeyValuePair<string, string> pair) =>
+                    !ignorePrice || before.ActionId != "give.gold" || pair.Key != "quantity";
                 if (before.ActionId != after.ActionId || before.ActorId != after.ActorId || before.RecipientId != after.RecipientId
                     || before.Timing != after.Timing || before.DueDay != after.DueDay || before.DurationDays != after.DurationDays
                     || before.Installments != after.Installments || before.IntervalDays != after.IntervalDays
                     || before.ConditionKind != after.ConditionKind || before.ConditionTargetId != after.ConditionTargetId
-                    || !before.Arguments.OrderBy(x => x.Key, StringComparer.Ordinal)
-                        .SequenceEqual(after.Arguments.OrderBy(x => x.Key, StringComparer.Ordinal))) return false;
+                    || !before.Arguments.Where(Include).OrderBy(x => x.Key, StringComparer.Ordinal)
+                        .SequenceEqual(after.Arguments.Where(Include).OrderBy(x => x.Key, StringComparer.Ordinal))) return false;
             }
             // Generated clause IDs, display wording and the new revision cannot turn
             // an unchanged package into revised terms or supply missing consent.
@@ -210,6 +246,11 @@ namespace Reign.Core.Contracts.Actions
                     Timing = term.Installments > 1 ? TermTiming.Installment : !string.IsNullOrEmpty(term.ConditionKind) ? TermTiming.OnCondition : TermTiming.Immediate
                 });
             }
+            // The decision schema has no payment-order field. Changing a price must
+            // not silently move a retained advance to after fulfillment. Never apply
+            // it to a newly introduced payer or additional payment.
+            result.AdvancePayment = offered?.AdvancePayment == true && result.Clauses.Any(c => c.ActionId == "give.gold")
+                && SameExecutableClauses(offered, result, ignorePrice: true);
             return result;
         }
     }

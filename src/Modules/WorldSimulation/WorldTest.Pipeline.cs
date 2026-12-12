@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Reign.Core.Contracts.Government;
 
 namespace ReignServer
 {
@@ -18,7 +19,7 @@ namespace ReignServer
             List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId);
             int failed = actions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")));
             int pending = actions.Count(x => IsPendingStatus(ReadString(x, "status", "")));
-            int overdue = actions.Count(x => WorldTestActionOverdue(x, latestDay));
+            int overdue = actions.Count(x => WorldTestActionOverdue(x, latestDay, nativePayload));
             int unknownWeddingSchedules = actions.Count(x => ReadString(x, "status", "") == "wedding_pending"
                 && WorldTestWeddingEndDay(x) < 0);
             Dictionary<string, object> saveSync = ReadDictionary(nativePayload, "saveSync") ?? new Dictionary<string, object>();
@@ -556,10 +557,22 @@ namespace ReignServer
             return Reign.Shared.Rulers.ReignRulerPolicy.Finite(end) && end > 0 ? end : -1;
         }
 
-        private static bool WorldTestActionOverdue(Dictionary<string, object> action, double day)
+        private static bool WorldTestActionOverdue(Dictionary<string, object> action, double day,
+            Dictionary<string, object> nativePayload = null)
         {
             string status = ReadString(action, "status", "");
             if (!IsPendingStatus(status)) return false;
+            if (TreatyHearingRecovery.IsAwaitingGovernment(action))
+            {
+                var report = ReadDictionary(action, "report");
+                var native = ReadDictionaryList(ReadDictionary(nativePayload, "nativeOutcomes"), "actions")
+                    .FirstOrDefault(x => ReadString(x, "actionId", "") == ReadString(action, "id", "")
+                        && ReadString(x, "source", "") == TreatyHearingRecovery.Director
+                        && ReadString(x, "type", "") == ReadString(report, "type", "")
+                        && string.Equals(ReadString(x, "status", ""), "executing", StringComparison.OrdinalIgnoreCase));
+                return TreatyHearingRecovery.MissingProgress(day, ReadDouble(report, "worldDay", -1d),
+                    ReadDouble(native, "lastAttemptDay", -1d));
+            }
             if (status == "wedding_pending")
             {
                 double end = WorldTestWeddingEndDay(action);
