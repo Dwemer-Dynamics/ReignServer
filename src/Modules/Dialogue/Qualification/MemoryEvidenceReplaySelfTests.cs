@@ -51,9 +51,9 @@ namespace ReignServer
             var oversizedWireRequest = CloneDictionary(wireRequest);
             oversizedWireRequest["messages"] = new[] { TestDict("role", "user", "content", new string('x', 250000)) };
             var oversizedWire = ReadDictionary(CaptureMemoryReplayProviderRequest(oversizedWireRequest, wireSettings), "providerWireCapture");
-            Check("writer_wire_estimate_advisory_without_truncation", ReadString(oversizedWire, "status", "") == "captured"
+            Check("writer_wire_overflow_blocked_without_truncation", ReadString(oversizedWire, "status", "") == "blocked"
                 && !ReadBool(ReadDictionary(oversizedWire, "providerPreflight"), "fits", true)
-                && ReadBool(ReadDictionary(oversizedWire, "providerPreflight"), "dispatchAllowed", false)
+                && !ReadBool(ReadDictionary(oversizedWire, "providerPreflight"), "dispatchAllowed", true)
                 && ReadString(oversizedWire, "requestJson", "").Contains(new string('x', 250000))
                 && ReadInt(oversizedWire, "providerCalls", -1) == 0);
             var replayCase = TestDict("caseId", "bounded", "observerId", "npc", "peerId", "player", "query", "The orchard?",
@@ -1204,7 +1204,7 @@ namespace ReignServer
                 var capturedFirstWriter = FirstWriter(capturedWorld);
                 int CapacityNeeded(Dictionary<string, object> writer, string field) {
                     var preflight = ReadDictionary(ReadDictionary(ReadDictionary(writer, field), "providerPreflight"), "continuity");
-                    return ReadInt(preflight, "inputTokenByteUpperBound", 0) + ReadInt(preflight, "outputReserve", 0) + ReadInt(preflight, "safetyReserve", 0);
+                    return ReadInt(preflight, "inputTokenEstimate", 0) + ReadInt(preflight, "outputReserve", 0) + ReadInt(preflight, "safetyReserve", 0);
                 }
                 int initialNeed = CapacityNeeded(capturedFirstWriter, "providerWireCapture"), nextNeed = CapacityNeeded(capturedFirstWriter, "nextWriterWireCapture");
                 Check("next_capacity_boundary_fixture_has_larger_followup", initialNeed > 0 && nextNeed > initialNeed,
@@ -1217,12 +1217,12 @@ namespace ReignServer
                     boundaryCapacity["maxOutputTokens"] = new[] { "providerWireCapture", "nextWriterWireCapture" }.Max(field =>
                         ReadInt(ReadDictionary(ReadDictionary(ReadDictionary(capturedFirstWriter, field), "providerPreflight"), "continuity"), "outputReserve", 0));
                     var boundaryWriter = FirstWriter(ReplayMemoryEvidenceFixture(boundaryInput, "next-capacity-boundary"));
-                    Check("over_estimate_next_writer_retains_prior_publication", ReadString(boundaryWriter, "status", "") == "captured_writer_stored_next_read_prepared"
+                    Check("over_estimate_next_writer_retains_prior_publication", ReadString(boundaryWriter, "status", "") == "next_writer_preflight_blocked"
                         && boundaryWriter.ContainsKey("publication")
                         && ReadString(boundaryWriter, "acceptedProse", "") == ReadString(capturedFirstWriter, "acceptedProse", "different"));
                     var nextAdvisory = ReadDictionary(ReadDictionary(boundaryWriter, "nextWriterWireCapture"), "providerPreflight");
-                    Check("over_estimate_next_writer_can_complete_with_intact_evidence", EvidenceWriterReplayComplete(boundaryWriter)
-                        && ReadBool(nextAdvisory, "dispatchAllowed", false) && !ReadBool(nextAdvisory, "fits", true)
+                    Check("over_estimate_next_writer_refused_with_intact_evidence", !EvidenceWriterReplayComplete(boundaryWriter)
+                        && !ReadBool(nextAdvisory, "dispatchAllowed", true) && !ReadBool(nextAdvisory, "fits", true)
                         && ReadInt(boundaryWriter, "providerCalls", -1) == 0, boundaryWriter);
                 }
                 var chronologicalCase = CloneDictionary(capacityWriter);
@@ -1393,7 +1393,7 @@ namespace ReignServer
                 var verifiedPreflight = ReadDictionary(ReadDictionary(ReadDictionary(verifiedWriter, "request"), "promptEnvelope"), "continuityPreflight");
                 Check("writer_replay_capacity_binds_actual_model_and_restores_settings",
                     ReadBool(verifiedPreflight, "capacityVerified", false)
-                    && ReadInt(verifiedPreflight, "inputAllowance", 0) == 1048576 - 16000 - ConversationCapacitySafetyReserve
+                    && ReadInt(verifiedPreflight, "inputAllowance", 0) == WriterWindow - 16000 - WriterMargin
                     && ReadString(verifiedPreflight, "routeKey", "").Contains(":captured-writer:")
                     && ReferenceEquals(savedSettingsScope, LlmProviderService.CodexPerformanceSettings.Value));
                 ReadDictionary(writerConfiguration, "contextCapacity")["validUntilUtc"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("o");
@@ -1404,9 +1404,9 @@ namespace ReignServer
                 var oversizedWriter = CloneDictionary(writerFixture); oversizedWriter["query"] = new string('x', 210000);
                 var capacityFailure = ReplayEvidenceWriter(campaign, "npc", "player", oversizedWriter, CloneDictionary(writerContext), settings, packet, writerTranscript);
                 var oversizedPreflight = ReadDictionary(ReadDictionary(capacityFailure, "providerWireCapture"), "providerPreflight");
-                Check("writer_replay_oversized_preparation_is_advisory_without_publication",
-                    ReadString(capacityFailure, "status", "") == "writer_pending"
-                    && ReadBool(oversizedPreflight, "dispatchAllowed", false) && !ReadBool(oversizedPreflight, "fits", true)
+                Check("writer_replay_oversized_preparation_blocked_without_publication",
+                    ReadString(capacityFailure, "status", "") == "writer_preflight_blocked"
+                    && !ReadBool(oversizedPreflight, "dispatchAllowed", true) && !ReadBool(oversizedPreflight, "fits", true)
                     && ReadString(ReadDictionary(capacityFailure, "providerWireCapture"), "requestJson", "").Contains(new string('x', 210000))
                     && SourceCount() == sourcesBeforeWriter && ReferenceEquals(savedSettingsScope, LlmProviderService.CodexPerformanceSettings.Value), capacityFailure);
                 writerConfiguration["response"] = TestDict("ok", true, "content", "{}");

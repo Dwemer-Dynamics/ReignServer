@@ -416,6 +416,7 @@ namespace ReignServer
             state = WithoutRecallAbsenceState(state, campaignId, heroId, payload);
             var text = new StringBuilder(ConversationContinuityContract).AppendLine(ConversationSourceContract).AppendLine(ConversationQuestionContract).AppendLine(CharacterCommitmentContract);
             text.AppendLine("A previous failed recall is not evidence that an earlier conversation never happened. When supplied original dialogue answers the current question, use it to resolve prior uncertainty instead of asking for the available story again.");
+            text.AppendLine(CompactContinuityGuidance);
             bool official = ReadBool(payload, "officialMemoryFirewall", false);
             string peer = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
             string timeline = ContinuityTimeline(payload);
@@ -428,7 +429,7 @@ namespace ReignServer
             {
                 CaptureContinuityReadSnapshot(persistentConnection, payload, heroId);
                 text.AppendLine(BuildCharacterCommitmentPrompt(persistentConnection, heroId, peer, payload, sourceIds,
-                    requiredTranscript: structuredMessages && projectTranscript != null ? projectTranscript() : ""));
+                    requiredTranscript: structuredMessages && projectTranscript != null ? projectTranscript() : "", suppliedMemory: suppliedContext));
                 text.AppendLine(BuildPlayerPerformancePrompt(persistentConnection, heroId, payload, sourceIds));
             }
             if (agency != null)
@@ -968,7 +969,9 @@ namespace ReignServer
             int bytes = envelope.Messages.Sum(m => Encoding.UTF8.GetByteCount(ReadString(m, "content", "")));
             // The estimate is disclosed, not represented as an exact tokenizer.
             // The final request is independently checked again after all adapters.
-            int estimated = EstimateContinuityTokens(Json.Serialize(envelope.Messages));
+            bool writer = capacityPolicy == null || capacityPolicy.ContainsKey("writerWindow");
+            int estimated = writer ? WriterRequestEstimate(TestDict("messages", envelope.Messages))
+                : EstimateContinuityTokens(Json.Serialize(envelope.Messages));
             var expectedSources = ReadStringList(ReadDictionary(payload, "continuityEvidence"), "sourceIds").Distinct().ToList();
             string rendered = ConversationEvidenceText(envelope.Diagnostics, envelope.Messages);
             var missingSources = expectedSources.Where(id => !rendered.Contains(id, StringComparison.Ordinal)).ToList();
@@ -985,7 +988,7 @@ namespace ReignServer
             envelope.Diagnostics["continuityPreflight"] = new Dictionary<string, object>(capacityPolicy)
             {
                 ["schema"] = "reign-continuity-preflight-v1", ["finalSerializedMessageHash"] = PromptHash(Json.Serialize(envelope.Messages)),
-                ["inputTokenEstimate"] = estimated, ["estimator"] = "ascii_characters_divided_by_three_plus_non_ascii_utf8_bytes_and_overhead",
+                ["inputTokenEstimate"] = estimated, ["estimator"] = writer ? WriterEstimator : "ascii_divided_by_three_plus_unicode_utf8_bytes_plus_128",
                 ["inputTokenByteUpperBound"] = bytes + envelope.Messages.Count * 12,
                 ["selectedInputAllowance"] = Math.Min(selected, allowance),
                 ["fits"] = fits, ["provisionalUntilProviderSerialization"] = true,
@@ -1004,9 +1007,8 @@ namespace ReignServer
                 ["requiredSourceCoverageComplete"] = missingSources.Count == 0
             };
             if (missingSources.Count > 0) throw new InvalidOperationException("Required continuity evidence was lost during prompt assembly: " + string.Join(",", missingSources));
-            // Keep the complete envelope and its size diagnostics. Preparation
-            // budgets are best effort; final estimates do not prevent dispatch.
-            // Exact required-source and current-generation checks remain enforced.
+            // Keep complete protected content. The final serialized provider check
+            // refuses oversized requests without dropping evidence or dispatching.
         }
 
         internal static List<string> MissingContinuityContent(string rendered, Dictionary<string, object> evidence, bool serialized = false)
@@ -1060,9 +1062,11 @@ namespace ReignServer
 
         internal static Dictionary<string, object> BuildContinuityProviderPreflight(Dictionary<string, object> settings,
             Dictionary<string, object> payload, Dictionary<string, object> body, string endpoint, string model,
-            ConversationCapacityCatalog catalog = null)
+            ConversationCapacityCatalog catalog = null, string requestType = null)
         {
             var policy = ResolveConversationCapacity(settings, body, endpoint, model, catalog);
+            bool writer = IsConversationWriter(payload, requestType ?? ReadString(payload, "requestType", ""));
+            if (writer) WriterCapacity(policy);
             bool verified = ReadBool(policy, "capacityVerified", false);
             int capacity = ReadInt(policy, "verifiedContextTokens", 0);
             string serialized = Json.Serialize(body);
@@ -1079,33 +1083,32 @@ namespace ReignServer
                 ReadDictionary(ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight"), "memoryPrecisionEvidence"), true));
             if (!PrecisionEvidenceGenerationCurrent(ReadDictionary(ReadDictionary(ReadDictionary(payload,"promptEnvelope"),"continuityPreflight"),"memoryPrecisionEvidence")))
                 missingSources.Add("memory_generation_changed");
-            int estimate = EstimateContinuityTokens(serialized);
+            int estimate = writer ? WriterRequestEstimate(body, serialized) : EstimateContinuityTokens(serialized);
             int output = ReadInt(policy, "outputReserve", 0);
             int safety = ReadInt(policy, "safetyReserve", ConversationCapacitySafetyReserve);
             int runtimeReserve = ReadInt(policy, "runtimeReserve", 0);
             bool runtimeManaged = ReadBool(policy, "runtimeManagedContext", false);
             int allowance = ReadInt(policy, "inputAllowance", ConversationUnverifiedInputLimit);
-            // A byte ceiling is used for the physical capacity when no certified
-            // tokenizer is available. The estimate only chooses our working budget.
+            // Keep the byte bound visible. Writers check the decoded estimate with
+            // a safety margin against both ceilings. Managed runtimes also reserve
+            // room for instructions and tools outside the serialized request.
             int byteBound = Encoding.UTF8.GetByteCount(serialized) + 128;
-            // Codex's own tokenizer and compaction enforce its model window. UTF-8
-            // bytes are not tokens: treating each byte as a token falsely rejects
-            // ordinary 100k-token prompts on 272k models. HTTP routes retain their
-            // existing byte bound; Codex uses our disclosed conservative estimate
-            // plus a separate reserve for runtime instructions and Direct tools.
-            bool capacityFits = !verified || (long)(runtimeManaged ? estimate : byteBound) + output + safety + runtimeReserve <= capacity;
+            bool capacityFits = !verified || (long)(writer || runtimeManaged ? estimate : byteBound) + output + safety + runtimeReserve <= capacity;
+            bool fits = estimate <= allowance && capacityFits && ReadBool(policy, "outputFits", false) && missingSources.Count == 0;
             return new Dictionary<string, object>(policy) {
                 ["schema"] = "reign-continuity-provider-preflight-v1",
                 ["finalSerializedRequestHash"] = PromptHash(serialized), ["requestCharacters"] = serialized.Length,
                 ["inputTokenEstimate"] = estimate, ["inputTokenByteUpperBound"] = byteBound,
                 ["selectedInputAllowance"] = Math.Min(allowance, SelectConversationInputStep(estimate)),
-                ["fits"] = estimate <= allowance && capacityFits && ReadBool(policy, "outputFits", false) && missingSources.Count == 0,
+                ["fits"] = fits, ["estimatedTotalWithReserve"] = (long)estimate + output + safety + runtimeReserve,
+                ["requestedOutputTokens"] = ReadInt(payload, "maxTokens", output),
+                ["outputReserveAdjusted"] = output != ReadInt(payload, "maxTokens", output),
                 ["physicalCapacityFits"] = capacityFits,
-                ["estimatePolicy"] = "advisory_after_best_effort_preparation",
-                ["dispatchAllowed"] = missingSources.Count == 0,
-                ["capacityAccounting"] = runtimeManaged ? "conservative_estimate_with_codex_runtime_enforcement" : "utf8_byte_upper_bound",
+                ["estimatePolicy"] = writer ? "enforced_writer_window_estimate" : "advisory_after_best_effort_preparation",
+                ["dispatchAllowed"] = missingSources.Count == 0 && (!writer || fits),
+                ["capacityAccounting"] = writer ? WriterEstimator : runtimeManaged ? "conservative_estimate_with_codex_runtime_enforcement" : "utf8_byte_upper_bound",
                 ["missingSourceIds"] = missingSources, ["requiredSourceCoverageComplete"] = missingSources.Count == 0,
-                ["estimator"] = "ascii_divided_by_three_plus_unicode_utf8_bytes_plus_128; not an exact tokenizer",
+                ["estimator"] = writer ? WriterEstimator : "ascii_divided_by_three_plus_unicode_utf8_bytes_plus_128; not an exact tokenizer",
                 ["requiredSources"] = ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight")
             };
         }

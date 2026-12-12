@@ -77,7 +77,7 @@ try {
   await page.waitForLoadState('networkidle');
   assert.equal(await editor.inputValue(),text);
   await page.locator('#saveChangesButton').click();
-  await page.waitForFunction(() => document.getElementById('status').textContent === 'Changes saved');
+  await page.waitForFunction(() => document.getElementById('status').textContent === 'Changes saved.');
   assert.equal(files['tavern_house_portrait_clothing.txt'],text);
   assert.equal(files['world_tone.txt'],'Separate world draft');
   assert.equal(settingsSaves,1);

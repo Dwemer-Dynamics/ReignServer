@@ -171,7 +171,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
 
         private static string BuildCharacterCommitmentPrompt(ReignDbConnection connection, string observer, string peer,
             Dictionary<string, object> payload, List<string> sources, IEnumerable<string> additionalObservers = null,
-            string requiredTranscript = "", BanterEvidence banter = null)
+            string requiredTranscript = "", BanterEvidence banter = null, string suppliedMemory = "")
         {
             if (!WorldSimulationService.TableExists(connection, "obligations")) return "";
             var access = DialogueService.BuildKnowledgeAccessContext(observer, peer, "", payload);
@@ -179,6 +179,11 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
             var text = new StringBuilder("ACTIVE PROMISES, REQUESTS AND PREFERENCES — source-bound dialogue interpretations\n");
             text.AppendLine("Authorship is verified; meaning, acceptance and lifecycle remain interpretations. Native facts and original wording take precedence. Preserve conditions, corrections and refusals; a known preference is not an obligation automatically inherited by every listener.");
             int included = 0;
+            // Only reference a complete, mandatory copy in this observer's own
+            // server-built packet. Never match by description or quote alone.
+            var supplied = ReadDictionaryList(ReadDictionary(payload, "memoryPrecisionEvidence"), "records")
+                .Where(r => ReadBool(r, "required", false) && ReadString(r, "kind", "") == "obligation")
+                .ToLookup(r => ReadString(r, "sourceId", ""), StringComparer.Ordinal);
             var eligible = new List<Dictionary<string, object>>();
             var audience = new[] { access }.Concat((additionalObservers ?? Enumerable.Empty<string>())
                 .Distinct().Where(other => other != observer).Select(other => DialogueService.BuildKnowledgeAccessContext(other, peer, "", payload))).ToList();
@@ -195,11 +200,22 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                     || ReadString(evidence, "status", "") != "supported_span") continue;
                 string id = ReadString(row, "obligation_id", "");
                 sources.Add(id);
+                string description = ReadString(row, "description", "");
+                string exactTerms = ReadString(row, "owed_by", "") + " -> " + ReadString(row, "owed_to", "")
+                    + "; status=" + ReadString(row, "status", "") + ": " + description;
+                var copy = supplied[id].FirstOrDefault(record =>
+                {
+                    string block = ReadString(record, "rendered", "");
+                    return id.Length > 0 && description.Length > 0 && block.Contains(" observer=" + observer + " ", StringComparison.Ordinal)
+                        && block.Contains(exactTerms, StringComparison.Ordinal) && suppliedMemory.Contains(block, StringComparison.Ordinal)
+                        && PromptHash(block) == ReadString(record, "textHash", "");
+                });
+                if (copy != null) description = "See exact terms in [" + ReadString(copy, "alias", "") + "] below.";
                 if (banter != null) banter.AddCommitment(row, value, evidence);
                 else text.AppendLine(RenderContinuityRecord(id, "active_commitment", observer, "", ReadDouble(row, "created_day", 0d), 121, true,
                     "obligation_id=" + id + "; kind=" + ReadString(value, "recordKind", "promise")
                     + "; interpreted status=" + ReadString(row, "status", "") + "; interpreted parties=" + ReadString(row, "owed_by", "")
-                    + " -> " + ReadString(row, "owed_to", "") + "; interpretation (unverified): " + ReadString(row, "description", "")
+                    + " -> " + ReadString(row, "owed_to", "") + "; interpretation (unverified): " + description
                     + "; scope=" + ReadString(value, "scope", "unspecified") + "; interpreted acceptance=" + ReadString(value, "acceptanceStatus", "unknown")
                     + "; exact source quote: " + ReadString(evidence, "quote", "")
                     + "; source event=" + ReadString(evidence, "sourceEventId", "") + "; source speaker=" + ReadString(evidence, "speakerId", "")
@@ -398,7 +414,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                     }).ToList();
                     string body = "EXACT ACCEPTED COMMITMENT CONTEXT; obligation_id=" + obligation
                         + "; session=" + session + "; exchange=" + exchange
-                        + ". Historical wording explains the terms; the current ledger controls status. This is not a fresh promise or proof of fulfillment.\n"
+                        + ". Historical wording explains terms. Check later accounts for reported fulfillment before treating an older open interpretation as overdue. Only verified state controls mechanical status.\n"
                         + string.Join("\n", rows.Select(row => CommitmentContextTurn(row, audience[0], requiredTranscript, PlannedPromptSources(payload))));
                     string sourceId = "commitment_context_" + PromptHash(key).Substring(0, 24);
                     string record = RenderContinuityRecord(sourceId, "commitment_source_context", audience[0].NpcId, session,

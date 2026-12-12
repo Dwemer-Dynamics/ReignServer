@@ -649,7 +649,7 @@ namespace ReignServer
 
         internal static HashSet<string> SensitiveSettingsKeys()
         {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "apiKey", "nanoGptApiKey", "openRouterApiKey", "ollamaCloudApiKey", "portraitNanoGptApiKey", "portraitAtlasApiKey", "qdrantApiKey" };
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "apiKey", "nanoGptApiKey", "openRouterApiKey", "ollamaCloudApiKey", "ploofyApiKey", "portraitNanoGptApiKey", "portraitAtlasApiKey", "qdrantApiKey" };
         }
 
         internal static bool IsMaskedSecretValue(string value)

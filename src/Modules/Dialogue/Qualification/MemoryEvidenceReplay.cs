@@ -207,6 +207,7 @@ namespace ReignServer
         {
             var captured = CloneDictionary(request);
             var payload = CloneDictionary(request);
+            CopyConversationStructureReceipts(request, payload);
             var settings = CloneDictionary(fixtureSettings);
             string purpose = ReadString(payload, "requestType", "dialogue");
             string model = ReadString(payload, "model", "");
@@ -230,20 +231,21 @@ namespace ReignServer
             var body = LlmProviderService.BuildChatRequestBody(settings, payload, messages, model);
             ConfigurePromptCacheRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
             wire["reasoningRouting"] = ConfigureReasoningRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
+            ReserveConversationReply(settings, payload, body);
             string json = Json.Serialize(body);
             wire["requestJson"] = json;
             wire["requestSha256"] = PromptHash(json);
-            var continuityPreflight = ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight") != null
-                || purpose.IndexOf("continuity_repair", StringComparison.OrdinalIgnoreCase) >= 0
-                ? BuildContinuityProviderPreflight(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, ReadString(body, "model", model)) : null;
+            var continuityPreflight = NeedsContinuityProviderPreflight(settings, payload, purpose, false)
+                ? BuildContinuityProviderPreflight(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, ReadString(body, "model", model), requestType: purpose) : null;
             int hardCharacterLimit = ConversationPromptHardCharacterLimit(settings, continuityPreflight);
             bool fits = json.Length <= hardCharacterLimit && (continuityPreflight == null || ReadBool(continuityPreflight, "fits", false));
             wire["providerPreflight"] = TestDict("fits", fits, "requestCharacters", json.Length,
                 "hardCharacterLimit", hardCharacterLimit, "continuity", continuityPreflight,
-                "estimatePolicy", "advisory_after_best_effort_preparation",
+                "estimatePolicy", ReadString(continuityPreflight, "estimatePolicy", "advisory_after_best_effort_preparation"),
                 "dispatchAllowed", ConversationProviderPreflightAllowsDispatch(continuityPreflight));
             if (!ConversationProviderPreflightAllowsDispatch(continuityPreflight))
-            { wire["status"] = "blocked"; wire["errorCode"] = "prompt_required_source_missing"; }
+            { wire["status"] = "blocked"; wire["errorCode"] = ReadBool(continuityPreflight, "requiredSourceCoverageComplete", false)
+                    ? "prompt_context_budget_exceeded" : "prompt_required_source_missing"; }
             wire["generationSettings"] = TestDict("reasoningMode", ReadString(settings, "reasoningMode", "selective"),
                 "reasoningEffort", ReadString(settings, "reasoningEffort", "medium"), "temperature", ReadDouble(body, "temperature", 0.7));
             return captured;
@@ -647,9 +649,9 @@ namespace ReignServer
                         contribution, scene, profile, characteristics, CloneDictionary(ReadDictionary(fixture, "state")),
                         CloneDictionary(ReadDictionary(fixture, "relationships")), empty, prior, new(), new(), new(), identity, turn,
                         precomputedMemoryPacket: memoryText, precomputedGroupConversationPrompt: "");
-                    // Replay retains production's evidence gate. Estimated size
-                    // remains advisory here just as at real provider dispatch.
-                    if (!ConversationProviderPreflightAllowsDispatch(ReadDictionary(envelope.Diagnostics, "continuityPreflight")))
+                    // Preserve the evidence gate here. Final capacity is decided on the
+                    // actual wire request including provider overlays and output reserve.
+                    if (!ReadBool(ReadDictionary(envelope.Diagnostics, "continuityPreflight"), "requiredSourceCoverageComplete", false))
                         throw new InvalidOperationException("Captured writer context is missing required original evidence.");
                     var prepared = DialogueService.BuildConversationGenerationRequest(writerSettings, envelope, campaign, "", observer,
                         contribution, socialEvent, observer + ":event");

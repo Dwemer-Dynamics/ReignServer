@@ -638,6 +638,7 @@ namespace ReignServer
             turnPayload["playerText"] = receivedLetter ?? "";
             turnPayload["speakerClanId"] = ReadString(profile, "clanId", "unknown");
             turnPayload["continuityOutputReserve"] = 2400;
+            turnPayload["memoryPrecisionEvidence"] = ReadDictionary(continuityContext, "memoryPrecisionEvidence");
             Dictionary<string, object> motiveDecision = BuildConversationDecisionContext(campaignId, "correspondence", senderId, profile, characteristics, new Dictionary<string, object>(), receivedLetter, "Private written correspondence.", turnPayload, new Dictionary<string, object> { ["identityState"] = "known" }, relationship);
             Dictionary<string, string> values = new Dictionary<string, string>
             {
@@ -674,7 +675,7 @@ namespace ReignServer
                 + "commitment=final_private_report, and a private report intent while the visible body remains only a refusal or guarded neutrality.");
             string global = rules.Render(composition);
             live = BuildProtectedConversationContinuity(campaignId, senderId, turnPayload,
-                CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, senderId, "state.json")))
+                CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, senderId, "state.json")), memoryContext ?? "")
                 + "\nWRITTEN EXCHANGE: the sender and recipient are not assumed to share a physical scene. No local roster or present touch is implied.\n\n" + live;
             string culturalVoiceReminder = CulturalVoiceTurnReminder(profile, true);
             if (!string.IsNullOrWhiteSpace(culturalVoiceReminder)) live += "\n\n" + culturalVoiceReminder;
