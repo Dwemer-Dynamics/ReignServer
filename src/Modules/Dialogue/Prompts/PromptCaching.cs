@@ -457,6 +457,7 @@ namespace ReignServer
             priorLines = ProjectConversationLinesForObserver(priorLines, heroId, turnPayload);
             playerText = ProjectCurrentPlayerPromptText(playerText, heroId, turnPayload);
             turnPayload["playerText"] = playerText ?? "";
+            string whereabout = TakeNobleInquiry(turnPayload, heroId, playerText, priorLines, ref selectedContextPulls, ref contextBundles);
             turnPayload["currentConversationCorrection"] = ActiveConversationCorrection(playerText, priorLines);
             if (UsesCastleRoomAttireContext(turnPayload))
             {
@@ -592,7 +593,7 @@ namespace ReignServer
             string globalPrefix = BuildDialogueGlobalPrefix(false, NativeNoblePromptApplicability(profile), actionCatalog, specializedRoleBlock, UsesCastleRoomAttireContext(turnPayload), composition, UsesStructuredActions(turnPayload));
             CaptureRequiredPromptEvidence(turnPayload, "canonicalTranscript", canonicalTranscript);
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, turnPayload, state, contextPullText,
-                priorLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true);
+                priorLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true, nobleInquiry: whereabout);
             var capacity = ResolveConversationPromptCapacity(turnPayload, "dialogue",
                 CharactersService.IsNpcLifeApproach(turnPayload) ? SettingsService.BanterProviderSettings(TestDict("requestType", "npc_approach"), SettingsService.LoadSettings()) : null);
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
@@ -710,6 +711,7 @@ namespace ReignServer
                 ?? ProjectConversationLinesForObserver(eventLines, heroId, eventPayload);
             playerText = ProjectCurrentPlayerPromptText(playerText, heroId, eventPayload);
             eventPayload["playerText"] = playerText ?? "";
+            string whereabout = TakeNobleInquiry(eventPayload, heroId, playerText, eventLines, ref selectedContextPulls, ref contextBundles);
             eventPayload["currentConversationCorrection"] = ActiveConversationCorrection(playerText, eventLines);
             if (UsesCastleRoomAttireContext(eventPayload))
             {
@@ -814,7 +816,7 @@ namespace ReignServer
                 UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange);
             CaptureRequiredPromptEvidence(eventPayload, "canonicalTranscript", canonicalTranscript);
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, eventPayload, state, contextPullText,
-                eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true);
+                eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true, nobleInquiry: whereabout);
             var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event");
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "event_live_turn_template.txt", "eventHistoryText", values,

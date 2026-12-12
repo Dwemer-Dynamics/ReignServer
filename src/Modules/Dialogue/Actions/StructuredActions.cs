@@ -65,6 +65,7 @@ namespace ReignServer
                 + "An acknowledgment of nativeReceipt with no pending proposal is none, never a repeated acceptance. "
                 + "None/accept/reject have empty clauses. None uses empty IDs/hash and revision 0. "
                 + "Propose is allowed only for a definite new NPC offer already stated in the reply; it uses empty IDs/hash and revision 0. "
+                + "Do not turn a refusal, quotation, story, hypothetical or earlier bargain into a fresh offer. Preserve who pays whom and every named target. "
                 + "Counter/propose must contain all stated registered terms with actionId, actorId, recipientId, arguments:[{key,value}], "
                 + "dueDay, durationDays, installments, intervalDays, conditionKind and conditionTargetId. "
                 + "Use exact supplied assets/IDs only. If no definite supported choice is expressed, return none. No legacy commands.";
@@ -97,7 +98,8 @@ namespace ReignServer
                 var proposal = ReadDictionary(context, "proposal");
                 var offered = proposal == null ? null : Json.Deserialize<ActionAgreement>(Json.Serialize(proposal));
                 var errors = ActionNegotiation.ValidateDecision(offered, decision, player, npc,
-                    ReadString(context, "conversationId", ""), ReadDouble(context, "worldDay", 0));
+                    ReadString(context, "conversationId", ""), ReadDouble(context, "worldDay", 0),
+                    (AgreementChannel)ReadInt(context, "channel", 0));
                 if (errors.Count > 0) return Fail(string.Join(" ", errors));
                 CharactersService.ValidateTavernActionDecision(offered, decision, player, npc, ReadString(context, "conversationId", ""), ReadDouble(context, "worldDay", 0));
                 // Merge only the verified omitted field; preserve every original byte value.
@@ -129,24 +131,29 @@ namespace ReignServer
             + "Keep legacy actionGate.needed=false and suggestedActions=[] for covered actions. Ordinary social conversation, non-native social gifts, drinking and intimacy retain their own rules. "
             + "Always include structuredActionDecision, including when no proposal is attached: "
             + Json.Serialize(StructuredActionDecisionExample()) + ". kind is none|accept|reject|counter|propose. "
-            + "Accept/reject/counter echo the exact pending proposal ID, revision and termsHash; accept/reject/none use clauses=[]. "
-            + "Judge the whole package using personality, interests, relationship, authority and supplied game facts; you may refuse or counter. "
-            + "ActorId names each clause's performer, not who can accept the package. You may consent to exact player-only commitments. Do not return none solely because you are not a clause's actor. "
-            + "Acceptance records only your consent: it cannot supply the player's consent, transfer ownership, grant constitutional authority or replace required government votes. "
-            + "For a pending proposal, speech and hidden decision must agree: accept, reject, counter with all revised terms, or remain undecided. Never claim fulfillment, custody or payment before a matching successful native receipt. "
-            + "The player has already offered the attached exact terms. An accept must be unconditional consent to those terms now: do not ask them to say yes again or add another condition. If you still need that agreement, use none; do not label it accept and do not erase the condition merely to obtain acceptance. "
-            + "Discussing temporary service in speech does not create a native guest agreement. The attached invitation can be its first formal offer. Accept its exact revision with empty clauses if you agree. For new guest terms, a number of days belongs in terms.durationDays with terms.termKind=fixed. An open-ended guest term has no number of days. "
-            + "When accepting summon_meeting or change_meeting, naturally state the supplied arrivalDays wait and stayDays after actual arrival. With attendanceMode=solo_camp the summoned person attends alone on that schedule, their owned party stays protected at its original camp throughout the wait and meeting, and they return to it after the final meeting hold. Both participants remain for the agreed full stay after actual arrival. A historical legacy_party agreement retains its supplied party-attendance terms. Do not invent an earlier arrival or claim an arrival already occurred. "
-            + "NPC-ORIGINATED OFFERS: If you are making a definite offer or request that uses a supported action and whose terms you would honor once the player agrees, put those exact terms in kind=propose on this reply. Take the initiative when it fits your motives, including when the player invites it in ordinary speech. For example, if you decide you want to ride with the player as an open-ended guest, say you are offering to join and attach accept_temporary_party_guest with you as actor, the player as recipient, and terms.termKind=open_ended. "
-            + "Use none for ordinary talk, passing ideas, unagreed terms or a question for missing facts. Refer to an equivalent offer the player can already review instead of issuing it again. For a player's attached proposal use accept, reject, none or counter as appropriate. For propose, proposalId and termsHash must be empty strings and revision must be 0. The game assigns proposal identity and hash. The player still reviews the real terms and decides whether to accept. The offer itself executes nothing. "
+            + "For accept/reject/counter echo the pending ID, revision and termsHash. Use clauses=[] for accept/reject/none. "
+            + "Weigh the whole bargain against your motives, relationships, authority and game facts. "
+            + "Reply in character. Sentence and DisplayText use the player's voice. Speak as npcId to playerId. Follow actorId and recipientId for who pays whom. Never echo the sentence or expose hidden fields. "
+            + "Accept by giving your word on what matters. Refuse by explaining the sticking point. Counter by naming the change and exact alternative. Keep names, amounts, dates and conditions exact. "
+            + "ActorId identifies the performer. You may accept player-only commitments. Do not return none solely because you are not a clause's actor. "
+            + "Acceptance records your consent only. By itself it cannot supply the player's consent, transfer ownership, grant authority or replace required government votes. "
+            + "Match speech to decision. Claim fulfillment, custody or payment only after a matching successful native receipt. "
+            + "Accept the attached terms only unconditionally, without asking for another yes. If still negotiating or needing assurances, keep the condition and use none or reject. "
+            + "Guest talk alone grants no service. The attached invitation may be the first formal offer. For a fixed stay set terms.termKind=fixed and terms.durationDays. Omit days for open-ended stays. "
+            + "Accepting summon_meeting or change_meeting? State arrivalDays and the full stayDays both owe after actual arrival. With attendanceMode=solo_camp the person attends alone, leaves their party protected at the original camp throughout the wait and meeting and returns after the final hold. Preserve historical legacy_party attendance. Never claim early or completed arrival. "
+            + "NPC-ORIGINATED OFFERS: When you make a supported request or offer you would honor upon player acceptance, attach kind=propose now. Initiate when motivated or invited. For example, offer to ride as an open-ended guest with accept_temporary_party_guest, yourself as actor, player as recipient and terms.termKind=open_ended. "
+            + "Use none for ordinary talk, missing facts or tentative terms. Refusals, stories, hypotheticals, gestures, examples and past or settled deals are not offers. Refer to pending terms instead of duplicating them. Answer an attached proposal with accept/reject/counter/none. For propose, proposalId and termsHash must be empty strings and revision must be 0. The game assigns identity. The player must review and agree before execution. "
             + "Counter/propose clauses contain actionId, actorId, recipientId, arguments:[{key,value}], dueDay, durationDays, installments, intervalDays, conditionKind, conditionTargetId. "
             + "Supply ALL terms. Defaults: dueDay=0, durationDays=0, installments=1, intervalDays=0, conditionKind=\"\", conditionTargetId=\"\". "
-            + "A counteroffer is a definite offer you are willing to honor if the player accepts its complete typed terms. It must actually change the pending package. Never repeat the unchanged clauses while adding a price or further demands only in speech. "
-            + "A requested payment requires a separate give.gold clause: the payer is actorId, the payee is recipientId, and arguments contains {key:\"quantity\",value:\"the exact denar amount\"}; never use terms.gold for give.gold. Retain the reciprocal service clauses too. "
-            + "Treat a voluntary denar gift as a give.gold offer from you to the player, even if the player never asked for it. Honor a stated gift amount or share. For a vague portion, offer one quarter of the stated payout, rounded down to whole denars. If only a successful wager's stake was stated, it can size a voluntary gift without implying those were the winnings. If neither amount is established, name a specific affordable gift or leave the amount open. Describe the coins as offered until a successful native receipt confirms the transfer. "
-            + "If you still require explanations, proof, undefined assurances or an unsupported condition, use none or reject while negotiating; do not publish a binding counter/proposal. Principled unconditional free support may accept the exact pending offer. "
-            + "Use only registered action/argument keys and exact known entity/asset IDs. Arguments are key/value arrays, never objects. Do not emit native storage fields Id/Timing/DisplayText, prose displayText, consent flags, scripts or freeform conditions. "
-            + "Never force player travel. Use supplied appraisal bounds for requested payments; missing assets in bounded discovery are unknown, not absent. Ask for details instead of inventing IDs or prices. Retain all attached terms, including multi-asset exchanges. "
+            + "Counter only with a binding change. Include all unchanged obligations and any price or demand in the decision. "
+            + "Payment needs a separate give.gold clause with payer actorId, payee recipientId and {key:\"quantity\",value:\"exact denars\"}, never terms.gold. Retain reciprocal services. "
+            + "A price-only change preserves advance-payment order. Never promise a different order. "
+            + "In pay_to_join_war and pay_to_stay_neutral the actor kingdom pays the target to join or stay neutral. In war_indemnity and ransom_package the target pays the actor. "
+            + "Only the player initiates marriage.propose or marriage.appeal. marriage.release_prisoner is wedding consideration only. "
+            + "Offer voluntary denar gifts via give.gold from you to the player. Honor exact amounts or shares. For vague portions use one quarter of the stated payout, rounded down. A successful wager's known stake may size the gift when winnings are unknown. Otherwise offer an affordable amount or leave it open. "
+            + "Unsupported conditions require none or reject. You may offer unconditional free support. "
+            + "Use registered actions and arguments, known IDs and key/value arrays. Never emit argument maps, native Id/Timing/DisplayText, consent flags, scripts or freeform conditions. "
+            + "Never force player travel. Respect appraisal bounds. Missing assets in bounded discovery are unknown. Ask for missing IDs or prices. Keep all terms of multi-asset exchanges. "
             + "pledge_rebellion_support requests the approached clan leader's durable support for the player's future rebellion against the named ruler; it does not immediately change allegiance and may be refused. "
             + "leave_spouse binds only the agreeing NPC's current spouseId and spouseClanId from currentMarriage. It means writing to that spouse that the marriage is over and ending it, without any commitment to the player. "
             + "With playerDeclaration and nativeReceipt, react to the already submitted unilateral declaration's recorded state (rebellion or pregnancy exposure) and use none for that declaration; your permission cannot cancel it. Pregnancy exposure reveals only the parents/facts actually named in the receipt.\n"
@@ -165,6 +172,7 @@ namespace ReignServer
                 : "";
             /* The complete protocol lives in StructuredActionFixedPrompt. */
             return receiptAcknowledgment
+                + ReplyToOfferCue(context)
                 + "ACTION REQUEST AND NATIVE FACTS: " + Json.Serialize(StructuredActionModelFacts(context)) + "\n"
                 + (context.ContainsKey("npcOfferGuide") ? "NPC OFFER GUIDANCE: The npcOfferGuide lists currently feasible examples for this conversation and the action types already awaiting the player's review. Examples do not supply your terms or intent. For asset offers use the eligible appraisals for the actual performer and exact asset or quantity. Other catalog actions still require verified facts.\n" : "")
                 + AgreementPaymentHistoryPrompt(ReadDictionary(context, "fulfilledPaymentHistory"), false)
@@ -217,6 +225,26 @@ namespace ReignServer
                 throw new InvalidOperationException("The signing grant exceeds the ruler's available funds.");
         }
 
+        private static string ReplyToOfferCue(Dictionary<string, object> context)
+        {
+            var proposal = ReadDictionary(context, "proposal");
+            if (proposal != null)
+            {
+                if (ReadBool(proposal, "HasBothConsents", false) || ReadBool(proposal, "hasBothConsents", false))
+                    return "Both sides already agreed. Acknowledge the recorded terms and follow the preparation instructions for this action.\n";
+                var clauses = ReadDictionaryList(proposal, "Clauses").Concat(ReadDictionaryList(proposal, "clauses"));
+                if (clauses.Any(c => ReadFirstString(c, "ActionId", "actionId") is "marriage.propose" or "marriage.appeal"))
+                    return "Answer the exact match or appeal as the person being asked. Accept or reject it, or use none if undecided. If you would need different terms, explain why and leave a new proposal to the player. Do not attach a counter.\n";
+                return context.ContainsKey("priorNpcOffer")
+                    ? "The player is answering your offer. Compare priorNpcOffer (earlier terms in the player's voice) with the current proposal. Respond to the change that matters to you. Only the current proposal can receive a decision.\n"
+                    : "Answer this player's attached proposal directly. Address their reason or the decisive term, even if you discussed it before.\n";
+            }
+            if (ReadDictionary(context, "nativeReceipt") != null || !ReadBool(context, "adultParticipant", false)
+                || !ReadBool(context, "currentRequestCue", false)) return "";
+            return "Check the current request against this speaker's recent exchange. If you now commit to a specific supported bargain, use propose with the exact terms you negotiated, including a previously settled price, duration and named target. "
+                + "A request alone grants no consent. Use none for an existing offer awaiting review. Never copy example values over negotiated terms. namedTargets only resolves names, never ownership or eligibility. If the reference is ambiguous or a required fact is missing, ask about that detail and use none.\n";
+        }
+
         private static string RequestedSpouseSeparationCue(Dictionary<string, object> context)
         {
             var proposal = ReadDictionary(context, "proposal");
@@ -242,21 +270,71 @@ namespace ReignServer
         {
             var parameters = new List<object[]>();
             var indexes = new Dictionary<string, int>(StringComparer.Ordinal);
-            var actions = ReignActionCatalog.All.Where(d => d.ConversationEligible && (tavernOnly ? d.Id == TavernHouseVisitAction.Id : d.Id != TavernHouseVisitAction.Id)).OrderBy(d => d.Id, StringComparer.Ordinal)
-                .Select(d => new object[] { d.Id, d.Label, d.MovesActor ? 1 : 0, d.Parameters.Select(p => {
-                    var row = new object[] { p.Key, p.Kind, p.Required ? 1 : 0, p.Choices };
-                    string key = Json.Serialize(row);
-                    if (!indexes.TryGetValue(key, out int index))
-                    {
-                        index = parameters.Count;
-                        indexes.Add(key, index);
-                        parameters.Add(row);
-                    }
-                    return index;
-                }).ToArray() }).ToArray();
-            return "Catalog has parameters and actions. parameters[i]=[key,kind,required,choices]; actions=[id,label,movesActor,parameterIndexes]. "
+            int ParameterIndex(ActionParameter p)
+            {
+                var row = new object[] { p.Key, p.Kind, p.Required ? 1 : 0, p.Choices };
+                string key = Json.Serialize(row);
+                if (!indexes.TryGetValue(key, out int index))
+                {
+                    index = parameters.Count;
+                    indexes.Add(key, index);
+                    parameters.Add(row);
+                }
+                return index;
+            }
+            var actions = new List<List<object>>();
+            foreach (var d in ReignActionCatalog.All.Where(d => d.ConversationEligible && (d.Id == TavernHouseVisitAction.Id) == tavernOnly)
+                .OrderBy(d => d.Id, StringComparer.Ordinal))
+            {
+                var row = new List<object> { d.Id, d.Label, d.MovesActor ? 1 : 0, d.Parameters.Select(ParameterIndex).ToArray() };
+                if (AgreementRules.IsPlayerDeclarationAction(d.Id)) row.Add("declaration");
+                else if (tavernOnly || d.Id is "marriage.propose" or "marriage.appeal"
+                    || !ReignActionConversationPolicy.Allows(d, false)) row.Add("player");
+                else if (!ReignActionConversationPolicy.Allows(d, true)) row.Add("npc");
+                actions.Add(row);
+            }
+            return "Catalog has parameters and actions. parameters[i]=[key,kind,required,choices]; actions=[id,label,movesActor,parameterIndexes,allowedActor]. Omitted allowedActor means either. Only players can issue declarations. "
                 + "Resolve each zero-based parameter index into parameters; preserve its required flag and all choices. Booleans are 0/1. "
                 + Json.Serialize(TestDict("parameters", parameters, "actions", actions));
+        }
+
+        // The client builds discovery hints before a whisper or group turn is
+        // projected for its listener. Never pass a hidden name to a bystander.
+        private static void ScopeActionRequest(Dictionary<string, object> payload, Dictionary<string, object> context)
+        {
+            var targets = ReadDictionaryList(context, "namedTargets");
+            context.Remove("namedTargets");
+            bool requested = ReadBool(context, "currentRequestCue", false);
+            context.Remove("currentRequestCue");
+            if (!requested
+                || !ReadBool(context, "adultParticipant", false) || context.ContainsKey("proposal")
+                || context.ContainsKey("nativeReceipt") || ReadBool(payload, "familyChambers", false)) return;
+            string npc = ReadString(context, "npcId", "");
+            var plan = ReadDictionary(payload, "groupTurnPlan");
+            string recipient = ReadString(payload, "structuredActionRecipientId", ReadString(plan, "structuredActionRecipientId", ""));
+            var addressed = ReadStringList(plan, "addressedHeroStringIds");
+            if (npc.Length == 0 || ReadString(payload, "speakerHeroStringId", npc) != npc
+                || (recipient.Length > 0 && recipient != npc)
+                || (addressed.Count > 0 && !addressed.Contains(npc))) return;
+            string visible = payload.ContainsKey("playerNarrationProjectionVersion") ? ReadString(payload, "playerText", "")
+                : ReadFirstString(payload, "playerText", "text", "message", "receivedLetter", "body");
+            string request = ActionProposalCues.CurrentRequest(visible);
+            // Correspondence may pass its body separately from the memory context.
+            bool letter = ReadInt(context, "channel", 0) == (int)AgreementChannel.Correspondence
+                && visible.Length == 0 && !payload.ContainsKey("playerNarrationProjectionVersion");
+            if (request.Length == 0 && !letter) return;
+            context["currentRequestCue"] = true;
+            var names = new List<Dictionary<string, object>>();
+            foreach (var target in targets.Take(6))
+            {
+                string kind = ReadString(target, "kind", ""), name = ReadString(target, "name", "");
+                string id = ReadString(target, "id", "");
+                if (name.Length is < 2 or > 160 || id.Length > 160 || (!letter && !ActionPromptScope.MentionsName(request, name))) continue;
+                if (kind == "ambiguous") id = "";
+                else if (kind is not ("hero" or "settlement" or "party" or "kingdom" or "clan") || id.Length == 0) continue;
+                names.Add(TestDict("kind", kind, "name", name, "id", id));
+            }
+            if (names.Count > 0) context["namedTargets"] = names;
         }
 
         private static Dictionary<string, object> StructuredActionPromptContext(Dictionary<string, object> payload)
@@ -267,6 +345,8 @@ namespace ReignServer
             if (!CharactersService.TavernActionScopeEnabled && scopedProposal != null
                 && TavernHouseVisitAction.Contains(Json.Deserialize<ActionAgreement>(Json.Serialize(scopedProposal))))
                 context.Remove("proposal");
+            if (ReadDictionary(context, "proposal") == null) context.Remove("priorNpcOffer");
+            ScopeActionRequest(payload, context);
             var payments = VerifiedAgreementPaymentHistory(payload);
             if (payments.Count > 0) context["fulfilledPaymentHistory"] = payments;
             else context.Remove("fulfilledPaymentHistory");
@@ -294,7 +374,7 @@ namespace ReignServer
                 clause.Arguments["assetId"] = ReadString(row, "assetId", "");
                 candidates.Add(new ActionPromptAsset { Clause = clause, Name = ReadString(row, "name", ""), Available = ReadInt(row, "available", 0) }, row);
             }
-            string text = ReadFirstString(payload, "playerText", "text", "message", "receivedLetter");
+            string text = ReadFirstString(payload, "playerText", "text", "message", "receivedLetter", "body");
             var selected = ActionPromptScope.Select(candidates.Keys, offer, text).Select(asset => candidates[asset]).ToList();
             appraisals["assets"] = selected;
             appraisals["selectionComplete"] = ReadBool(appraisals, "selectionComplete", rows.Count == selected.Count) && rows.Count == selected.Count;
@@ -327,11 +407,16 @@ namespace ReignServer
                     "exampleArgument", key, "exampleValue", value));
             }
 
-            var pending = ReadDictionaryList(guide, "pendingActionPackages").Take(4)
-                .Select(row => ReadStringList(row, "actionIds").Take(6)
-                    .Where(id => ReignActionCatalog.Find(id)?.ConversationEligible == true).Distinct().ToArray())
-                .Where(ids => ids.Length > 0).ToArray();
-            return opportunities.Count == 0 && pending.Length == 0 ? null : TestDict("opportunities", opportunities,
+            var pending = new List<Dictionary<string, object>>();
+            foreach (var row in ReadDictionaryList(guide, "pendingActionPackages").Take(4))
+            {
+                var ids = ReadStringList(row, "actionIds").Take(6).Distinct().ToArray();
+                if (ids.Length == 0 || ids.Any(id => id == TavernHouseVisitAction.Id
+                    || ReignActionCatalog.Find(id)?.ConversationEligible != true)) continue;
+                string terms = ReadString(row, "playerPerspective", "");
+                pending.Add(TestDict("actionIds", ids, "playerPerspective", terms.Length <= 1200 ? terms : ""));
+            }
+            return opportunities.Count == 0 && pending.Count == 0 ? null : TestDict("opportunities", opportunities,
                 "pendingActionPackages", pending);
         }
 
@@ -461,6 +546,12 @@ namespace ReignServer
                 | System.Text.RegularExpressions.RegexOptions.CultureInvariant;
             foreach (string sentence in System.Text.RegularExpressions.Regex.Split(speech, @"(?<=[.!?])\s+|\r?\n"))
             {
+                var refusal = System.Text.RegularExpressions.Regex.Match(sentence.Trim(),
+                    @"\A(?:no[,:]\s*)?I\s+(?:(?:decline|refuse|reject|cannot accept|can['’]t accept|won['’]t accept|do not accept|don['’]t accept)"
+                    + @"(?:\s+(?:this|that|these|those|the|your)(?:\s+(?:offer|proposal|bargain|terms|price))?)?\s*(?:$|[.!]|,\s*because\b)"
+                    + @"|(?:accept|agree)(?:\s+(?:to\s+)?(?:your|these|those|the)\s+(?:terms|offer|proposal))?,?\s+(?:but\s+)?only\s+if\b)", options);
+                if (refusal.Success) issues.Add(TestDict("type", "critical_continuity_action_acceptance", "match", refusal.Value,
+                    "detail", "The speaker explicitly refuses or withholds unconditional consent. Do not turn that answer into acceptance."));
                 var match = System.Text.RegularExpressions.Regex.Match(sentence.Trim(),
                     @"\A(?:(?:now|so|then)[,:]?\s+)?(?:"
                     + @"say\s+(?:yes|the word)\b|tell me\s+(?:you\s+)?(?:agree|accept)\b|"
@@ -524,6 +615,7 @@ namespace ReignServer
                 + "This continuity repair cannot change its kind, proposalId, revision, termsHash or clauses. "
                 + "Preserve the original choice and all terms; correct only the prose and unsupported private facts. "
                 + "Make the visible answer consistent with that decision, with execution still pending. "
+                + "Keep the NPC's voice and payment direction. Respond to the decisive term or requested change without quoting the player's wording. "
                 + "Do not substitute legacy actionGate or proposalDecisions for the structured decision.";
         }
 
@@ -630,7 +722,8 @@ namespace ReignServer
                 ActionAgreement offered = offeredData == null ? null : Json.Deserialize<ActionAgreement>(Json.Serialize(offeredData));
                 double day = ReadDouble(payload, "worldDay", ReadDouble(context, "worldDay", 0));
                 bool exactEcho = CanonicalizeExactUnchangedTermEcho(offered, decision, raw, player, npc, conversation, day);
-                var errors = ActionNegotiation.ValidateDecision(offered, decision, player, npc, conversation, day);
+                var channel = (AgreementChannel)ReadInt(context, "channel", 0);
+                var errors = ActionNegotiation.ValidateDecision(offered, decision, player, npc, conversation, day, channel);
                 if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
                 if (offered == null && decision.Kind == "none")
                 {
@@ -653,7 +746,7 @@ namespace ReignServer
                 output["decision"] = decision;
                 if (exactEcho) output["unchangedTermEchoCanonicalized"] = true;
                 if (decision.Kind == "counter" || decision.Kind == "propose")
-                    output["proposal"] = ActionNegotiation.CreateProposal(offered, decision, player, npc, conversation, day);
+                    output["proposal"] = ActionNegotiation.CreateProposal(offered, decision, player, npc, conversation, day, channel);
                 output["valid"] = true;
             }
             catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is System.Text.Json.JsonException || ex is OverflowException)

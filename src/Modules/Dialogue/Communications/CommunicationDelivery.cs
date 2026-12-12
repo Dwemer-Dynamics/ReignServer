@@ -139,7 +139,17 @@ namespace ReignServer
             EnsureCommunicationSchema(c); EnsureMemoryPrecisionSchema(c);
             string generation = CharactersService.NpcLivesGeneration(c);
             if (WorldSimulationService.ActiveWorldHistoryTimeline(c) != timeline) return TestDict("ok", false, "error", "The communication timeline is not active.");
-            if (operation == "scope") return TestDict("ok", true, "generation", generation);
+            if (operation == "scope")
+            {
+                var scope = TestDict("ok", true, "generation", generation);
+                // A read-only wake check cannot dispatch, expire a host, or
+                // advance the gossip clock without a fresh native roster.
+                if (ReadBool(p, "checkIdle", false) && ReadString(p, "generation", "") == generation
+                    && CommunicationPlayers.TryGetValue(campaign, out var player) && player.Generation == generation
+                    && player.Hero == ReadString(p, "playerId", ""))
+                    scope["communicationIdle"] = CommunicationIdle(c, timeline);
+                return scope;
+            }
             if (operation != "tick") return TestDict("ok", false, "error", "Unknown communication operation.");
             if (ReadString(p, "generation", "") != generation) return TestDict("ok", false, "status", "stale_generation", "generation", generation);
             EnsurePersonalGossipSchema(c);
@@ -160,11 +170,18 @@ namespace ReignServer
                     "acceptanceHash", ReadString(GossipJson(row), "acceptanceHash", ""),
                     "hostReservationHash", ReadString(GossipJson(row), "hostReservationHash", ""))).ToList();
             ScheduleCommunicationReplies(campaign);
-            return TestDict("ok", true, "generation", generation, "summons", ready, "hostReservations", CommunicationHostWork(c, timeline));
+            return TestDict("ok", true, "generation", generation, "summons", ready, "hostReservations", CommunicationHostWork(c, timeline),
+                "communicationIdle", CommunicationIdle(c, timeline));
         }
 
         private static readonly string[] CommunicationHostWaitingStatuses = { "awaiting_host", "queued", "awaiting_sender", "in_transit", "awaiting_recipient",
             "reply_pending", "reply_generating", "summons_ready", "awaiting_reply" };
+
+        // Include pending replies and unavailable senders/recipients even when
+        // the campaign clock is stopped. A historical row alone is not work.
+        private static bool CommunicationIdle(ReignDbConnection c, string timeline) =>
+            !DialogueStore.CommunicationStatuses(c, timeline)
+                .Any(row => CommunicationHostWaitingStatuses.Contains(ReadString(row, "status", "")));
 
         private static List<Dictionary<string, object>> CommunicationHostWork(ReignDbConnection c, string timeline) =>
             DialogueStore.SelectCommunicationMessages9(c, TestDict("timeline", timeline)).Where(r => CommunicationHostWaitingStatuses.Contains(ReadString(r, "status", "")))

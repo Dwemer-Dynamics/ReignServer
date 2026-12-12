@@ -271,6 +271,14 @@ namespace ReignServer
             }
 
             var recoveredGift = ResolveGift(giftReply, new[] { stake });
+            foreach (string line in new[] { "I don't offer you a share. " + giftReply,
+                "Imagine this. " + giftReply, "In my story, the house pays. " + giftReply,
+                "You've already received your share. " + giftReply,
+                giftReply.Replace(giftQuote, "*She mouths an old pledge. " + giftQuote + "*"),
+                giftReply.Replace(giftQuote, "‘The gambler grinned. " + giftQuote + "’"),
+                giftReply.Replace(giftQuote, "\"The gambler grinned. " + giftQuote + "\"") })
+                Check("gift_fallback_excludes_past_quoted_or_negated_" + results.Count,
+                    ReadString(ResolveGift(line, new[] { payout }), "kind", "") == "none");
             var giftProposal = recoveredGift["proposal"] as ActionAgreement;
             var giftClause = giftProposal?.Clauses.SingleOrDefault();
             Check("vague_gold_gift_uses_quarter_of_stated_stake_and_requires_player_consent",
@@ -404,7 +412,42 @@ namespace ReignServer
             Check("does_not_prompt_to_repeat_a_receipted_offer",
                 !StructuredActionTurnPrompt(payload).Contains("npcOfferGuide", StringComparison.Ordinal));
             context.Remove("nativeReceipt");
+            context["currentRequestCue"] = true;
+            context["namedTargets"] = new[] { TestDict("kind", "settlement", "name", "Sanala", "id", "town_10", "hidden", "unrelated-secret"),
+                TestDict("kind", "hero", "name", "Olek", "id", "other_target") };
+            payload["playerText"] = "Will you escort me to Sanala?";
+            var liveCue = StructuredActionTurnPrompt(payload);
+            Check("actionable_request_prompts_for_real_terms_without_consent",
+                liveCue.Contains("town_10") && liveCue.Contains("previously settled price")
+                && !liveCue.Contains("other_target") && !liveCue.Contains("unrelated-secret")
+                && liveCue.Contains("A request alone grants no consent"));
+            payload["groupTurnPlan"] = TestDict("addressedHeroStringIds", new[] { "other" });
+            Check("unaddressed_speaker_has_no_target_cue", !StructuredActionTurnPrompt(payload).Contains("town_10"));
+            payload.Remove("groupTurnPlan");
+            payload["playerText"] = "*A private reply was exchanged.*";
+            Check("witness_cannot_see_preprojection_request", !StructuredActionTurnPrompt(payload).Contains("town_10"));
+            payload["playerNarrationProjectionVersion"] = 2;
+            payload["playerText"] = "";
+            payload["body"] = "Will you escort me to Sanala?";
+            Check("empty_projection_never_falls_back_to_body", !StructuredActionTurnPrompt(payload).Contains("town_10"));
+            payload.Remove("playerNarrationProjectionVersion");
+            payload.Remove("body");
+            context["channel"] = (int)AgreementChannel.Correspondence;
+            Check("letter_body_can_travel_separately_from_context", StructuredActionTurnPrompt(payload).Contains("town_10"));
+            context.Remove("channel");
+            payload["playerText"] = "Will you escort me to Sanala?";
+            payload["familyChambers"] = true;
+            Check("family_chambers_omit_world_targets", !StructuredActionTurnPrompt(payload).Contains("town_10"));
+            payload.Remove("familyChambers");
+            context["nativeReceipt"] = TestDict("State", 7);
+            var settledCue = StructuredActionTurnPrompt(payload);
+            Check("receipt_supersedes_speech_hints", !settledCue.Contains("town_10")
+                && !settledCue.Contains("previously settled price") && settledCue.Contains("NATIVE RECEIPT ACKNOWLEDGMENT"));
+            context.Remove("nativeReceipt");
 
+            payload.Remove("playerText");
+            context.Remove("currentRequestCue");
+            context.Remove("namedTargets");
             var decision = new ActionDecision { Kind = "propose" };
             decision.Clauses.Add(new ActionProposedTerm { ActionId = guestAction, ActorId = "npc", RecipientId = "player",
                 Arguments = new List<ActionArgument> { new() { Key = "terms.termKind", Value = "open_ended" },
@@ -463,7 +506,16 @@ namespace ReignServer
                     "revision", offered.Revision, "termsHash", offered.TermsHash(), "reason", reason, "clauses", new object[0]));
             string captured = "I will seek adoption of the petition for the civic mandate of Zeonica, and I will take your ninety thousand denars for that specific labor. Nothing more is promised. Not my vote. Not the senators'. Not your admission.\n\n"
                 + "*He lifts one finger, unhurried.*\n\nOne condition, and it is not negotiable. If the chamber refuses, you do not come back to this table demanding your coin returned as though I had sold you a seat.\n\nSay yes to that, and we have terms.";
+            var revisedWire = Wire();
+            ReadDictionary(revisedWire, "structuredActionContext")["priorNpcOffer"] =
+                TestDict("playerPerspective", "I wish to give you 95000 denars.");
+            var revisedPrompt = StructuredActionPrompt(revisedWire);
+            Check("revised_offer_has_prior_price_and_present_direction",
+                revisedPrompt.Contains("95000") && revisedPrompt.Contains("90000")
+                && revisedPrompt.Contains("Only the current proposal can receive a decision")
+                && revisedPrompt.Contains("who pays whom") && revisedPrompt.Contains("sticking point"));
             foreach (string reply in new[] { captured, "Say the word, and we have a deal.", "Tell me you agree before I commit.",
+                "I decline your offer.", "No, I cannot accept those terms.", "I won't accept.", "I agree only if you pay more.",
                 "Do we have a deal?", "I still require your confirmation.", "Once you accept, we have an agreement.", "So, say yes and I will do it." })
             {
                 var wire = Wire(); var answer = Answer(reply);
@@ -482,6 +534,8 @@ namespace ReignServer
                 Answer("When I arrive, I will remain for the agreed three days."),
                 Answer("I do not need your confirmation again. I accept."),
                 Answer("Yesterday I asked you to say yes. Now I accept your offer."),
+                Answer("I refuse to go back on my word. I accept."),
+                Answer("*He remembers his answer last year. I decline.* Agreed."),
                 Answer("*He remembers the words: say yes.* I accept your offer."),
                 Answer("I accept, without any additional condition.", "There is no new condition."),
                 Answer("I accept.", "Without any additional condition, I agree to the existing terms.") })
@@ -873,6 +927,11 @@ namespace ReignServer
                     var row = actionRows[i]; var definition = definitions[i];
                     equal &= row[0].GetString() == definition.Id && row[1].GetString() == definition.Label
                         && row[2].GetInt32() == (definition.MovesActor ? 1 : 0) && row[3].GetArrayLength() == definition.Parameters.Count;
+                    var actor = row.GetArrayLength() == 4 ? "either" : row[4].GetString();
+                    equal &= (actor == "declaration") == AgreementRules.IsPlayerDeclarationAction(definition.Id)
+                        && (actor == "either" || actor == "player" || actor == "declaration") == ReignActionConversationPolicy.Allows(definition, true)
+                        && (actor == "either" || actor == "npc") == (ReignActionConversationPolicy.Allows(definition, false)
+                            && definition.Id != "marriage.propose" && definition.Id != "marriage.appeal");
                     for (int j = 0; equal && j < definition.Parameters.Count; j++)
                     {
                         var parameter = definition.Parameters[j]; var cell = parameterRows[row[3][j].GetInt32()];

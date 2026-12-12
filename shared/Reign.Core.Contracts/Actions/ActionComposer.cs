@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Reign.Core.Contracts.Actions
 {
@@ -7,7 +8,10 @@ namespace Reign.Core.Contracts.Actions
     {
         private string _attachedHash = "";
         public string Text { get; private set; } = "";
-        public ActionAgreement? Draft { get; private set; }
+        private ActionAgreement? _draft;
+        // Court, council and tavern senders also read Draft directly. Never
+        // expose a mutated agreement whose visible span no longer matches.
+        public ActionAgreement? Draft => HasValidAttachment ? _draft : null;
         public int ActionStart { get; private set; } = -1;
         public int ActionLength { get; private set; }
         public int Caret { get; private set; }
@@ -28,7 +32,7 @@ namespace Reign.Core.Contracts.Actions
                 throw new ArgumentOutOfRangeException(nameof(start));
             replacement = replacement ?? "";
             int end = start + length;
-            if (Draft != null)
+            if (_draft != null)
             {
                 int actionEnd = ActionStart + ActionLength;
                 bool touches = length == 0
@@ -52,14 +56,14 @@ namespace Reign.Core.Contracts.Actions
         {
             if (agreement == null || string.IsNullOrWhiteSpace(agreement.Sentence))
                 throw new ArgumentException("An action sentence is required.", nameof(agreement));
-            int start = Draft == null ? SelectionStart : ActionStart;
-            int end = Draft == null ? SelectionEnd : ActionStart + ActionLength;
+            int start = _draft == null ? SelectionStart : ActionStart;
+            int end = _draft == null ? SelectionEnd : ActionStart + ActionLength;
             Detach();
             string prefix = start > 0 && !char.IsWhiteSpace(Text[start - 1]) ? " " : "";
             string suffix = end < Text.Length && !char.IsWhiteSpace(Text[end]) ? " " : "";
-            string sentence = agreement.Sentence;
+            string sentence = PlayerSentence(agreement);
             Replace(start, end - start, prefix + sentence + suffix);
-            Draft = agreement;
+            _draft = agreement;
             ActionStart = start + prefix.Length;
             ActionLength = sentence.Length;
             _attachedHash = agreement.TermsHash();
@@ -77,12 +81,43 @@ namespace Reign.Core.Contracts.Actions
             Version++;
         }
 
-        public bool HasValidAttachment => Draft != null && ActionStart >= 0 && ActionLength > 0
+        // Reconstruct the same clause boundaries as Sentence. Only replace
+        // known openings. Signed text, names and the binding details stay intact.
+        public static string ReviewedTerms(ActionAgreement agreement) =>
+            agreement.Origin != ActionOrigin.Conversation ? agreement.Sentence :
+                string.Join(" ", agreement.Clauses.Select((c, i) =>
+                    ReignActionLanguage.ReviewTerm(c, c.ActorId == agreement.PlayerId, i)).Where(t => t.Length > 0)) + ".";
+
+        // Keep the reply inside the protected span so removing assent detaches it.
+        public static string PlayerSentence(ActionAgreement agreement)
+        {
+            string sentence = ReviewedTerms(agreement);
+            if (agreement.Origin != ActionOrigin.Conversation || agreement.NpcId.Length == 0
+                || agreement.ProposerId != agreement.NpcId || agreement.Clauses.Count == 0) return sentence;
+            bool accepting = agreement.NpcAcceptedHash.Length != 0 && agreement.NpcAcceptedHash == agreement.TermsHash();
+            bool revising = agreement.NpcAcceptedHash.Length == 0 && agreement.Revision > 1;
+            if (!accepting && !revising) return sentence;
+            bool playerActs = agreement.Clauses[0].ActorId == agreement.PlayerId;
+            string opening = ReignActionLanguage.Subject(playerActs, 0);
+            if (sentence.StartsWith(opening, StringComparison.Ordinal))
+            {
+                string terms = sentence.Substring(opening.Length);
+                if (accepting) return (playerActs ? "Agreed. I'll " : "I accept your offer to ") + terms;
+                if (playerActs) return "How about this instead? I'll " + terms;
+                return agreement.Clauses.Count == 1 ? "Could you " + terms.TrimEnd('.') + " instead?"
+                    : "How about this instead? You'll " + terms;
+            }
+            if (sentence.StartsWith("We agree to ", StringComparison.Ordinal))
+                return (accepting ? "I agree to " : "I propose we ") + sentence.Substring("We agree to ".Length);
+            return (accepting ? "Agreed. " : "Here's what I propose instead. ") + sentence;
+        }
+
+        public bool HasValidAttachment => _draft != null && ActionStart >= 0 && ActionLength > 0
             && ActionStart <= Text.Length - ActionLength
-            && string.Equals(_attachedHash, Draft.TermsHash(), StringComparison.Ordinal)
-            && string.Equals(Text.Substring(ActionStart, ActionLength), Draft.Sentence, StringComparison.Ordinal);
+            && string.Equals(_attachedHash, _draft.TermsHash(), StringComparison.Ordinal)
+            && string.Equals(Text.Substring(ActionStart, ActionLength), PlayerSentence(_draft), StringComparison.Ordinal);
 
         private int Clamp(int value) => Math.Max(0, Math.Min(Text.Length, value));
-        private void Detach() { Draft = null; ActionStart = -1; ActionLength = 0; _attachedHash = ""; }
+        private void Detach() { _draft = null; ActionStart = -1; ActionLength = 0; _attachedHash = ""; }
     }
 }

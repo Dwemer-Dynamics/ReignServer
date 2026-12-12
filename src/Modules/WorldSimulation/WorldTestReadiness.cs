@@ -17,7 +17,7 @@ namespace ReignServer
             string player = ReadFirstString(metadata, "mainHeroStringId", "mainHeroId");
             // Read other stores before retaining any PostgreSQL table locks.
             var events = ReadWorldTestDiplomacyEvents(campaignId);
-            var actions = ReadWorldTestActions(campaignId);
+            var actions = ReadWorldTestActions(campaignId, timelineId);
             string generation = RelationshipsService.RelationshipCampaignGeneration(campaignId);
             using (var connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {

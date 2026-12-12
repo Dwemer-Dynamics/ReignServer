@@ -20,6 +20,15 @@ namespace ReignServer
                 && !PartyBanterPolicy.CanStart(true, true, true, false, 2, 20, 10, 100, 0));
             Check("first_travel_and_backoff", PartyBanterPolicy.CanStart(true, true, false, false, 2, 1, -1, 60, 60)
                 && !PartyBanterPolicy.CanStart(true, true, false, false, 2, 1, -1, 59, 60));
+            Check("unreadable_and_finished_generation_only_check_settings",
+                PartyBanterPolicy.PollSeconds(true, false, false, true, false) == 30
+                && PartyBanterPolicy.PollSeconds(true, true, false, false, false) == 30
+                && PartyBanterPolicy.PollSeconds(true, true, true, false, true) == 30);
+            Check("opening_panel_wakes_generation_without_world_time",
+                PartyBanterPolicy.PollSeconds(true, false, true, true, false) == .5
+                && PartyBanterPolicy.PollSeconds(true, false, true, false, false) == 5);
+            Check("idle_context_wakes_on_travel", PartyBanterPolicy.PollSeconds(false, true, false, false, false) == 60
+                && PartyBanterPolicy.PollSeconds(false, true, false, false, true) == 5);
             double retryDeadline = PartyBanterPolicy.FailureRetryAfter("episode", "generating", "episode", "failed", 100, 0);
             foreach (double poll in new[] { 105d, 159d, 160d, 200d })
                 retryDeadline = PartyBanterPolicy.FailureRetryAfter("episode", "failed", "episode", "failed", poll, retryDeadline);

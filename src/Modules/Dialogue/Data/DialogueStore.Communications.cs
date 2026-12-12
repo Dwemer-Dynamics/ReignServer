@@ -220,6 +220,12 @@ ORDER BY a.created_ts DESC,a.unit_id LIMIT $limit OFFSET $offset;", parameters, 
             return ReignDatabase.QuerySql(connection, "SELECT COUNT(*) AS n" + messages + ";", parameters, transaction);
         }
 
+        internal static List<Dictionary<string, object>> CommunicationStatuses(ReignDbConnection connection, string timeline)
+        {
+            return ReignDatabase.QuerySql(connection, "SELECT DISTINCT status FROM communication_messages WHERE timeline_id=$timeline;",
+                new Dictionary<string, object> { ["timeline"] = timeline });
+        }
+
         internal static List<Dictionary<string, object>> CountCommunicationMessages(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT

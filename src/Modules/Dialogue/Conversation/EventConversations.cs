@@ -967,6 +967,12 @@ namespace ReignServer
         internal static Dictionary<string, object> PartyChatRespond(Dictionary<string, object> payload)
         {
             payload = payload ?? new Dictionary<string, object>();
+            // Legacy speaker requests can omit the retained floor inputs.
+            if (ReadStringList(payload, "activeHeroIds").Count == 0)
+            {
+                var audienceError = DialogueService.PartyChatAudienceError(payload);
+                if (audienceError != null) return audienceError;
+            }
             var claim = WorldSimulationService.TakePartyAgencySendClaim(payload);
             var floorResult = DialogueService.ApplyGroupConversationFloorToSpeaker(payload);
             if (floorResult != null) return floorResult;
@@ -1016,6 +1022,8 @@ namespace ReignServer
             string castlePrompt = ReadString(payload, "castleDialoguePrompt", "");
             bool partyPlayerExchange = !npcOpening && string.IsNullOrWhiteSpace(castlePrompt);
             string sceneContext = ReadString(payload, "sceneContext", "");
+            if (DialogueService.IsRegularPartyChat(payload))
+                sceneContext = DialogueService.RemoveRepeatedPartyChatRoster(sceneContext);
             if (string.IsNullOrWhiteSpace(sceneContext))
             {
                 sceneContext = "Conversation mode: party chat. Multiple selected NPCs may be present and may hear the reply.";

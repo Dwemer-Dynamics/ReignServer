@@ -24,6 +24,7 @@ namespace ReignServer
                 ["targetSettlementStringId"] = ReadFirstString(decision, "targetSettlementId", "targetSettlementStringId"),
                 ["terms"] = ReadDictionary(decision, "terms") ?? new Dictionary<string, object>(),
                 ["publicReason"] = RequirePublicReason(decision, ReadString(ruler, "leaderName", "The ruler") + " acted in the interests of the realm."),
+                ["dispatchOpeningStatement"] = DirectorDispatchStatement(ReadFirstString(decision, "publicReason", "reason", "explanation")),
                 ["reason"] = RequirePublicReason(decision, "A ruler-driven diplomatic decision."),
                 ["decisionFactors"] = decision.ContainsKey("decisionFactors") ? decision["decisionFactors"] : new ArrayList(),
                 ["confidence"] = ReadDouble(decision, "confidence", 0.5d),
@@ -81,6 +82,103 @@ namespace ReignServer
             return next;
         }
 
+        private static bool IsDirectionalPeaceCommand(string command)
+        {
+            return IsDirectorPeaceCommand(command) && command != "make_peace";
+        }
+
+        private static Dictionary<string, object> BuildDirectorCounterofferExecutionCandidate(
+            Dictionary<string, object> counteroffer, Dictionary<string, object> initiator,
+            Dictionary<string, object> counterparty)
+        {
+            if (!IsDirectionalPeaceCommand(ReadString(counteroffer, "command", "")))
+                return counteroffer;
+
+            // The native peace commands read terms from their actor's perspective.
+            // The responding ruler authored these terms. Negotiation roles stay fixed.
+            var execution = new Dictionary<string, object>(counteroffer, StringComparer.OrdinalIgnoreCase)
+            {
+                ["actorHeroStringId"] = ReadString(counterparty, "leaderHeroId", ""),
+                ["actorClanStringId"] = ReadString(counterparty, "rulingClanId", ""),
+                ["actorKingdomStringId"] = ReadString(counterparty, "kingdomId", ""),
+                ["targetHeroStringId"] = ReadString(initiator, "leaderHeroId", ""),
+                ["targetClanStringId"] = ReadString(initiator, "rulingClanId", ""),
+                ["targetKingdomId"] = ReadString(initiator, "kingdomId", ""),
+                ["targetKingdomStringId"] = ReadString(initiator, "kingdomId", "")
+            };
+            return execution;
+        }
+
+        private static List<string> ValidateDirectorCounteroffer(
+            Dictionary<string, object> counteroffer, Dictionary<string, object> initiator,
+            Dictionary<string, object> counterparty, Dictionary<string, object> world,
+            string playerKingdomId, string mode, string fixedTargetId,
+            out Dictionary<string, object> execution)
+        {
+            var errors = new List<string>();
+            NormalizeCounterofferTribute(counteroffer, errors);
+            execution = BuildDirectorCounterofferExecutionCandidate(counteroffer, initiator, counterparty);
+            errors.AddRange(ValidateDirectorCandidate(counteroffer, world,
+                playerKingdomId, mode, fixedTargetId, execution));
+            if (DirectorUnilateralCommands.Contains(ReadString(counteroffer, "command", "")))
+                errors.Add("a counteroffer must be a bilateral agreement");
+            return errors;
+        }
+
+        private static void NormalizeCounterofferTribute(
+            Dictionary<string, object> counteroffer, List<string> errors)
+        {
+            Dictionary<string, object> terms = ReadDictionary(counteroffer, "terms");
+            if (terms == null || !IsDirectionalPeaceCommand(ReadString(counteroffer, "command", "")))
+                return;
+
+            // Some rulers use dailyGold for recurring tribute. Never fold this into one-time reparations.
+            var amounts = terms.Where(term =>
+                term.Key.Equals("dailyTribute", StringComparison.OrdinalIgnoreCase)
+                || term.Key.Equals("dailyGold", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (amounts.Length == 0)
+                return;
+            if (amounts.Any(term => term.Value is not int amount || amount <= 0))
+            {
+                errors.Add("daily tribute requires a positive integer dailyTribute");
+                return;
+            }
+            int dailyTribute = (int)amounts[0].Value;
+            if (amounts.Any(term => (int)term.Value != dailyTribute))
+            {
+                errors.Add("dailyTribute and dailyGold must specify the same amount");
+                return;
+            }
+
+            var durations = terms.Where(term =>
+                term.Key.Equals("durationDays", StringComparison.OrdinalIgnoreCase)
+                || term.Key.Equals("tributeDays", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (durations.Length == 0 || durations.Any(term => term.Value is not int days || days <= 0))
+            {
+                errors.Add("daily tribute requires a positive integer durationDays");
+                return;
+            }
+
+            int durationDays = (int)durations[0].Value;
+            if (durations.Any(term => (int)term.Value != durationDays))
+            {
+                errors.Add("durationDays and tributeDays must specify the same duration");
+                return;
+            }
+
+            if (amounts.Length == 1 && amounts[0].Key == "dailyTribute"
+                && durations.Length == 1 && durations[0].Key == "durationDays")
+                return;
+
+            // Keep the model reply intact and send only the field the native executor reads.
+            var canonical = new Dictionary<string, object>(terms, terms.Comparer);
+            foreach (var term in amounts.Concat(durations))
+                canonical.Remove(term.Key);
+            canonical["dailyTribute"] = dailyTribute;
+            canonical["durationDays"] = durationDays;
+            counteroffer["terms"] = canonical;
+        }
+
         private static string InvalidCounterofferPublicReason(
             Dictionary<string, object> candidate, List<string> errors)
         {
@@ -93,11 +191,16 @@ namespace ReignServer
             if (failures.Any(x => x.StartsWith("unsupported command",
                     StringComparison.OrdinalIgnoreCase)))
                 return "The counteroffer named no valid diplomatic action, so the negotiation ended without an agreement.";
+            if (failures.Contains("a counteroffer must be a bilateral agreement"))
+                return "The counteroffer proposed a unilateral action, so the negotiation ended without an agreement.";
             if (failures.Any(x => x.IndexOf("settlement",
                     StringComparison.OrdinalIgnoreCase) >= 0
                 || x.IndexOf("surrender",
                     StringComparison.OrdinalIgnoreCase) >= 0))
                 return "The territorial counteroffer did not identify lawful holdings that could be transferred, so it was refused.";
+            if (failures.Any(x => x.IndexOf("durationDays",
+                    StringComparison.OrdinalIgnoreCase) >= 0))
+                return "The revised terms did not specify a single valid duration, so no agreement was reached.";
             if (failures.Any(x => x.IndexOf("reparations",
                     StringComparison.OrdinalIgnoreCase) >= 0
                 || x.IndexOf("tribute",
@@ -107,9 +210,6 @@ namespace ReignServer
                 || x.IndexOf("afford",
                     StringComparison.OrdinalIgnoreCase) >= 0))
                 return "The counteroffer's payment terms were incomplete or impossible to honor, so no agreement was reached.";
-            if (failures.Any(x => x.IndexOf("durationDays",
-                    StringComparison.OrdinalIgnoreCase) >= 0))
-                return "The proposed treaty omitted a valid duration, so it could not be concluded.";
             string command = ActionPipelineService.CanonicalCommand(ReadString(candidate, "command", ""))
                 .Replace('_', ' ');
             return "The revised " + (string.IsNullOrWhiteSpace(command)
@@ -294,7 +394,9 @@ namespace ReignServer
             attempts.Add(audit);
         }
 
-        private static List<string> ValidateDirectorCandidate(Dictionary<string, object> candidate, Dictionary<string, object> world, string playerKingdomId, string mode, string fixedTargetId)
+        private static List<string> ValidateDirectorCandidate(Dictionary<string, object> candidate,
+            Dictionary<string, object> world, string playerKingdomId, string mode,
+            string fixedTargetId, Dictionary<string, object> execution = null)
         {
             List<string> errors = new List<string>();
             string command = ActionPipelineService.CanonicalCommand(ReadString(candidate, "command", ""));
@@ -330,7 +432,19 @@ namespace ReignServer
             }
             if (!string.IsNullOrWhiteSpace(fixedTargetId) && !string.Equals(targetId, fixedTargetId, StringComparison.OrdinalIgnoreCase)) errors.Add("peace target differs from the evaluated war");
             if (ReadBool(actor, "rulerIsPrisoner", false) && !IsDirectorCaptiveCommand(command)) errors.Add("captive ruler may only negotiate peace, ransom, or prisoner exchange");
-            ValidateDirectorTerms(candidate, world, actor, target, errors);
+            execution ??= candidate;
+            if (ReferenceEquals(execution, candidate))
+            {
+                ValidateDirectorTerms(candidate, world, actor, target, errors);
+            }
+            else
+            {
+                if (ReadBool(target, "isPlayerKingdom", false)
+                    || (!string.IsNullOrWhiteSpace(playerKingdomId)
+                        && string.Equals(targetId, playerKingdomId, StringComparison.OrdinalIgnoreCase)))
+                    errors.Add("the diplomacy director cannot decide for the player kingdom");
+                ValidateDirectorTerms(execution, world, target, actor, errors);
+            }
             return errors;
         }
 
@@ -359,6 +473,7 @@ namespace ReignServer
             string actorName = ReadString(ruler, "name", "The proposing realm");
             string targetName = ReadString(target, "name", "the opposing realm");
             fallback["command"] = "make_peace";
+            fallback.Remove("dispatchOpeningStatement");
             fallback["targetSettlementId"] = "";
             fallback["targetSettlementStringId"] = "";
             fallback["terms"] = new Dictionary<string, object>();
@@ -441,7 +556,9 @@ namespace ReignServer
                 errors.Add(command + " requires positive durationDays");
 
             int outgoingGold = Math.Max(Math.Max(ReadInt(terms, "gold", 0), ReadInt(terms, "loanGold", 0)), ReadInt(terms, "reparationsGold", 0));
-            bool targetPays = command == "war_indemnity" || command == "ransom_package" || command == "demand_reparations_peace" || command == "demand_surrender_peace";
+            bool targetPays = command == "war_indemnity" || command == "ransom_package"
+                || command == "demand_reparations_peace" || command == "demand_settlement_peace"
+                || command == "demand_surrender_peace";
             if (command == "diplomatic_package" && string.Equals(ReadFirstString(terms, "goldFromHeroStringId", "fromHeroStringId"), ReadString(target, "leaderHeroId", ""), StringComparison.OrdinalIgnoreCase)) targetPays = true;
             Dictionary<string, object> payer = targetPays ? target : actor;
             // Packages debit the named ruler, not the sum of every clan's wealth.

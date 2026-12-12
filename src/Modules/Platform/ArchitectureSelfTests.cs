@@ -551,15 +551,23 @@ namespace ReignServer
                 @"<nav id='mainNavigation'[\s\S]*?</nav>").Value;
             string diagnosticNavigation = System.Text.RegularExpressions.Regex.Match(controlCenter,
                 @"<div id='diagnosticNavigation'[\s\S]*?</div>").Value;
+            bool NavigationMatches(string markup, params string[] tabs) =>
+                System.Text.RegularExpressions.Regex.Matches(markup, "data-tab=").Count == tabs.Length
+                && System.Text.RegularExpressions.Regex.Matches(markup, "data-tab='([^']+)'")
+                    .Cast<System.Text.RegularExpressions.Match>().Select(match => match.Groups[1].Value)
+                    .SequenceEqual(tabs, StringComparer.Ordinal);
             add("control_center_navigation_contract",
-                System.Text.RegularExpressions.Regex.Matches(mainNavigation, "data-tab=").Count == 12
-                && System.Text.RegularExpressions.Regex.Matches(diagnosticNavigation, "data-tab=").Count == 14
+                NavigationMatches(mainNavigation, "general", "options", "campaigns", "llm", "models", "router",
+                    "images", "characters", "memory", "prompting", "castlechat", "diagnostic-tools", "quickinstall")
+                && NavigationMatches(diagnosticNavigation, "diagnostics", "conversationdiagnostics", "npclivesdiagnostics",
+                    "logging", "logs", "audit", "dialogueaudit", "history", "npclab", "directorlab", "worldtest",
+                    "testlab", "livebridge", "verification")
                 && diagnosticNavigation.Contains("data-tab='npclivesdiagnostics'")
                 && mainNavigation.Contains("data-tab='diagnostic-tools'")
                 && mainNavigation.Contains("data-tab='options'")
                 && diagnosticNavigation.Contains(" hidden>")
                 && controlCenter.Contains("function selectControlCenterTab(tab)"),
-                "Eleven everyday pages including Options and one Diagnostics entry expose fourteen subordinate diagnostic pages, including the personal story editor.", null);
+                "Twelve everyday pages including Options and Quick Install and one Diagnostics entry expose fourteen subordinate diagnostic pages, including the personal story editor.", null);
             add("control_center_retired_tools_absent",
                 !controlCenter.Contains("relationshipSimulation") && !controlCenter.Contains("runDirectorSample")
                 && !controlCenter.Contains("/relationships/simulation/") && !controlCenter.Contains(".simulationChart"),

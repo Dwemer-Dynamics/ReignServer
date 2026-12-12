@@ -140,9 +140,64 @@ namespace Reign.Core.Contracts.Actions
             }
         }
 
+        // Some registry labels are nouns or omit which kingdom receives payment.
+        // Keep Verb stable for signed DisplayText, including saved offers and replays.
+        private static string? ConversationVerb(string id) => id switch
+        {
+            "pay_to_join_war" => "pay the other kingdom to join the war",
+            "pay_to_stay_neutral" => "pay the other kingdom to remain neutral",
+            "war_indemnity" => "collect a war indemnity from the other kingdom",
+            "ransom_package" => "release the captives for a ransom from the other kingdom",
+            "caravan_protection_agreement" => "agree to protect each other's caravans",
+            "demilitarized_border" => "agree to a demilitarized border",
+            "diplomatic_package" => "agree to the diplomatic terms",
+            "hostage_guarantee" => "agree to a hostage guarantee",
+            "loan_or_subsidy" => "provide a loan or subsidy",
+            "protectorate_or_vassalage" => "agree to a protectorate or vassalage",
+            "supply_agreement" => "enter a supply agreement",
+            "demand_reparations_peace" => "demand reparations in exchange for peace",
+            "demand_settlement_peace" => "demand territory in exchange for peace",
+            "demand_surrender_peace" => "demand surrender in exchange for peace",
+            "offer_tribute_peace" => "offer tribute in exchange for peace",
+            "sign_non_aggression_pact" => "sign a non-aggression pact",
+            "sign_trade_agreement" => "sign a trade agreement",
+            "sign_defensive_pact" => "sign a defensive pact",
+            "sign_alliance" => "sign an alliance",
+            "marriage_alliance" => "form a marriage alliance",
+            "consent_government_reduction" => "consent to a reduction in governing authority",
+            "campaign.besiege_capture" => "lay siege and take the stronghold",
+            "campaign.recruit_resupply" => "recruit and resupply",
+            "campaign.scout_report" => "scout and report back",
+            "campaign.timed_hold" => "hold position for the agreed time",
+            "campaign.disband_army" => "disband the army",
+            "campaign.form_army" or "form_army" => "form an army",
+            "campaign.join_army" => "join the army",
+            "campaign.leave_army" => "leave the army",
+            "campaign.relieve_siege" => "lift the siege",
+            "capture_settlement_plan" => "lead a campaign to take the settlement",
+            _ => null
+        };
+
+        public static string ReviewVerb(ActionDefinition definition, bool playerActs) =>
+            ConversationVerb(definition.Id) ?? Verb(definition, playerActs);
+
+        internal static string ReviewTerm(ActionClause clause, bool playerActs, int index)
+        {
+            string text = clause.DisplayText.Trim().TrimEnd('.');
+            string? phrase = ConversationVerb(clause.ActionId);
+            if (phrase == null) return text;
+            string subject = Subject(playerActs, index);
+            var definition = ReignActionCatalog.Find(clause.ActionId);
+            if (definition == null) return text;
+            string prefix = subject + Verb(definition, playerActs);
+            if (!text.StartsWith(prefix, StringComparison.Ordinal)
+                || (text.Length > prefix.Length && text[prefix.Length] != ' ')) return text;
+            return subject + phrase + text.Substring(prefix.Length);
+        }
+
         public static string ChoiceLabel(ActionDefinition definition, bool playerActs)
         {
-            string phrase = Verb(definition, playerActs);
+            string phrase = ReviewVerb(definition, playerActs);
             return phrase.Length == 0 ? phrase : char.ToUpperInvariant(phrase[0]) + phrase.Substring(1);
         }
     }
