@@ -44,7 +44,9 @@ namespace ReignServer
             if (IsRetiredMemoryRequest(ReadString(payload, "requestType", "")))
                 return TestDict("ok", false, "errorCode", "memory_llm_stage_retired", "providerCallCount", 0);
             Dictionary<string, object> settings = SettingsService.BanterProviderSettings(payload, frozenSettings ?? SettingsService.LoadSettings());
-            bool singleAttempt = ReadBool(payload, "singleProviderAttempt", false);
+            bool ploofy = UsesPloofy(settings);
+            // Ploofy has shared usage windows. Do not replay rate-limited requests or a partial response.
+            bool singleAttempt = ploofy || ReadBool(payload, "singleProviderAttempt", false);
             if (singleAttempt)
             {
                 settings = CloneDictionary(settings);
@@ -63,6 +65,12 @@ namespace ReignServer
                     "errorCode", "api_key_missing", "providerCallCount", 0);
             string requestType = ReadString(payload, "requestType", "dialogue");
             string model = ReadString(payload, "model", ActionPipelineService.ModelForRequest(settings, requestType));
+            if (ploofy && !ValidPloofyModel(model))
+                return TestDict("ok", false, "provider", PloofyProvider, "errorCode", "ploofy_model_invalid",
+                    "error", "Enter a lowercase Ploofy model ID in Models, such as swift.", "providerCallCount", 0);
+            if (ploofy && ReadInt(payload, "maxTokens", ReadInt(settings, "maxTokens", 900)) <= 0)
+                return TestDict("ok", false, "provider", PloofyProvider, "errorCode", "ploofy_output_limit",
+                    "error", "Ploofy requires a positive output token budget.", "providerCallCount", 0);
             string campaignId = ReadString(payload, "campaignId", "default");
             string correlationId = OperationsService.EnsureCorrelationId(payload);
             using var diagnosticCall = ConversationResponseService.BeginDiagnosticLlm(payload, apiKey);
@@ -120,6 +128,7 @@ namespace ReignServer
 
             Dictionary<string, object> cacheRouting = DialogueService.ConfigurePromptCacheRouting(settings, payload, requestBody, apiUrl, model, requestType);
             Dictionary<string, object> reasoningRouting = DialogueService.ConfigureReasoningRouting(settings, payload, requestBody, apiUrl, model, requestType);
+            if (ploofy) reasoningRouting["adapter"] = PloofyProvider;
             if (codexSubscription)
             {
                 reasoningRouting["mode"] = ReadString(ReadDictionary(settings, "codexOptions"), "reasoningMode", "selective");
@@ -127,9 +136,10 @@ namespace ReignServer
                 reasoningRouting["requested"] = ReadString(codexContext, "requestedReasoningEffort", "none") != "none";
                 reasoningRouting["adapter"] = "codex_subscription";
             }
+            DialogueService.ReserveConversationReply(settings, payload, requestBody);
             string outboundJson = Json.Serialize(requestBody);
             var continuityPreflight = DialogueService.NeedsContinuityProviderPreflight(settings, payload, requestType, codexSubscription)
-                ? DialogueService.BuildContinuityProviderPreflight(settings, payload, requestBody, apiUrl, ReadString(requestBody, "model", model)) : null;
+                ? DialogueService.BuildContinuityProviderPreflight(settings, payload, requestBody, apiUrl, ReadString(requestBody, "model", model), requestType: requestType) : null;
             if (continuityPreflight != null) payload["continuityProviderPreflight"] = continuityPreflight;
             if (codexContext != null && ReadBool(continuityPreflight, "capacityVerified", false))
                 codexContext["contextInputLimitTokens"] = ReadInt(continuityPreflight, "inputAllowance", 0);
@@ -149,7 +159,7 @@ namespace ReignServer
                 ["configuredHardCharacterLimit"] = ReadInt(settings, "promptHardCharacterLimit", 240000),
                 ["warningExceeded"] = outboundJson.Length > warningCharacterLimit,
                 ["hardLimitExceeded"] = outboundJson.Length > hardCharacterLimit,
-                ["estimatePolicy"] = "advisory_after_best_effort_preparation",
+                ["estimatePolicy"] = ReadString(continuityPreflight, "estimatePolicy", "advisory_after_best_effort_preparation"),
                 ["dispatchAllowed"] = DialogueService.ConversationProviderPreflightAllowsDispatch(continuityPreflight)
             };
             payload["promptPreflight"] = promptPreflight;
@@ -169,7 +179,10 @@ namespace ReignServer
             }
             if (!DialogueService.ConversationProviderPreflightAllowsDispatch(continuityPreflight))
             {
-                string error = "Required conversation evidence failed its exact-content or current-generation check before the provider call.";
+                bool overBudget = ReadBool(continuityPreflight, "requiredSourceCoverageComplete", false);
+                string error = overBudget
+                    ? "Conversation exceeds its context or reply allowance after whole-record selection. No provider call was sent."
+                    : "Required conversation evidence failed its exact-content or current-generation check before the provider call.";
                 diagnosticCall.End("failed", error, promptPreflight);
                 providerTrace.Set("blocked", true);
                 providerTrace.Dispose();
@@ -177,7 +190,8 @@ namespace ReignServer
                     new Dictionary<string, object> { ["model"] = model, ["promptPreflight"] = promptPreflight, ["promptEnvelope"] = envelopeDiagnostics ?? new Dictionary<string, object>() });
                 return new Dictionary<string, object>
                 {
-                    ["ok"] = false, ["error"] = error, ["errorCode"] = "prompt_required_source_missing",
+                    ["ok"] = false, ["error"] = error, ["errorCode"] = overBudget ? "prompt_context_budget_exceeded" : "prompt_required_source_missing",
+                    ["providerCallCount"] = 0,
                     ["requestType"] = requestType, ["model"] = model, ["promptPreflight"] = promptPreflight
                 };
             }
@@ -279,7 +293,7 @@ namespace ReignServer
                 Dictionary<string, object> result = new Dictionary<string, object>
                 {
                     ["ok"] = true,
-                    ["provider"] = codexSubscription ? CodexSubscriptionProvider : OpenAiCompatibleProvider,
+                    ["provider"] = codexSubscription ? CodexSubscriptionProvider : ploofy ? PloofyProvider : OpenAiCompatibleProvider,
                     ["requestType"] = requestType,
                     ["model"] = model,
                     ["durationMs"] = llmTimer.ElapsedMilliseconds,
@@ -362,7 +376,7 @@ namespace ReignServer
                 var failedResult = new Dictionary<string, object>
                 {
                     ["ok"] = false,
-                    ["provider"] = codexSubscription ? CodexSubscriptionProvider : OpenAiCompatibleProvider,
+                    ["provider"] = codexSubscription ? CodexSubscriptionProvider : ploofy ? PloofyProvider : OpenAiCompatibleProvider,
                     ["requestType"] = requestType,
                     ["model"] = model,
                     ["durationMs"] = llmTimer.ElapsedMilliseconds,
@@ -371,6 +385,7 @@ namespace ReignServer
                     ["reasoning"] = reasoningRouting,
                     ["error"] = ex.Message
                 };
+                if (ex is PloofyException failure) failedResult["errorCode"] = failure.Code;
                 if (ex is ProviderQueueTimeoutException)
                     failedResult["errorCode"] = ProviderQueueTimeoutCode;
                 if (codexSubscription)
@@ -551,6 +566,7 @@ namespace ReignServer
                         throw new InvalidOperationException(redirectError);
                     }
                     string responseBody = reader.ReadToEnd();
+                    if (apiUrl == PloofyChatUrl && UsesPloofy(settings)) ValidatePloofyReply(responseBody);
                     diagnosticAttempt.End("received", "Original HTTP response captured before JSON parsing or reasoning cleanup.",
                         new Dictionary<string, object> { ["httpStatus"] = (int)response.StatusCode, ["responseBody"] = responseBody,
                             ["requestId"] = response.Headers["x-request-id"], ["contentType"] = response.ContentType });
@@ -563,6 +579,17 @@ namespace ReignServer
                     ["error"] = redirectError, ["transportStatus"] = ex.Status.ToString() });
                 ex.Response.Dispose();
                 throw new InvalidOperationException(redirectError, ex);
+            }
+            catch (PloofyException failure)
+            {
+                diagnosticAttempt.End("failed", failure.Message, TestDict("errorCode", failure.Code));
+                throw;
+            }
+            catch (WebException ex) when (apiUrl == PloofyChatUrl && UsesPloofy(settings))
+            {
+                var failure = PloofyTransportFailure(ex);
+                diagnosticAttempt.End("failed", failure.Message, TestDict("errorCode", failure.Code));
+                throw failure;
             }
             catch (WebException ex)
             {

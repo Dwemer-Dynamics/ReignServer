@@ -2,7 +2,7 @@
 
 ## Quick Install
 
-**Quick Install** is the last Control Center tab. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter or Ollama Cloud) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
+**Quick Install** is the last Control Center tab. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter, Ollama Cloud or Ploofy) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
 
 The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Save**. Save sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to General. After that the Control Center opens on General. **Test Connection** on General sends one 24-token request through `/api/diagnostics/test-llm`.
 
@@ -11,8 +11,17 @@ The page reads `/api/global-keys` (masked metadata only) and shows which DwemerD
 | OpenRouter (Recommended) | `z-ai/glm-5.2` | `deepseek/deepseek-v4-flash` | OpenRouter `google/gemini-3-pro-image-preview`, image based |
 | NanoGPT | `z-ai/glm-5.2` | `deepseek/deepseek-v4.1-flash` | NanoGPT `gpt-image-1`, text based with NanoGPT vision |
 | Ollama Cloud | `glm-5.2` | `deepseek-v4.1-flash` | unchanged (no image provider) |
+| Ploofy | `swift` | `swift` | unchanged (text only) |
 
-Model IDs were checked against each provider's public model list on 2026-12-10. Presets live in `ui/quick-install.js`.
+The OpenRouter, NanoGPT and Ollama Cloud model IDs were checked against their public model lists on 2026-12-10. Presets live in `ui/quick-install.js`.
+
+## Ploofy text provider
+
+1. Create a key in your [Ploofy account](https://ploofy.ai/portal?join=1). In DwemerDistro **Global API Keys**, save it under Ploofy if listed, or as a custom OpenAI key for the origin `https://ploofy.ai:443`.
+2. In **LLM Backend → Chat provider**, select **Ploofy**. Choose the key if several match. In **Models**, enter lowercase IDs your account can use. The initial selection for all eleven roles is `swift`. Suggestions also include `sage`, `novelist` and `bard`. Save Changes to apply. Quick Install explicitly resets those eleven roles to Swift.
+3. **General → Test Connection** uses your allowance. Confirm the returned provider and model before starting a game. Switching away and back restores your Ploofy selections. Banter and Fast Approach may also select Ploofy separately.
+
+The fixed [chat endpoint](https://ploofy.ai/guides/api/) accepts text and streams. Reign sends the model, messages, output budget and stream flag. It keeps its normal structured reply checks. Model availability, combined input and output limits, and usage windows depend on the account and model. Reign has no verified Ploofy context size and uses its unverified route budget. If the service rejects the context, reduce history or requested output. For HTTP 429, wait for the usage reset in the Ploofy account.
 
 ## Ollama Cloud text provider
 

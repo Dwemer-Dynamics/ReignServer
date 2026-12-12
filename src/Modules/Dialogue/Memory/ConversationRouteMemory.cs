@@ -130,10 +130,11 @@ namespace ReignServer
                     ReadFirstString(payload, "locationId", "currentSettlementId", "settlementId"),
                     ReadString(payload, "playerText", ""), 2500, payload, context.Settings);
                 payload["memoryPrecisionEvidence"] = ReadDictionary(packet, "precisionEvidence");
-                evidence.AppendLine(ReadString(packet, "memoryPacket", ""));
+                string packetText = ReadString(packet, "memoryPacket", "");
+                evidence.AppendLine(packetText);
                 // Personal memory supplies conversational continuity only; it does
                 // not alter a court's options, treasury, powers or current facts.
-                evidence.AppendLine(BuildProtectedConversationContinuity(context.Campaign, context.Observer, payload, TestDict()));
+                evidence.AppendLine(BuildProtectedConversationContinuity(context.Campaign, context.Observer, payload, TestDict(), packetText));
                 request["promptEnvelope"] = TestDict("continuityPreflight", TestDict(
                     "memoryPrecisionEvidence", ReadDictionary(payload, "memoryPrecisionEvidence"),
                     "continuityEvidence", ReadDictionary(payload, "continuityEvidence")));

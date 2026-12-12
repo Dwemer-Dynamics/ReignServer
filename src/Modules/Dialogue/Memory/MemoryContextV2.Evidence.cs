@@ -268,7 +268,8 @@ namespace ReignServer
         }
 
         private static MemoryEvidence PrecisionExchangeEvidence(ReignDbConnection connection, Dictionary<string, object> anchor,
-            DialogueService.KnowledgeAccessContext knowledge, bool required, double score, bool compactAdjacentContext = false, bool preserveRecallContext = false)
+            DialogueService.KnowledgeAccessContext knowledge, bool required, double score, bool compactAdjacentContext = false, bool preserveRecallContext = false,
+            bool followSceneCue = false)
         {
             string exchange = ReadString(anchor, "exchange_id", ""), session = ReadString(anchor, "session_id", "");
             var rows = exchange.Length == 0 ? new List<Dictionary<string, object>> { anchor }
@@ -279,8 +280,12 @@ namespace ReignServer
             var recallContext = preserveRecallContext ? ExpandMemoryRecallPrecedingTurn(connection, rows, knowledge) : new List<Dictionary<string, object>>();
             rows = compactAdjacentContext ? ExpandPrecisionQuestionContext(connection, rows, knowledge)
                 : ExpandConversationSequence(connection, rows, knowledge);
+            if (followSceneCue && rows.All(r => ReadString(r, "exchange_id", "") == exchange))
+                AppendRecallContinuation(connection, rows, knowledge);
             rows = rows.Concat(recallContext).DistinctBy(row => ReadString(row, "turn_id", ""))
                 .OrderBy(row => ReadLong(row, "turn_order", 0)).ToList();
+            if (preserveRecallContext || compactAdjacentContext || required && score == 93)
+                rows = CompleteRecallExchanges(connection, rows, knowledge);
             // Source classification is attached to each speaker. Failed visible
             // repairs remain speech, never evidence of a validated commitment.
             var sourceTurns = rows.Select(r => new Dictionary<string, object> {
@@ -330,8 +335,13 @@ namespace ReignServer
                 bool isRecent = recent != null && ReadString(row, "turn_id", "") == ReadString(recent, "turn_id", "");
                 var evidence = PrecisionExchangeEvidence(connection, row, knowledge, isRecent || (plan.ExactWording && result.Count==0),
                     isRecent ? 75 : 80 + ReadDouble(row, "relevance", 0d), compactAdjacentContext: compactAdjacentContext,
-                    preserveRecallContext: !isRecent);
-                if (evidence != null) result.Add(evidence);
+                    preserveRecallContext: !isRecent,
+                    followSceneCue: !isRecent && compactAdjacentContext && requirePlayerSource && result.Count < 2
+                        && !knowledge.PlayerIdentityUnknown && (plan.ExactWording || Regex.IsMatch(plan.Query,
+                            @"\b(remember|recall|what did|which|whose|what was|who said)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)));
+                if (evidence == null) continue;
+                if (!isRecent) evidence.RecallAnswerAnchor = MemoryRecallAnswerCandidate(row, plan);
+                result.Add(evidence);
             }
             return result;
         }

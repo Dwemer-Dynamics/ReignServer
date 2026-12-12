@@ -532,6 +532,7 @@ namespace ReignServer
                     && actionRendered.Contains("\"structuredActionDecision\"")
                     && (actionExample == customExample || actionRendered.StartsWith(wrappedExample, StringComparison.Ordinal)), null);
             }
+            RunCompactWriterChecks(add);
             RunNamedForegroundConsolidationSelfTests(add);
             results.AddRange(RunRecentMemoryWindowSelfTests());
             results.AddRange(RunMemorySelectionHelperSelfTests());
@@ -1249,8 +1250,8 @@ namespace ReignServer
                     var options = new Dictionary<string, object>(settings) { ["memoryPrecisionMode"] = mode };
                     var packet = DialogueService.BuildNpcMemoryPacket(campaign, "observer", "player", "", "Continue our conversation", 2000, context, options);
                     string text = ReadString(packet, "memoryPacket", "");
-                    Check("shared_packet_window_" + mode, Enumerable.Range(11, 30).All(i => text.Contains("END-SUMMARY-" + i))
-                        && text.Contains("no payment has occurred"));
+                    Check("shared_packet_window_" + mode, Enumerable.Range(11, 30).Count(i => text.Contains("END-SUMMARY-" + i)) is > 0 and <= 2
+                        && text.Contains(RecentSummaryPromptPolicy) && text.Contains("no payment has occurred"));
                 }
                 using (var connection = ReignDatabase.OpenCampaignConnection(campaign))
                 {
@@ -1302,10 +1303,10 @@ namespace ReignServer
                             && !actual.Contains("CONFIDENCE_FIXTURE") && !actual.Contains("REPUTATION_FIXTURE"));
                         Check("deduplicated_transcript_window_survives_actual_envelope_" + route,
                             routedLines.TakeLast(30).All(line => actual.Contains(NormalizePromptSegment(ReadString(line, "text", ""))))
-                            && Enumerable.Range(11, 30).All(i => actual.Contains("END-SUMMARY-" + i))
+                            && Enumerable.Range(11, 30).Count(i => actual.Contains("END-SUMMARY-" + i)) is > 0 and <= 2
                             && !memoryText.Contains("no payment has occurred"), TestDict("characters", actual.Length,
                                 "missingRaw", routedLines.TakeLast(30).Where(line => !actual.Contains(NormalizePromptSegment(ReadString(line, "text", "")))).Select(line => ReadString(line, "turnId", "")).ToList(),
-                                "missingSummaries", Enumerable.Range(11,30).Where(i => !actual.Contains("END-SUMMARY-" + i)).ToList(),
+                                "selectedSummaries", Enumerable.Range(11,30).Where(i => actual.Contains("END-SUMMARY-" + i)).ToList(),
                                 "memoryDuplicatesFinalRaw", memoryText.Contains("no payment has occurred")));
                     }
                     string pair = RelationshipsService.AmbientPairKey("observer", "player");

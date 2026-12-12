@@ -111,6 +111,7 @@ namespace ReignServer
             {
                 return CodexSubscriptionProvider;
             }
+            if (normalized == PloofyProvider) return PloofyProvider;
             if (normalized == NanoGptProvider || normalized == "nano_gpt") return NanoGptProvider;
             if (normalized == OpenRouterProvider || normalized == "open_router") return OpenRouterProvider;
             if (normalized == OllamaCloudProvider || normalized == "ollama") return OllamaCloudProvider;
@@ -176,6 +177,7 @@ namespace ReignServer
             {
                 return !string.IsNullOrWhiteSpace(ReadString(settings, "codexExecutable", "codex"));
             }
+            if (UsesPloofy(settings) && !ValidPloofyModel(ReadString(settings, "dialogueModel", ""))) return false;
             string url = LlmApiUrl(settings);
             if (string.IsNullOrWhiteSpace(url)) return false;
             bool local = url.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) >= 0 || url.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -1204,6 +1206,7 @@ namespace ReignServer
             {
                 tests.AddRange(RunOpenRouterProviderContractTests());
                 tests.AddRange(RunOllamaCloudProviderContractTests());
+                tests.AddRange(RunPloofyProviderContractTests());
             }
             finally { SettingsService.GlobalKeyAutoSelectionOffForTests = previousAutoSelection; }
             tests.AddRange(SettingsService.RunGlobalKeyBridgeContractTests());
@@ -1265,6 +1268,7 @@ namespace ReignServer
             add("control_center_selection",
                 controlCenter.Contains("value='nanogpt'>NanoGPT")
                 && controlCenter.Contains("value='openrouter'>OpenRouter")
+                && controlCenter.Contains("value='ploofy'>Ploofy")
                 && controlCenter.Contains("value='ollama_cloud'>Ollama Cloud")
                 && controlCenter.Contains("value='openai_compatible'>Custom OpenAI-compatible API")
                 && controlCenter.Contains("value='codex_subscription'>ChatGPT Codex subscription")

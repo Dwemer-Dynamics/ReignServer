@@ -34,7 +34,7 @@ namespace ReignServer
         // this thread. ProviderKeyUnavailable reads it, so a failed automatic key refuses the request without a second store
         // round-trip. Every caller resolves and checks sequentially on one thread.
         [ThreadStatic] private static string AutoGlobalKeyFailedSlot;
-        internal static readonly string[] GlobalKeySlots = { "apiKey", "openRouterApiKey", "ollamaCloudApiKey", "nanoGptApiKey", "portraitNanoGptApiKey", "portraitAtlasApiKey" };
+        internal static readonly string[] GlobalKeySlots = { "apiKey", "openRouterApiKey", "ollamaCloudApiKey", "ploofyApiKey", "nanoGptApiKey", "portraitNanoGptApiKey", "portraitAtlasApiKey" };
 
         internal static string NormalizedOrigin(string url)
         {
@@ -58,6 +58,7 @@ namespace ReignServer
             switch (slot)
             {
                 case "openRouterApiKey": return ("openrouter", OpenRouterOrigin);
+                case "ploofyApiKey": return (LlmProviderService.PloofyProvider, PloofyOrigin);
                 case "ollamaCloudApiKey":
                     // The store's own Ollama Cloud provider when its catalog lists it; until then a custom key at that origin.
                     return ((catalog ?? new List<Dictionary<string, object>>()).Any(p => ReadString(p, "provider", "") == OllamaCloudStoreProvider)
@@ -133,16 +134,17 @@ namespace ReignServer
         private static bool AutoGlobalKeySelectionAllowed(string slot) =>
             !GlobalKeyAutoSelectionOffForTests && GlobalKeySlots.Contains(slot) && GlobalKeysEnrolled();
 
-        // Ollama Cloud keys use the store's dedicated provider. Until the store ships it, a custom_openai key at the Ollama
-        // Cloud origin is accepted too; when both exist, only dedicated keys are chosen automatically. Every other target
-        // needs exactly its provider.
+        // Named Ploofy and Ollama Cloud slots accept custom OpenAI keys only at their own
+        // fixed origin. Prefer a dedicated key when the store offers both types.
         private const string OllamaCloudStoreProvider = "ollama_cloud";
+        private static readonly string PloofyOrigin = NormalizedOrigin(LlmProviderService.PloofyChatUrl);
         private static readonly string OllamaCloudOrigin = NormalizedOrigin(LlmProviderService.OllamaCloudChatUrl);
 
         private static bool GlobalKeyProviderFits((string Provider, string Origin) target, string provider) =>
             provider == target.Provider || (target.Origin == OllamaCloudOrigin
                 && (target.Provider == OllamaCloudStoreProvider || target.Provider == "custom_openai")
-                && (provider == OllamaCloudStoreProvider || provider == "custom_openai"));
+                && (provider == OllamaCloudStoreProvider || provider == "custom_openai"))
+            || (target.Provider == LlmProviderService.PloofyProvider && target.Origin == PloofyOrigin && provider == "custom_openai");
 
         // Configured store keys whose provider fits and whose origin is exactly the slot's server-controlled target. A key
         // whose status entry does not say configured: true is never chosen automatically (the same default as the row list).
@@ -152,7 +154,7 @@ namespace ReignServer
             if (target.Provider == null || target.Origin == null || keys == null) return new List<Dictionary<string, object>>();
             var matches = keys.Where(k => GlobalKeyProviderFits(target, ReadString(k, "provider", "")) && ReadString(k, "origin", "") == target.Origin
                 && ReadBool(k, "configured", false) && Guid.TryParse(ReadString(k, "key_id", ""), out _)).ToList();
-            var dedicated = matches.Where(k => ReadString(k, "provider", "") == OllamaCloudStoreProvider).ToList();
+            var dedicated = matches.Where(k => ReadString(k, "provider", "") != "custom_openai").ToList();
             return dedicated.Count > 0 ? dedicated : matches;
         }
 
@@ -183,6 +185,7 @@ namespace ReignServer
         {
             string provider = LlmProviderService.NormalizeLlmProvider(ReadString(settings, "llmProvider", ""));
             return provider == LlmProviderService.OpenRouterProvider ? "openRouterApiKey" : provider == LlmProviderService.OllamaCloudProvider ? "ollamaCloudApiKey"
+                : provider == LlmProviderService.PloofyProvider ? "ploofyApiKey"
                 : provider == LlmProviderService.NanoGptProvider ? "nanoGptApiKey" : "apiKey";
         }
 
@@ -406,7 +409,7 @@ namespace ReignServer
         private static string GlobalKeySlotName(string slot) => slot switch
         {
             "openRouterApiKey" => "OpenRouter", "ollamaCloudApiKey" => "Ollama Cloud", "nanoGptApiKey" => "NanoGPT text", "portraitNanoGptApiKey" => "NanoGPT images",
-            "portraitAtlasApiKey" => "AtlasCloud images", _ => "Custom endpoint"
+            "ploofyApiKey" => "Ploofy", "portraitAtlasApiKey" => "AtlasCloud images", _ => "Custom endpoint"
         };
 
         private static Dictionary<string, object> GlobalKeyRow(Dictionary<string, object> settings, string slot,

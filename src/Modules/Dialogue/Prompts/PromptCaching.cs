@@ -188,7 +188,11 @@ namespace ReignServer
             // Warnings are observability settings, never semantic truncation limits.
             // One allocator accounts for every fixed section, including protected
             // relationship and agenda context. Final serialized preflight follows.
-            const int finalRequestReserve = 2048;
+            // Naturalness guidance, per-speaker framing and late provider overlays
+            // follow this allocation. Reserve more room on long transcripts.
+            int finalRequestReserve = capacity?.ContainsKey("writerWindow") == true
+                ? 3072 + 48 * Math.Min(100, ContinuityPromptRecords(transcript, true).Count)
+                : 2048;
             int inputAllowance = ReadInt(capacity, "inputAllowance", ConversationUnverifiedInputLimit);
             int target = Math.Min(targetOverride > 0 ? targetOverride : 32000 * 3, inputAllowance * 3);
             string liveTemplate = PromptService.LoadPromptTemplate(templateName);
@@ -196,13 +200,16 @@ namespace ReignServer
             Func<string> assemble = () => AssembleConversationLiveTurn(templateName, values,
                 conversationScenePrompt, roleAttribution, relationship, liveTemplate);
             Func<string, int> total = live => (globalPrefix ?? "").Length + (characterPrefix ?? "").Length + live.Length;
-            Func<string, int> serializedEstimate = live => EstimateContinuityTokens(Json.Serialize(new[] {
-                TestDict("role", "system", "content", globalPrefix ?? ""),
-                TestDict("role", "system", "content", characterPrefix ?? ""),
-                TestDict("role", "user", "content", live) }));
+            bool compactWriter = capacity?.ContainsKey("writerWindow") == true;
+            int SerializedEstimate(string live)
+            {
+                var messages = new[] { TestDict("role", "system", "content", globalPrefix ?? ""),
+                    TestDict("role", "system", "content", characterPrefix ?? ""), TestDict("role", "user", "content", live) };
+                return compactWriter ? WriterRequestEstimate(TestDict("messages", messages)) : EstimateContinuityTokens(Json.Serialize(messages));
+            }
             string liveTurn = assemble();
             int initialChars = total(liveTurn);
-            int initialEstimate = serializedEstimate(liveTurn);
+            int initialEstimate = SerializedEstimate(liveTurn);
             var actions = new List<object>();
             values["contextPullText"] = "";
             values[transcriptValueKey] = "";
@@ -212,7 +219,7 @@ namespace ReignServer
             // an arbitrary working step must not discard fitting evidence.
             values["contextPullText"] = string.Join("\n\n", ContinuityPromptRecords(context, false).Where(r => r.Required).Select(r => r.Text));
             values[transcriptValueKey] = string.Join("\n\n", ContinuityPromptRecords(transcript, true).Where(r => r.Required).Select(r => r.Text));
-            int protectedEstimate = serializedEstimate(assemble());
+            int protectedEstimate = SerializedEstimate(assemble());
             values["contextPullText"] = "";
             values[transcriptValueKey] = "";
             if (targetOverride <= 0)
@@ -227,7 +234,9 @@ namespace ReignServer
                 desired = Math.Max(desired, SelectConversationInputStep(protectedEstimate + finalRequestReserve));
                 target = Math.Min(inputAllowance, desired) * 3;
             }
-            int available = Math.Max(0, target - mandatory);
+            // Decoded English dialogue averages more than three characters per token.
+            // Admit complete candidates first, then enforce the actual message budget below.
+            int available = Math.Max(0, (compactWriter ? target / 3 * 4 : target) - mandatory);
             // Required whole exchanges and exact topical evidence survive even when
             // the ordinary allowance is full. The final preflight expands or refuses
             // before a provider call; it never silently drops a required source.
@@ -243,7 +252,7 @@ namespace ReignServer
             // exact final request is still checked after every adapter runs.
             int tokenTarget = Math.Min(inputAllowance, target / 3);
             int messageAllowance = Math.Max(0, tokenTarget - finalRequestReserve);
-            int finalEstimate = serializedEstimate(liveTurn);
+            int finalEstimate = SerializedEstimate(liveTurn);
             var contextRecords = ContinuityPromptRecords(context, false);
             var transcriptRecords = ContinuityPromptRecords(transcript, true);
             var optionalRecords = OrderPromptEvidenceRecords(contextRecords.Select(r => (Record: r, Section: "selectedContextAndMemory"))
@@ -264,7 +273,7 @@ namespace ReignServer
                     values["contextPullText"] = context;
                     values[transcriptValueKey] = transcript;
                     liveTurn = assemble();
-                    finalEstimate = serializedEstimate(liveTurn);
+                    finalEstimate = SerializedEstimate(liveTurn);
                     lastProbe = count;
                 }
 
@@ -316,7 +325,7 @@ namespace ReignServer
                     ["compacted"] = initialContext != context || initialTranscript != transcript,
                     ["allocationPassRan"] = true,
                     ["contentReduced"] = total(liveTurn) < initialChars,
-                    ["targetMet"] = total(liveTurn) <= target && finalEstimate <= messageAllowance, ["mandatoryCharacters"] = mandatory,
+                    ["targetMet"] = (compactWriter || total(liveTurn) <= target) && finalEstimate <= messageAllowance, ["mandatoryCharacters"] = mandatory,
                     ["inputTokenEstimate"] = finalEstimate, ["targetInputTokens"] = tokenTarget,
                     ["protectedInputTokenEstimate"] = protectedEstimate, ["inputAllowance"] = inputAllowance,
                     ["capacityRouteKey"] = ReadString(capacity, "routeKey", ""),
