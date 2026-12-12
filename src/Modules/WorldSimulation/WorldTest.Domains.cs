@@ -503,7 +503,7 @@ namespace ReignServer
         {
             List<Dictionary<string, object>> events = ReadWorldTestDiplomacyEvents(campaignId);
             Dictionary<string, object> state = DiplomacyService.ReadDirectorState(campaignId);
-            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId);
+            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId, timelineId);
             List<Dictionary<string, object>> diplomaticActions = actions.Where(x =>
             {
                 Dictionary<string, object> record = ReadDictionary(x, "record") ?? x;

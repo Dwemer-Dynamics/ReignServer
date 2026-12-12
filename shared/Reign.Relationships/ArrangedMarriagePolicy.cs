@@ -148,4 +148,31 @@ namespace Reign.Relationships
             }
         }
     }
+
+    // Linked into the game client. Only the server composes the personal appeal.
+    public static class MarriageInvitationText
+    {
+        public static string Candidate(string name, bool self, bool child, bool? female, bool sender)
+        {
+            if (self) return sender ? "me" : "you";
+            if (!child || !female.HasValue) return name;
+            return (sender ? "my " : "your ") + (female.Value ? "daughter " : "son ") + name;
+        }
+
+        public const string Fallback = "I hope our houses might come to look on one another as kin. I would welcome your thoughts on the match.";
+
+        public static string Render(string sender, string recipient, string prospect, string match,
+            bool senderMarries, bool recipientMarries)
+        {
+            string proposal = recipientMarries
+                ? "I ask you to consider marrying " + prospect + "."
+                : senderMarries ? "I seek " + match + "’s hand in marriage."
+                : "I write to propose a marriage between " + prospect + " and " + match + ".";
+            const string appeal = Fallback;
+            var days = ArrangedMarriagePolicy.PlayerReplyDays;
+            string duration = days == 30 ? "thirty" : days.ToString(CultureInfo.InvariantCulture);
+            return recipient + ",\n\n" + proposal + "\n\n" + appeal + "\n\nYou have " + duration +
+                " days from the day this letter reaches you to answer.\n\n" + sender;
+        }
+    }
 }

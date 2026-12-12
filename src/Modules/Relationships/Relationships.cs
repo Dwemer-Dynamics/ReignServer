@@ -823,6 +823,8 @@ namespace ReignServer
 
         internal static Dictionary<string, object> CorrespondenceSendApi(Dictionary<string, object> payload)
         {
+            if (ReadString(payload, "source", "") == "reign_marriage_offer")
+                return DispatchMarriageInvitation(payload, ComposeMarriageAppeal);
             if (ReadString(payload, "source", "") == Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource)
             {
                 lock (RulerInvitationDispatchLock) return CorrespondenceDispatchCore(payload);
@@ -830,7 +832,7 @@ namespace ReignServer
             return CorrespondenceDispatchCore(payload);
         }
 
-        private static Dictionary<string, object> CorrespondenceDispatchCore(Dictionary<string, object> payload)
+        private static Dictionary<string, object> CorrespondenceDispatchCore(Dictionary<string, object> payload, bool lookupOnly = false)
         {
             payload = payload ?? new Dictionary<string, object>();
             string campaignId = ReadString(payload, "campaignId", "default");
@@ -850,6 +852,10 @@ namespace ReignServer
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
             {
                 string reason = ReadString(payload, "reason", "");
+                if (source == "reign_marriage_offer" && ReadBool(payload, "composeMarriageInvitation", false)
+                    && (string.IsNullOrWhiteSpace(reason)
+                        || ReadString(payload, "timelineId", "") != WorldSimulationService.ActiveWorldHistoryTimeline(connection)))
+                    return TestDict("ok", false, "error", "The invitation must identify an offer on the active timeline.");
                 if (source == Reign.Core.Contracts.Actions.ReignRulerRecruitment.LetterSource
                     && (!Reign.Core.Contracts.Actions.ReignRulerRecruitment.IsInvitationId(reason)
                         || ReadString(payload, "timelineId", "") != WorldSimulationService.ActiveWorldHistoryTimeline(connection)))
@@ -876,6 +882,7 @@ namespace ReignServer
                         };
                     }
                 }
+                if (lookupOnly) return null;
                 Dictionary<string, object> inserted = InsertLetter(connection, senderId, ReadString(payload, "senderName", senderId), recipientId, ReadString(payload, "recipientName", recipientId), body, ReadString(payload, "source", "player"), ReadString(payload, "reason", ""), ReadString(payload, "parentLetterId", ""), ReadString(payload, "originId", ""), ReadString(payload, "destinationId", ""), dispatchDay, deliveryDay, payload);
                 if (campaignReport)
                 {
