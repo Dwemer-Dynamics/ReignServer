@@ -210,10 +210,10 @@ async function verifyRumorPolicies(page, width) {
   }
 }
 
-const main = ['general','options','campaigns','llm','models','router','images','characters','memory','prompting','castlechat','diagnostic-tools'];
+const main = ['general','options','campaigns','llm','models','router','images','characters','memory','prompting','castlechat','diagnostic-tools','quickinstall'];
 const diagnostics = ['diagnostics','conversationdiagnostics','npclivesdiagnostics','logging','logs','audit','dialogueaudit','history','npclab','directorlab','worldtest','testlab','livebridge','verification'];
 const loaders = {
-  general: [], options: [], models: [], router: [], logging: [], npclivesdiagnostics: [], conversationdiagnostics: ['loadConversationDiagnostics'],
+  quickinstall: ['loadQuickInstall'], general: [], options: [], models: [], router: [], logging: [], npclivesdiagnostics: [], conversationdiagnostics: ['loadConversationDiagnostics'],
   prompting: ['loadPrompts'], castlechat: ['loadCastleChatPrompts'], campaigns: ['loadCampaignManager'],
   images: ['loadPrompts','loadPortraitDerivativeStatus','loadSharedPortraitCatalog','loadSharedPortraitGenerationStatus'],
   memory: ['loadEmbeddingStatus'], llm: ['loadPromptCacheStatus'], logs: ['loadCampaigns','loadLogs'],
@@ -337,7 +337,7 @@ try {
   await page.evaluate(() => { document.getElementById('testCaseEditor').value = 'unsaved replay case'; });
   for (const width of [1672, 1024, 600]) {
     await page.setViewportSize({ width, height: 941 });
-    for (const target of [...main.slice(0, -1), ...diagnostics]) {
+    for (const target of [...main.filter(tab => tab !== 'diagnostic-tools'), ...diagnostics]) {
       const diagnostic = diagnostics.includes(target);
       if (diagnostic && !(await page.locator('#diagnosticNavigation').isVisible()))
         await page.locator('#mainNavigation [data-tab="diagnostic-tools"]').click();

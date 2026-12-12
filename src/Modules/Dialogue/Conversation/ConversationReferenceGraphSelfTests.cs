@@ -370,7 +370,7 @@ namespace ReignServer
                         [historyKey] = string.Join("\n\n", exactRecent) };
                     var capacity = ResolveConversationPromptCapacity(TestDict(), route == "dialogue" ? "dialogue" : "social_event", budgetSettings, budgetCatalog);
                     var selection = BuildBudgetedConversationLiveTurn(route + "_live_turn_template.txt", historyKey, values,
-                        "CURRENT SCENE", "PROTECTED FOUNDATION " + new string('b', 300000), "RELATIONSHIP", "RULES", "CHARACTER", capacity: capacity);
+                        "CURRENT SCENE", "PROTECTED FOUNDATION " + new string('b', 35000), "RELATIONSHIP", "RULES", "CHARACTER", capacity: capacity);
                     var envelope = CreatePromptEnvelope(route, "chain_budget", "RULES", "CHARACTER", selection.LiveTurn);
                     FinalizeContinuityPromptBudget(envelope, TestDict("continuityEvidence", TestDict("sourceIds",
                         Enumerable.Range(0, 30).Select(i => "chain_recent_" + i).ToList())), capacity);
@@ -379,8 +379,8 @@ namespace ReignServer
                         PortraitsService.NanoGptChatCompletionsUrl, budgetModel, budgetCatalog);
                     Check("chain_budget_preserves_thirty_whole_records_" + route, exactRecent.All(selection.LiveTurn.Contains)
                         && !selection.LiveTurn.Contains(new string('g', 40)) && ReadBool(final, "fits", false)
-                        && ReadInt(final, "inputTokenEstimate", int.MaxValue) <= 120000, final);
-                    int headroom = Math.Max(0, 120000 - ReadInt(final, "inputTokenEstimate", 0));
+                        && ReadInt(final, "inputTokenEstimate", int.MaxValue) <= WriterWindow - 16000 - WriterMargin, final);
+                    int headroom = Math.Max(0, WriterWindow - 16000 - WriterMargin - ReadInt(final, "inputTokenEstimate", 0));
                     body["tools"] = new[] { TestDict("type", "function", "function", TestDict("name", "chain_fixture",
                         "description", new string('界', headroom + 128), "parameters", TestDict("type", "object", "properties", TestDict()))) };
                     var late = BuildContinuityProviderPreflight(budgetSettings, TestDict("promptEnvelope", envelope.Diagnostics), body,

@@ -424,7 +424,8 @@ namespace ReignServer
                     packet += "\n\n" + DialogueService.RenderContinuityRecord(letter.SourceId, letter.Kind, letter.Owner, letter.Session, letter.Day, 119, true, letter.Text);
                     sourceEventIds.Add(letter.SourceId);
                 }
-            var recentPacket = DialogueService.SelectPrecisionEvidence(recentWindow, 2000, DialogueService.PlanMemoryQuery(npcId, playerId, precisionQuery, routeContext).SuppliedSources);
+            var recentPlan = DialogueService.PlanMemoryQuery(npcId, playerId, precisionQuery, routeContext);
+            var recentPacket = DialogueService.SelectPrecisionEvidence(SelectCompactHistory(recentWindow, recentPlan, recentWindowDiagnostics), 2000, recentPlan.SuppliedSources);
             if (recentPacket.Text.Length > 0) packet += "\n\n" + recentPacket.Text;
             packet = DialogueService.ProtectMemoryRecallSourcePolicy(npcId) + "\n\n" + packet;
             timingPhases["rankingAndFormattingMs"] = phaseTimer.ElapsedMilliseconds;

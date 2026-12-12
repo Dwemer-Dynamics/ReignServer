@@ -148,6 +148,7 @@ namespace ReignServer
         private static string PostStreamingProviderJson(string url, string key, string json, Dictionary<string, object> settings,
             Action<string> delta, Func<bool> canceled)
         {
+            bool ploofy = url == PloofyChatUrl && UsesPloofy(settings);
             var request = CreateProviderRequest(url, key, settings, "text/event-stream, application/json");
             Program.ProviderTestGuard.BeforeDispatch("streaming_text");
             using var attempt = ConversationResponseService.BeginDiagnosticAttempt(url, json, key);
@@ -167,33 +168,19 @@ namespace ReignServer
                 if ((response.ContentType ?? "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     string body = reader.ReadToEnd();
+                    if (ploofy) ValidatePloofyReply(body);
                     attempt.End("received", "Complete JSON fallback for streaming request.", TestDict("httpStatus", (int)response.StatusCode, "responseBody", body));
                     return body;
                 }
-                var text = new StringBuilder(); var usage = TestDict(); string finish = "";
-                var eventData = new StringBuilder();
-                void Dispatch()
-                {
-                    string data = eventData.ToString().Trim(); eventData.Clear();
-                    if (data.Length == 0 || data == "[DONE]") return;
-                    var raw = TryParseJsonObject(data); if (raw == null) return;
-                    var suppliedUsage = ReadDictionary(raw, "usage"); if (suppliedUsage != null) usage = suppliedUsage;
-                    var choice = ReadDictionaryList(raw, "choices").FirstOrDefault();
-                    string fragment = ReadString(ReadDictionary(choice, "delta"), "content", "");
-                    finish = FirstNonEmpty(ReadString(choice, "finish_reason", ""), finish);
-                    if (fragment.Length > 0) { text.Append(fragment); if (text.Length > 200000) throw new InvalidOperationException("Banter stream exceeded its bounded output."); delta(fragment); }
-                }
-                string line;
-                while ((line = reader.ReadLine()) != null)
-                {
-                    if (canceled?.Invoke() == true) throw new OperationCanceledException();
-                    if (line.Length == 0) Dispatch();
-                    else if (line.StartsWith("data:", StringComparison.Ordinal)) { if (eventData.Length > 0) eventData.Append('\n'); eventData.Append(line.Substring(5).TrimStart()); }
-                }
-                Dispatch();
-                string bodyJson = Json.Serialize(TestDict("choices", new[] { TestDict("message", TestDict("content", text.ToString()), "finish_reason", finish) }, "usage", usage));
+                string bodyJson = ReadProviderStream(reader, delta, canceled, ploofy);
+                if (ploofy) ValidatePloofyReply(bodyJson);
                 attempt.End("received", "Streamed assistant content captured before acceptance.", TestDict("httpStatus", (int)response.StatusCode, "responseBody", bodyJson));
                 return bodyJson;
+            }
+            catch (PloofyException failure)
+            {
+                attempt.End("failed", failure.Message, TestDict("errorCode", failure.Code));
+                throw;
             }
             catch (WebException ex)
             {
@@ -206,10 +193,57 @@ namespace ReignServer
                     ex.Response.Dispose();
                     throw new InvalidOperationException(redirectError, ex);
                 }
+                if (ploofy)
+                {
+                    var failure = PloofyTransportFailure(ex);
+                    attempt.End("failed", failure.Message, TestDict("errorCode", failure.Code));
+                    throw failure;
+                }
                 string body = ""; if (ex.Response != null) { using var reader = new StreamReader(ex.Response.GetResponseStream() ?? Stream.Null); body = reader.ReadToEnd(); }
                 attempt.End("failed", ex.Message, TestDict("responseBody", body, "transportStatus", ex.Status.ToString()));
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(body) ? ex.Message : body, ex);
             }
+        }
+
+        private static string ReadProviderStream(TextReader reader, Action<string> delta, Func<bool> canceled, bool ploofy)
+        {
+            var text = new StringBuilder(); var usage = TestDict(); string finish = "";
+            var eventData = new StringBuilder(); bool done = false;
+            void Dispatch()
+            {
+                string data = eventData.ToString().Trim(); eventData.Clear();
+                if (data.Length == 0) return;
+                if (data == "[DONE]") { done = true; return; }
+                var raw = TryParseJsonObject(data);
+                if (ploofy && (raw == null || raw.GetValueOrDefault("error") != null))
+                    throw new PloofyException("ploofy_stream_error", "Ploofy returned a streaming error.");
+                if (raw == null) return;
+                var suppliedUsage = ReadDictionary(raw, "usage"); if (suppliedUsage != null) usage = suppliedUsage;
+                var choice = ReadDictionaryList(raw, "choices").FirstOrDefault();
+                var change = ReadDictionary(choice, "delta");
+                if (ploofy && change?.GetValueOrDefault("content") is not (null or string))
+                    throw new PloofyException("ploofy_stream_error", "Ploofy returned a non-text stream.");
+                string fragment = ReadString(change, "content", "");
+                finish = FirstNonEmpty(ReadString(choice, "finish_reason", ""), finish);
+                if (fragment.Length > 0) { text.Append(fragment); if (text.Length > 200000) throw new InvalidOperationException("Banter stream exceeded its bounded output."); delta(fragment); }
+            }
+            string line;
+            while ((!ploofy || !done) && (line = reader.ReadLine()) != null)
+            {
+                if (canceled?.Invoke() == true) throw new OperationCanceledException();
+                if (line.Length == 0) Dispatch();
+                else if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (eventData.Length > 0) eventData.Append('\n');
+                    eventData.Append(line.Substring(5).TrimStart());
+                    if (ploofy && eventData.Length > 200000)
+                        throw new PloofyException("ploofy_stream_error", "Ploofy returned an oversized stream event.");
+                }
+            }
+            Dispatch();
+            if (ploofy && !done)
+                throw new PloofyException("ploofy_incomplete_stream", "Ploofy disconnected before the reply was complete.");
+            return Json.Serialize(TestDict("choices", new[] { TestDict("message", TestDict("content", text.ToString()), "finish_reason", finish) }, "usage", usage));
         }
 
         private static void RecordProviderTimings(Dictionary<string, object> diagnostics, long queueMs, long callMs, string outcome)

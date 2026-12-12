@@ -16,7 +16,10 @@
         imageText:'GPT Image 1, text based', keyUrl:'https://nano-gpt.com/api' },
       { id:'ollama', name:'Ollama Cloud', provider:'ollama_cloud', keySlots:['ollamaCloudApiKey'],
         main:'glm-5.2', mainName:'GLM 5.2', fast:'deepseek-v4.1-flash', fastName:'DeepSeek V4.1 Flash',
-        images:null, imageText:'No image models; portrait settings stay as they are', keyUrl:'https://ollama.com/settings/keys' }
+        images:null, imageText:'No image models; portrait settings stay as they are', keyUrl:'https://ollama.com/settings/keys' },
+      { id:'ploofy', name:'Ploofy', provider:'ploofy', keySlots:['ploofyApiKey'],
+        main:'swift', mainName:'Swift', fast:'swift', fastName:'Swift',
+        images:null, imageText:'Text only. Portraits and scenery stay as configured.', keyUrl:'https://ploofy.ai/portal?join=1' }
     ];
     const quickInstallState = { keys:null, settings:null, checked:false, message:'', selected:'' };
 

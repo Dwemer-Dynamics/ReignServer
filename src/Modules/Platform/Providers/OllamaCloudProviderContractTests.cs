@@ -202,7 +202,7 @@ namespace ReignServer
             foreach (string provider in ChatProviders.Where(id => id != OllamaCloudProvider))
             {
                 var body = BuildChatRequestBody(TestDict("llmProvider", provider), request, originalMessages, "fixture-model", out bool contract);
-                Check("other_provider_" + provider, !contract && body.ContainsKey("response_format")
+                Check("other_provider_" + provider, !contract && body.ContainsKey("response_format") == (provider != PloofyProvider)
                     && Json.Serialize(ReadDictionaryList(body, "messages")) == Json.Serialize(originalMessages)
                     && !ReadBool(Deliver(OllamaConversationFixtureResult(request, Wrap(speech), provider)), "ok", true));
             }

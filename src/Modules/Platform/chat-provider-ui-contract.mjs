@@ -15,7 +15,7 @@ const reasoningCatalog = process.env.REIGN_CODEX_MODEL_CATALOG
 await fs.mkdir(output, { recursive: true });
 const keys = ['dialogueModel','characterConstructionModel','diplomacyModel','eventsModel','fastModel','memoryModel',
   'relationshipModel','correspondenceModel','strategyModel','actionPlannerModel','actionRouterModel'];
-const providers = ['nanogpt','openrouter','ollama_cloud','openai_compatible','codex_subscription'];
+const providers = ['nanogpt','openrouter','ollama_cloud','ploofy','openai_compatible','codex_subscription'];
 let settings = { llmProvider:'nanogpt', apiUrl:'https://fixture.invalid/chat',
   llmModelProfiles: Object.fromEntries(providers.map(p => [p,Object.fromEntries(keys.map(k => [k,p + '/' + k]))])),
   reasoningMode:'selective', reasoningEffort:'medium',
@@ -88,7 +88,7 @@ try {
         experiments:['structuredOutputs','compactMetadata','stablePromptMapping','parallelContextPreparation','reuseThreads','asyncThreadCleanup']
           .map(key => document.getElementById('codex' + key.charAt(0).toUpperCase() + key.slice(1))?.checked),
         fastAfterEffort:document.getElementById('reasoningEffort').compareDocumentPosition(document.getElementById('codexFastMode')),
-        keyRows:['nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey'].map(k => !!document.getElementById(k) && !document.querySelector('#' + k + ' input')),
+        keyRows:['nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey','ploofyApiKey'].map(k => !!document.getElementById(k) && !document.querySelector('#' + k + ' input')),
         overflow:document.documentElement.scrollWidth > innerWidth+1,
         hint:document.getElementById('chatProviderHint').textContent
       }),{keys,provider});
@@ -96,6 +96,17 @@ try {
       assert.equal(state.custom,provider === 'openai_compatible');
       assert.equal(state.codex,provider === 'codex_subscription');
       assert.equal(await page.locator('#ollamaCloudLinks').isVisible(),provider === 'ollama_cloud');
+      assert.equal(await page.locator('#temperature').isDisabled(),provider === 'ploofy');
+      assert.equal(await page.locator('#ploofyLinks').isVisible(),provider === 'ploofy');
+      if (provider === 'ploofy') {
+        assert.match(state.hint,/https:\/\/ploofy\.ai:443/);
+        assert.equal(await page.getAttribute('#ploofyLinks a:first-child','href'),'https://ploofy.ai/portal?join=1');
+        assert.equal(await page.textContent('#modelProviderLabel'),'Model selections for Ploofy');
+        assert.match(await page.textContent('#reasoningPolicyHint'),/Ploofy/);
+        assert.deepEqual(await page.locator('#llmModelOptions option').evaluateAll(xs => xs.map(x => x.value)),['swift','sage','novelist','bard']);
+        for (const id of ['banterProvider','npcLivesApproachProvider'])
+          assert.equal(await page.locator('#'+id+' option[value=ploofy]').count(),1);
+      }
       if (provider === 'ollama_cloud') {
         assert.ok(state.hint.includes('No local installation'));
         assert.equal(await page.locator('#ollamaCloudLinks a').first().getAttribute('href'),'https://ollama.com/settings/keys');
@@ -113,7 +124,7 @@ try {
         assert.ok((state.fastAfterEffort & 0x04) !== 0,'Fast mode must follow reasoning effort');
       }
       assert.equal(await page.locator('#promptCacheProbeButton').isDisabled(),provider !== 'nanogpt');
-      assert.deepEqual(state.keyRows,[true,true,true],'Provider key rows hold no key input');
+      assert.deepEqual(state.keyRows,[true,true,true,true],'Provider key rows hold no key input');
       assert.equal(state.overflow,false);
       const screenshot=path.join(output,`${width}-${provider}.png`);
       await page.locator('#llm').screenshot({path:screenshot});
@@ -196,13 +207,26 @@ try {
   await page.selectOption('#llmProvider','openrouter');
   await page.evaluate(() => { document.getElementById('dialogueModel').value='openai/router-draft'; });
   await page.evaluate(() => saveSettings());
-  for (const key of ['apiKey','nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'])
+  for (const key of ['apiKey','nanoGptApiKey','openRouterApiKey','ollamaCloudApiKey','ploofyApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'])
     assert.equal(Object.hasOwn(saved,key),false,'Settings saves never carry a provider key: ' + key);
   assert.equal(saved.llmModelProfiles.nanogpt.dialogueModel,'nano-draft');
   assert.equal(saved.llmModelProfiles.nanogpt.actionRouterModel,'nano-router-draft');
   assert.equal(saved.dialogueModel,'openai/router-draft');
   await page.selectOption('#llmProvider','nanogpt');
   assert.equal(await page.inputValue('#dialogueModel'),'nano-draft');
+  await page.selectOption('#llmProvider','openrouter');
+  assert.equal(await page.inputValue('#dialogueModel'),'openai/router-draft');
+  await page.selectOption('#llmProvider','ploofy');
+  await page.evaluate(() => { document.getElementById('dialogueModel').value='sage'; document.getElementById('memoryModel').value='novelist'; });
+  await page.evaluate(() => saveSettings());
+  assert.equal(saved.llmProvider,'ploofy');
+  assert.equal(saved.llmModelProfiles.ploofy.memoryModel,'novelist');
+  assert.equal(Object.hasOwn(saved,'ploofyApiKey'),false);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('llmProvider').value === 'ploofy');
+  assert.equal(await page.inputValue('#dialogueModel'),'sage');
+  assert.equal(await page.inputValue('#memoryModel'),'novelist');
+  await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
   await page.selectOption('#llmProvider','openrouter');
   assert.equal(await page.inputValue('#dialogueModel'),'openai/router-draft');
   const savedBeforeResave = saved;
@@ -320,6 +344,8 @@ try {
       autoCandidates:1,autoKey:sharedKey,bound:false,binding:null,keys:[sharedKey]},
     {slot:'nanoGptApiKey',name:'NanoGPT text',provider:'nano_gpt',origin:'https://nano-gpt.com:443',source:'none',autoCandidates:2,
       autoKey:null,bound:false,binding:null,keys:[sharedKey,otherKey]},
+    {slot:'ploofyApiKey',name:'Ploofy',provider:'ploofy',origin:'https://ploofy.ai:443',source:'global_auto',
+      autoCandidates:1,autoKey:otherKey,bound:false,binding:null,keys:[otherKey]},
     {slot:'ollamaCloudApiKey',name:'Ollama Cloud',provider:'custom_openai',origin:'https://ollama.com:443',source:'none',autoCandidates:0,
       autoKey:null,bound:false,binding:null,keys:[]}]};
   await page.reload();
@@ -329,6 +355,7 @@ try {
   assert.equal(await page.locator('#llm input[type=password]').count(),0,'Provider keys have no input fields');
   assert.match(await page.textContent('#openRouterApiKey [data-key-source]'),/Using global key Shared \.\.\.abcd automatically/);
   assert.equal(await page.locator('#openRouterApiKey select').isHidden(),true,'A single matching key needs no choice');
+  assert.match(await page.textContent('#ploofyApiKey [data-key-source]'),/Using global key Other \.\.\.wxyz automatically/);
   assert.match(await page.textContent('#nanoGptApiKey [data-key-source]'),/2 matching global keys/);
   assert.equal(await page.locator('#nanoGptApiKey select').isVisible(),true);
   assert.match(await page.textContent('#ollamaCloudApiKey [data-key-source]'),/No key: add one for Ollama Cloud in DwemerDistro Global API Keys/);
@@ -389,6 +416,12 @@ try {
     results.push({width,globalKeyRows:true,screenshot,passed:true});
   }
   results.push({globalKeys:true,noKeyInputs:true,choiceOnlyWhenSeveral:true,endpointGuard:true,rowOnlyRefresh:true,unbind:true,unavailable:true,notEnrolled:true,passed:true});
+  await page.evaluate(async () => { selectControlCenterTab('quickinstall'); await loadQuickInstall(); });
+  assert.equal(await page.locator('#quickInstallPick_ploofy').isEnabled(),true);
+  await page.check('#quickInstallPick_ploofy');
+  await page.evaluate(() => saveQuickInstall());
+  assert.deepEqual(saved,{llmProvider:'ploofy',quickInstallCompleted:true,...Object.fromEntries(keys.map(k => [k,'swift']))});
+  results.push({ploofyQuickInstall:true,imagesUnchanged:true,passed:true});
   globalKeys = null;
   assert.deepEqual(errors,[]);
   const report=path.join(output,'ui-report.json');

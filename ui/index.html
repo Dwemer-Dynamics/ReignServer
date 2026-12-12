@@ -408,12 +408,13 @@
     <section id='llm' class='page'>
       <div class='card'>
         <h2>LLM Backend</h2>
-        <p class='hint'>Choose NanoGPT, OpenRouter, Ollama Cloud, a custom API or your ChatGPT Codex subscription. Each keeps its own model selections. Changes apply after saving.</p>
+        <p class='hint'>Choose NanoGPT, OpenRouter, Ollama Cloud, Ploofy, a custom API or your ChatGPT Codex subscription. Each keeps its own model selections. Changes apply after saving.</p>
         <label>Chat provider
           <select id='llmProvider' onchange='changeChatProvider()'>
             <option value='nanogpt'>NanoGPT</option>
             <option value='openrouter'>OpenRouter</option>
             <option value='ollama_cloud'>Ollama Cloud</option>
+            <option value='ploofy'>Ploofy</option>
             <option value='openai_compatible'>Custom OpenAI-compatible API</option>
             <option value='codex_subscription'>ChatGPT Codex subscription</option>
           </select>
@@ -525,11 +526,11 @@
         <h2>Action Router</h2>
         <p class='hint'>Normal dialogue now uses a hidden action gate and planner before resolver, validation, and execution. The older router remains available for diagnostics, @ overrides, and fallback.</p>
         <label><input id='enableHiddenActionPlanner' type='checkbox'> Enable hidden action planner for normal dialogue/events</label>
-        <label>Action Planner Model <input id='actionPlannerModel' placeholder='blank = Strategy model'></label>
+        <label>Action Planner Model <input id='actionPlannerModel' list='llmModelOptions' placeholder='blank = Strategy model'></label>
         <label>Planner Max Tokens <input id='actionPlannerMaxTokens' type='number' min='128' max='6000' step='64'></label>
         <label><input id='showActionGateDebug' type='checkbox'> Show action gate debug in server/test output</label>
         <hr>
-        <label>Action Router Model <input id='actionRouterModel' placeholder='blank = Strategy model'></label>
+        <label>Action Router Model <input id='actionRouterModel' list='llmModelOptions' placeholder='blank = Strategy model'></label>
         <label><input id='enableActionRouterLlm' type='checkbox'> Enable action router LLM fallback</label>
         <label><input id='enableActionRouterRepair' type='checkbox'> Enable one-pass action JSON repair</label>
         <label><input id='actionRouterAlwaysRun' type='checkbox'> Always run router LLM after accepted dialogue</label>
@@ -1735,7 +1736,9 @@
       const mode = document.getElementById('reasoningMode')?.value || 'selective';
       const effort = document.getElementById('reasoningEffort')?.value || 'medium';
       if (!output) return;
-      if (mode === 'off') {
+      if (document.getElementById('llmProvider')?.value === 'ploofy') {
+        output.textContent = 'Ploofy uses prompt instructions for reasoning. Reign omits provider-specific reasoning controls and removes private reasoning from replies.';
+      } else if (mode === 'off') {
         output.textContent = document.getElementById('llmProvider')?.value === 'codex_subscription'
           ? 'Codex requests no hidden reasoning where supported, otherwise the model’s lowest supported level. Decision-brief prompts and output sanitization remain active.'
           : 'Native hidden reasoning is disabled. Compact decision-brief prompts and output sanitization remain active.';
@@ -1784,7 +1787,7 @@
     // slot uses the global key chosen for it, otherwise the single global key that matches its provider and endpoint
     // (used automatically, never saved as a choice), otherwise no key. Keys are added and edited in DwemerDistro; here a
     // key is only chosen when several match. Each row saves on its own and refreshes only itself.
-    const globalKeySlotIds = ['apiKey','openRouterApiKey','ollamaCloudApiKey','nanoGptApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'];
+    const globalKeySlotIds = ['apiKey','openRouterApiKey','ollamaCloudApiKey','ploofyApiKey','nanoGptApiKey','portraitNanoGptApiKey','portraitAtlasApiKey'];
     const globalKeysSettingsUrl = 'http://localhost:8081/Dwemer-Dashboard/#home-api-keys';
     const globalKeyState = { enrolled:false, available:false, outcome:'', slots:{}, savedApiUrl:'' };
     const globalKeyMessages = { bound:'Using the selected global key.', unbound:'Back to automatic key selection.', unchanged:'No change.',

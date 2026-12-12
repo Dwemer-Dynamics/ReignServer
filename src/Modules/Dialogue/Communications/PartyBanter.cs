@@ -221,8 +221,17 @@ events|something amusing about the supplied shared encounter";
             var first = access[0];
             var rows = DialogueStore.SelectConversationTurns10(c, MemorySourceTimelineSql("conversation_turns", "t", access: first),TestDict("audience", Json.Serialize(ids),
                 "timeline", first.TimelineId, "day", first.WorldDay, "sequence", first.AsOfAcceptedSequence, "timestamp", first.AsOfTimestamp));
-            return rows.Where(row => access.All(a => PrecisionTurnVisible(row, a.NpcId, a, c))).Take(2)
-                .Select(x => TestDict("sourceId", ReadString(x, "turn_id", ""), "speakerId", ReadString(x, "speaker_id", ""), "quote", ConversationTurnTextForRecall(x))).ToList();
+            var shared = new List<Dictionary<string, object>>();
+            foreach (var row in rows.Where(row => access.All(a => PrecisionTurnVisible(row, a.NpcId, a, c))))
+            {
+                // A shared turn can still contain speaker-only asides. Require
+                // the same nonempty projection for everyone in this conversation.
+                string quote = ObserverConversationText(ConversationTurnTextForRecall(row), ReadString(row, "speaker_id", ""), "", false);
+                if (string.IsNullOrWhiteSpace(quote) || access.Any(a => CommitmentVisibleSourceText(row, a) != quote)) continue;
+                shared.Add(TestDict("sourceId", ReadString(row, "turn_id", ""), "speakerId", ReadString(row, "speaker_id", ""), "quote", quote));
+                if (shared.Count == 2) break;
+            }
+            return shared;
         }
         private static string BuildBanterPrompt(ReignDbConnection c, string campaign, List<Dictionary<string, object>> heroes, string topic,
             Dictionary<string, object> options, List<Dictionary<string, object>> shared, Dictionary<string, object> p, bool includeOptional)
@@ -297,7 +306,7 @@ events|something amusing about the supplied shared encounter";
             CharactersService.EnsureIdentitySchema(c); RelationshipsService.EnsureMbtiRelationshipSchema(c);
             var b = new StringBuilder(); b.AppendLine("Topic: " + (topic.StartsWith("events|", StringComparison.Ordinal) && shared.Count == 0 ? "the road's weather" : topic.Split('|').Last()));
             b.AppendLine("Maximum " + ReadInt(options, "maxResponses", 6) + " individual spoken responses; " + ReadInt(options, "maxCharacters", 360) + " characters each. Player is listening silently.");
-            b.AppendLine("Commitments stand unless explicitly fulfilled, withdrawn or superseded. Only terms known to all speakers are shown. Private obligations may still exist. Never invent promises or reveal private obligations.");
+            b.AppendLine("Vary familiar expressions. Keep each voice distinct. Use only shared terms. Respect later fulfillment, withdrawals and corrections. Do not invent or disclose private promises.");
             var evidence = new BanterEvidence();
             foreach (var h in heroes)
             {
