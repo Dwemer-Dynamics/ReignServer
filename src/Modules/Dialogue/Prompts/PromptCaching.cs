@@ -173,6 +173,96 @@ namespace ReignServer
             return liveTurn;
         }
 
+        // Use the writer estimator on the complete protected floor. Optional
+        // retrieval alone must never change a character's style guidance.
+        private static bool WriterFramingPressure(string template, string historyKey, Dictionary<string, string> values,
+            string scene, string role, string continuity, string relationship, string global, string character,
+            Dictionary<string, object> capacity)
+        {
+            if (capacity?.ContainsKey("writerInputGoal") != true) return false;
+            var required = new Dictionary<string, string>(values, StringComparer.OrdinalIgnoreCase);
+            foreach (string key in new[] { "contextPullText", historyKey })
+                if (required.TryGetValue(key, out string supplied))
+                    required[key] = string.Join("\n\n", ContinuityPromptRecords(supplied, key == historyKey)
+                        .Where(r => r.Required).Select(r => r.Text));
+            string live = AssembleConversationLiveTurn(template, required, scene, role + "\n\n" + continuity, relationship);
+            int estimate = WriterRequestEstimate(TestDict("messages", new[] { TestDict("role", "system", "content", global),
+                TestDict("role", "user", "content", character), TestDict("role", "user", "content", live) }));
+            return estimate + WriterLateFramingReserve > ReadInt(capacity, "allocationTarget", WriterInputGoal);
+        }
+
+        private const int WriterLateFramingReserve = 3072;
+
+        // Preview the local adapter after speaker framing and overlays. Never change
+        // a sealed request in transport, which rechecks the actual serialized body.
+        private static void FitLateWriterContext(List<Dictionary<string, object>> messages, int index,
+            PromptLiveTurnBudgetResult selection, Dictionary<string, object> payload, Dictionary<string, object> capacity,
+            string requestType, Dictionary<string, object> settings, Func<string, string> project)
+        {
+            var evidence = ReadDictionary(payload, "memoryPrecisionEvidence");
+            if (ReadString(evidence, "mode", "") != "precision" || !ReadDictionaryList(evidence, "records")
+                .Any(r => !ReadBool(r, "required", true))) return;
+            string model = ActionPipelineService.ModelForRequest(settings, requestType);
+            string endpoint = LlmProviderService.UsesCodexSubscription(settings) ? "codex-app-server://local" : LlmProviderService.LlmApiUrl(settings);
+            var request = TestDict("maxTokens", ReadInt(capacity, "outputReserve", 16000), "requestType", requestType,
+                "response_format", TestDict("type", "json_object"));
+            var copy = messages.Select(m => new Dictionary<string, object>(m)).ToList();
+            if (EffectiveReasoningEffort(settings, request, requestType) != "none") ApplyPrivateReasoningPolicyToMessages(copy);
+            var body = LlmProviderService.BuildChatRequestBody(settings, request, copy, model);
+            ConfigurePromptCacheRouting(settings, request, body, endpoint, model, requestType);
+            ConfigureReasoningRouting(settings, request, body, endpoint, model, requestType);
+            if (ReadString(ReadDictionaryList(body, "messages").ElementAtOrDefault(index), "content", "") !=
+                ReadString(messages[index], "content", "")) return;
+            TrimOptionalWriterRecords(messages[index], selection, evidence, ReadInt(capacity, "allocationTarget", WriterInputGoal),
+                WriterRequestEstimate(body), project);
+        }
+
+        private static void TrimOptionalWriterRecords(Dictionary<string, object> message, PromptLiveTurnBudgetResult selection,
+            Dictionary<string, object> evidence, int target, int estimate, Func<string, string> project)
+        {
+            var diagnostics = selection.Diagnostics;
+            diagnostics["lateAdapterEstimate"] = estimate;
+            diagnostics["lateTargetMet"] = estimate <= target;
+            if (estimate <= target) return;
+            string reference = ReadString(message, "content", "");
+            string context = NormalizePromptSegment(project(selection.ContextPullText));
+            int start = reference.IndexOf(context, StringComparison.Ordinal);
+            if (context.Length == 0 || start < 0 || start != reference.LastIndexOf(context, StringComparison.Ordinal)) return;
+            string suffix = reference.Substring(start + context.Length);
+            string prefix = reference.Substring(0, start);
+            int fixedCost = estimate - WriterTextEstimate(reference);
+            var removable = ReadDictionaryList(evidence, "records").Where(r => !ReadBool(r, "required", true)
+                    && PromptHash(ReadString(r, "rendered", "")) == ReadString(r, "textHash", ""))
+                .Select(r => ReadString(r, "rendered", "")).ToHashSet(StringComparer.Ordinal);
+            var optional = ContinuityPromptRecords(context, false).Where(r => !r.Required && removable.Contains(r.Text));
+            var dropped = new HashSet<string>();
+            foreach (var item in OrderPromptEvidenceRecords(optional.Select(r => (Record: r, Section: "selectedContextAndMemory"))).Reverse())
+            {
+                string block = item.Record.Text;
+                int position = context.IndexOf(block, StringComparison.Ordinal);
+                if (position < 0 || position != context.LastIndexOf(block, StringComparison.Ordinal)) continue;
+                context = context.Remove(position, block.Length);
+                dropped.Add(item.Record.SourceId);
+                estimate = fixedCost + WriterTextEstimate(prefix + context + suffix);
+                if (estimate <= target) break;
+            }
+            if (dropped.Count == 0) return;
+            message["content"] = prefix + context + suffix;
+            selection.ContextPullText = context;
+            diagnostics["lateOmittedRecords"] = dropped.Count;
+            diagnostics["lateFinalEstimate"] = estimate;
+            diagnostics["lateTargetMet"] = estimate <= target;
+            diagnostics["compacted"] = diagnostics["contentReduced"] = true;
+            var components = ReadDictionary(diagnostics, "finalComponents");
+            if (components != null) components["selectedContextAndMemory"] = context.Length;
+            foreach (var action in ReadDictionaryList(diagnostics, "actions"))
+                if (ReadString(action, "section", "") == "selectedContextAndMemory" && dropped.Contains(ReadString(action, "sourceId", "")))
+                {
+                    action["retained"] = false;
+                    action["reason"] = "optional_whole_record_after_writer_framing";
+                }
+        }
+
         internal static PromptLiveTurnBudgetResult BuildBudgetedConversationLiveTurn(
             string templateName, string transcriptValueKey, Dictionary<string, string> values,
             string conversationScenePrompt, string roleAttribution, string npcRelationshipBlock,
@@ -190,17 +280,17 @@ namespace ReignServer
             // relationship and agenda context. Final serialized preflight follows.
             // Naturalness guidance, per-speaker framing and late provider overlays
             // follow this allocation. Reserve more room on long transcripts.
-            int finalRequestReserve = capacity?.ContainsKey("writerWindow") == true
-                ? 3072 + 48 * Math.Min(100, ContinuityPromptRecords(transcript, true).Count)
+            int finalRequestReserve = capacity?.ContainsKey("writerInputGoal") == true
+                ? WriterLateFramingReserve + 48 * Math.Min(100, ContinuityPromptRecords(transcript, true).Count)
                 : 2048;
-            int inputAllowance = ReadInt(capacity, "inputAllowance", ConversationUnverifiedInputLimit);
+            int inputAllowance = ReadInt(capacity, "allocationTarget", ReadInt(capacity, "inputAllowance", ConversationUnverifiedInputLimit));
             int target = Math.Min(targetOverride > 0 ? targetOverride : 32000 * 3, inputAllowance * 3);
             string liveTemplate = PromptService.LoadPromptTemplate(templateName);
             if (partyPlayerExchange) liveTemplate = RefinePartyChatBeatInstruction(liveTemplate);
             Func<string> assemble = () => AssembleConversationLiveTurn(templateName, values,
                 conversationScenePrompt, roleAttribution, relationship, liveTemplate);
             Func<string, int> total = live => (globalPrefix ?? "").Length + (characterPrefix ?? "").Length + live.Length;
-            bool compactWriter = capacity?.ContainsKey("writerWindow") == true;
+            bool compactWriter = capacity?.ContainsKey("writerInputGoal") == true;
             int SerializedEstimate(string live)
             {
                 var messages = new[] { TestDict("role", "system", "content", globalPrefix ?? ""),
@@ -228,7 +318,8 @@ namespace ReignServer
                 // serialized allocator. Otherwise a 30-32k prompt fits this check
                 // but loses selected evidence immediately afterward at 29,952.
                 int desired = initialChars > target || initialEstimate + finalRequestReserve > 32000 ? 48000 : 32000;
-                if (ReadBool(capacity, "capacityVerified", false))
+                // Use the whole selection target even when provider capacity is unknown.
+                if (compactWriter || ReadBool(capacity, "capacityVerified", false))
                     desired = Math.Max(desired, Math.Max((initialChars + 2) / 3,
                         SelectConversationInputStep(initialEstimate + finalRequestReserve)));
                 desired = Math.Max(desired, SelectConversationInputStep(protectedEstimate + finalRequestReserve));
@@ -599,12 +690,22 @@ namespace ReignServer
             string specializedRoleBlock = string.Join("\n\n", new[] { ambassadorRoleBlock, chancellorRoleBlock }
                 .Where(x => !string.IsNullOrWhiteSpace(x)));
             var composition = new Dictionary<string, object>();
-            string globalPrefix = BuildDialogueGlobalPrefix(false, NativeNoblePromptApplicability(profile), actionCatalog, specializedRoleBlock, UsesCastleRoomAttireContext(turnPayload), composition, UsesStructuredActions(turnPayload));
+            string Prefix(bool compact) => BuildDialogueGlobalPrefix(false, nobleStatus, actionCatalog, specializedRoleBlock,
+                UsesCastleRoomAttireContext(turnPayload), composition, UsesStructuredActions(turnPayload), false, compact);
+            string globalPrefix = Prefix(false);
+            var writerSettings = SettingsService.LoadSettings();
+            if (CharactersService.IsNpcLifeApproach(turnPayload))
+                writerSettings = SettingsService.BanterProviderSettings(TestDict("requestType", "npc_approach"), writerSettings);
+            var capacity = ResolveConversationPromptCapacity(turnPayload, "dialogue", writerSettings);
             CaptureRequiredPromptEvidence(turnPayload, "canonicalTranscript", canonicalTranscript);
+            bool compact = false;
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, turnPayload, state, contextPullText,
-                priorLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true, nobleInquiry: whereabout);
-            var capacity = ResolveConversationPromptCapacity(turnPayload, "dialogue",
-                CharactersService.IsNpcLifeApproach(turnPayload) ? SettingsService.BanterProviderSettings(TestDict("requestType", "npc_approach"), SettingsService.LoadSettings()) : null);
+                priorLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView),
+                structuredMessages: true, nobleInquiry: whereabout, framingPressure: text => compact = WriterFramingPressure(
+                    "dialogue_live_turn_template.txt", "priorDialogueText", values, conversationScenePrompt, roleAttribution,
+                    text, npcRelationshipBlock, globalPrefix, characterPrefix, capacity));
+            if (compact) globalPrefix = Prefix(true);
+            composition["compactWriterFraming"] = compact;
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "dialogue_live_turn_template.txt", "priorDialogueText", values,
                 conversationScenePrompt, roleAttribution,
@@ -644,7 +745,11 @@ namespace ReignServer
             StructureConversationMessages(envelope, budgeted.Structure, canonicalTranscript, priorLines,
                 DialogueService.FormatDialogueForPrompt, heroId, playerName, playerText, false,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView),
-                BuildConfiguredObservedGroupTurnStage(campaignId, turnPayload, heroId, playerText));
+                BuildConfiguredObservedGroupTurnStage(campaignId, turnPayload, heroId, playerText),
+                finalizeContext: (assembled, index) => FitLateWriterContext(assembled, index, budgeted, turnPayload, capacity,
+                    "dialogue", writerSettings, text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView)),
+                writerPayload: turnPayload);
+            contextPullText = budgeted.ContextPullText;
             FinalizeContinuityPromptBudget(envelope, turnPayload, capacity);
             envelope.Diagnostics["memoryRecallGrounding"] = BindDeliveredMemoryRecallEvidence(turnPayload, heroId, envelope.Messages, heroName, priorLines,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView), envelope.Diagnostics);
@@ -821,12 +926,20 @@ namespace ReignServer
             string ambassadorRoleBlock = CourtService.BuildAmbassadorRolePrompt(campaignId, heroId, heroName, eventPayload);
             var composition = new Dictionary<string, object>();
             bool partyPlayerExchange = IsPartyChatPlayerExchange(eventPayload);
-            string globalPrefix = BuildDialogueGlobalPrefix(true, NativeNoblePromptApplicability(profile), actionCatalog, ambassadorRoleBlock,
-                UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange);
+            string Prefix(bool compact) => BuildDialogueGlobalPrefix(true, nobleStatus, actionCatalog, ambassadorRoleBlock,
+                UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange, compact);
+            string globalPrefix = Prefix(false);
+            var writerSettings = SettingsService.LoadSettings();
+            var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event", writerSettings);
             CaptureRequiredPromptEvidence(eventPayload, "canonicalTranscript", canonicalTranscript);
+            bool compact = false;
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, eventPayload, state, contextPullText,
-                eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView), structuredMessages: true, nobleInquiry: whereabout);
-            var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event");
+                eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView),
+                structuredMessages: true, nobleInquiry: whereabout, framingPressure: text => compact = WriterFramingPressure(
+                    "event_live_turn_template.txt", "eventHistoryText", values, conversationScenePrompt, roleAttribution,
+                    text, npcRelationshipBlock, globalPrefix, characterPrefix, capacity));
+            if (compact) globalPrefix = Prefix(true);
+            composition["compactWriterFraming"] = compact;
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "event_live_turn_template.txt", "eventHistoryText", values,
                 conversationScenePrompt, roleAttribution,
@@ -865,7 +978,11 @@ namespace ReignServer
                 playerName, playerText, true,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView),
                 BuildConfiguredObservedGroupTurnStage(campaignId, eventPayload, heroId, playerText),
-                partyPlayerExchange ? eventPayload : null);
+                partyPlayerExchange ? eventPayload : null,
+                (assembled, index) => FitLateWriterContext(assembled, index, budgeted, eventPayload, capacity,
+                    "social_event", writerSettings, text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView)),
+                writerPayload: eventPayload);
+            contextPullText = budgeted.ContextPullText;
             FinalizeContinuityPromptBudget(envelope, eventPayload, capacity);
             envelope.Diagnostics["memoryRecallGrounding"] = BindDeliveredMemoryRecallEvidence(eventPayload, heroId, envelope.Messages, heroName, eventLines,
                 text => CharactersService.SanitizePromptForIdentity(text, playerText, canonicalPlayerName, identityView), envelope.Diagnostics);

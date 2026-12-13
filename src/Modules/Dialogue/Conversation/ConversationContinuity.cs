@@ -411,10 +411,12 @@ namespace ReignServer
         internal static string BuildProtectedConversationContinuity(string campaignId, string heroId,
             Dictionary<string, object> payload, Dictionary<string, object> state, string suppliedContext = "",
             List<Dictionary<string, object>> priorLines = null, Func<string> projectTranscript = null,
-            bool structuredMessages = false, string nobleInquiry = "")
+            bool structuredMessages = false, string nobleInquiry = "", Func<string, bool> framingPressure = null)
         {
             state = WithoutRecallAbsenceState(state, campaignId, heroId, payload);
-            var text = new StringBuilder(ConversationContinuityContract).AppendLine(ConversationSourceContract).AppendLine(ConversationQuestionContract).AppendLine(CharacterCommitmentContract);
+            var text = new StringBuilder(ConversationContinuityContract).AppendLine(ConversationSourceContract);
+            int questionStart = text.Length, gossipStart = -1;
+            text.AppendLine(ConversationQuestionContract).AppendLine(CharacterCommitmentContract);
             text.AppendLine("A previous failed recall is not evidence that an earlier conversation never happened. When supplied original dialogue answers the current question, use it to resolve prior uncertainty instead of asking for the available story again.");
             text.AppendLine(CompactContinuityGuidance);
             bool official = ReadBool(payload, "officialMemoryFirewall", false);
@@ -466,8 +468,11 @@ namespace ReignServer
                     text.AppendLine().Append(BuildQuestionContinuityPrompt(activityConnection, payload, heroId, peer, sourceIds));
                     text.AppendLine().Append(BuildSharedActivityContinuity(activityConnection, timeline, peer, heroId, payload, state, sourceIds));
                 }
-                text.AppendLine().Append(BuildPersonalGossipPrompt(campaignId, heroId, payload, sourceIds, structuredMessages,
-                    omitLocalContacts: nobleInquiry.Length > 0));
+                string gossip = BuildPersonalGossipPrompt(campaignId, heroId, payload, sourceIds, structuredMessages,
+                    omitLocalContacts: nobleInquiry.Length > 0);
+                text.AppendLine();
+                if (gossip.StartsWith(PersonalGossipSignalContract, StringComparison.Ordinal)) gossipStart = text.Length;
+                text.Append(gossip);
                 bool precision = ReadString(ReadDictionary(payload, "memoryPrecisionEvidence"), "mode", "") == "precision";
                 if (!precision)
                 using (var connection = ReignDatabase.OpenCampaignConnection(campaignId))
@@ -552,9 +557,24 @@ namespace ReignServer
                 .Append("; player party=").Append(ReadString(payload, "playerPartyId", "unknown"))
                 .Append("; world day=").Append(ReadDouble(payload, "worldDay", 0d).ToString("0.#####", CultureInfo.InvariantCulture))
                 .Append("; location=").AppendLine(ReadFirstString(payload, "locationId", "settlementId"));
-            text.Append(BuildLocalPresenceContinuityPrompt(payload, nobleInquiry.Length > 0));
+            int rosterStart = text.Length;
+            string roster = BuildLocalPresenceContinuityPrompt(payload, nobleInquiry.Length > 0, groupStatuses: false);
+            text.Append(roster);
             if (nobleInquiry.Length > 0) text.AppendLine(nobleInquiry);
             text.AppendLine().Append(BuildCurrentConversationGrounding(payload, heroId, structuredMessages));
+            // Only replace fixed, server-authored ranges at their construction offsets,
+            // before evidence capture. Never search or rewrite quoted/player material.
+            // Do not re-run the database-backed continuity producers to measure fit.
+            if (framingPressure?.Invoke(text.ToString()) == true)
+            {
+                string grouped = BuildLocalPresenceContinuityPrompt(payload, nobleInquiry.Length > 0);
+                if (grouped.Length < roster.Length) text.Remove(rosterStart, roster.Length).Insert(rosterStart, grouped);
+                if (gossipStart >= 0)
+                    text.Remove(gossipStart, PersonalGossipSignalContract.Length).Insert(gossipStart, CompactGossipSignalContract);
+                var ledger = ReadDictionary(payload, "questionStateEvidence");
+                if (ReadString(ledger, "coverage", "") == "selected_originals_verified" && ReadStringList(ledger, "sourceIds").Count == 0)
+                    text.Remove(questionStart, ConversationQuestionContract.Length).Insert(questionStart, NewQuestionContract);
+            }
             string protectedText = OmitExactSuppliedContinuityRecords(text.ToString(), suppliedContext);
             var requiredContent = CapturedRequiredPromptEvidence(payload);
             requiredContent.Add(TestDict("id", "protected_continuity_content", "text", NormalizePromptSegment(protectedText),
@@ -700,7 +720,7 @@ namespace ReignServer
             return presence;
         }
 
-        private static string BuildLocalPresenceContinuityPrompt(Dictionary<string, object> payload, bool inquiring = false)
+        private static string BuildLocalPresenceContinuityPrompt(Dictionary<string, object> payload, bool inquiring = false, bool groupStatuses = true)
         {
             var presence = CurrentContinuityPresence(payload);
             if (presence == null) return "Local presence snapshot unavailable. Do not assert unlisted people's attendance or absence.\n";
@@ -709,10 +729,29 @@ namespace ReignServer
                 .Append("; room=").Append(ReadString(presence, "roomId", "unknown"))
                 .Append("; captured world day=").Append(ReadDouble(presence, "worldDay", 0d).ToString("0.#####", CultureInfo.InvariantCulture))
                 .AppendLine(". This is present scope only; it does not establish prior-night attendance. The roster is partial: an omitted name is unknown, never proof of absence. Prisoners may be in town without being accessible.");
-            foreach (var person in ReadDictionaryList(presence, "people"))
+            var people = ReadDictionaryList(presence, "people").Where(person => !inquiring
+                || ReadBool(person, "conversationWitness", false) || ReadString(person, "roomPresence", "") == "present").ToList();
+            // Share only identical status labels, after the observer's roster filter.
+            // Keep every name and ID. Unknown and false remain different values.
+            if (groupStatuses && people.Count >= 12)
             {
-                if (inquiring && !ReadBool(person, "conversationWitness", false)
-                    && ReadString(person, "roomPresence", "") != "present") continue;
+                foreach (var group in people.GroupBy(person => (
+                    Town: ReadString(person, "settlementPresence", "unknown"),
+                    Room: ReadString(person, "roomPresence", "unknown"),
+                    Witness: ReadBool(person, "conversationWitness", false) && ReadBool(person, "alive", true) ? "yes" : "not established",
+                    Alive: ContinuityPresenceFlag(person, "alive"), Prisoner: ContinuityPresenceFlag(person, "prisoner"))))
+                {
+                    text.Append("town=").Append(group.Key.Town).Append("; room=").Append(group.Key.Room)
+                        .Append("; conversation witness=").Append(group.Key.Witness).Append("; alive=").Append(group.Key.Alive)
+                        .Append("; prisoner=").Append(group.Key.Prisoner).AppendLine();
+                    foreach (var person in group)
+                        text.Append("- ").Append(ReadString(person, "name", "unknown")).Append(" [")
+                            .Append(ReadString(person, "heroStringId", "")).AppendLine("]");
+                }
+                return text.ToString();
+            }
+            foreach (var person in people)
+            {
                 // Remote engine locations are intentionally excluded. The model may
                 // avoid a false local claim without acquiring omniscient whereabouts.
                 text.Append("- ").Append(ReadString(person, "name", "unknown")).Append(" [")
@@ -969,7 +1008,7 @@ namespace ReignServer
             int bytes = envelope.Messages.Sum(m => Encoding.UTF8.GetByteCount(ReadString(m, "content", "")));
             // The estimate is disclosed, not represented as an exact tokenizer.
             // The final request is independently checked again after all adapters.
-            bool writer = capacityPolicy == null || capacityPolicy.ContainsKey("writerWindow");
+            bool writer = capacityPolicy == null || capacityPolicy.ContainsKey("writerInputGoal");
             int estimated = writer ? WriterRequestEstimate(TestDict("messages", envelope.Messages))
                 : EstimateContinuityTokens(Json.Serialize(envelope.Messages));
             var expectedSources = ReadStringList(ReadDictionary(payload, "continuityEvidence"), "sourceIds").Distinct().ToList();
@@ -982,15 +1021,14 @@ namespace ReignServer
             if (!PrecisionEvidenceGenerationCurrent(memoryEvidence)) missingSources.Add("memory_generation_changed");
             string mode = ReadString(envelope.Diagnostics, "requestType", ReadString(payload, "mode", "dialogue"));
             capacityPolicy = capacityPolicy ?? ResolveConversationPromptCapacity(payload, mode);
-            int allowance = ReadInt(capacityPolicy, "inputAllowance", ConversationUnverifiedInputLimit);
-            int selected = SelectConversationInputStep(estimated);
-            bool fits = estimated <= allowance && ReadBool(capacityPolicy, "outputFits", false) && missingSources.Count == 0;
+            bool fits = InputWithinCapacity(capacityPolicy, estimated) && ReadBool(capacityPolicy, "outputFits", false) && missingSources.Count == 0;
             envelope.Diagnostics["continuityPreflight"] = new Dictionary<string, object>(capacityPolicy)
             {
                 ["schema"] = "reign-continuity-preflight-v1", ["finalSerializedMessageHash"] = PromptHash(Json.Serialize(envelope.Messages)),
                 ["inputTokenEstimate"] = estimated, ["estimator"] = writer ? WriterEstimator : "ascii_divided_by_three_plus_unicode_utf8_bytes_plus_128",
                 ["inputTokenByteUpperBound"] = bytes + envelope.Messages.Count * 12,
-                ["selectedInputAllowance"] = Math.Min(selected, allowance),
+                ["selectedInputAllowance"] = SelectedInputStep(capacityPolicy, estimated),
+                ["writerGoalExceeded"] = writer && estimated > WriterInputGoal,
                 ["fits"] = fits, ["provisionalUntilProviderSerialization"] = true,
                 ["capacityRejectionDeferredToProviderPreflight"] = !fits && missingSources.Count == 0,
                 ["continuityEvidence"] = ReadDictionary(payload, "continuityEvidence"),
@@ -1088,23 +1126,23 @@ namespace ReignServer
             int safety = ReadInt(policy, "safetyReserve", ConversationCapacitySafetyReserve);
             int runtimeReserve = ReadInt(policy, "runtimeReserve", 0);
             bool runtimeManaged = ReadBool(policy, "runtimeManagedContext", false);
-            int allowance = ReadInt(policy, "inputAllowance", ConversationUnverifiedInputLimit);
             // Keep the byte bound visible. Writers check the decoded estimate with
-            // a safety margin against both ceilings. Managed runtimes also reserve
+            // a safety margin against verified shared capacity. Managed runtimes also reserve
             // room for instructions and tools outside the serialized request.
             int byteBound = Encoding.UTF8.GetByteCount(serialized) + 128;
             bool capacityFits = !verified || (long)(writer || runtimeManaged ? estimate : byteBound) + output + safety + runtimeReserve <= capacity;
-            bool fits = estimate <= allowance && capacityFits && ReadBool(policy, "outputFits", false) && missingSources.Count == 0;
+            bool fits = InputWithinCapacity(policy, estimate) && capacityFits && ReadBool(policy, "outputFits", false) && missingSources.Count == 0;
             return new Dictionary<string, object>(policy) {
                 ["schema"] = "reign-continuity-provider-preflight-v1",
                 ["finalSerializedRequestHash"] = PromptHash(serialized), ["requestCharacters"] = serialized.Length,
                 ["inputTokenEstimate"] = estimate, ["inputTokenByteUpperBound"] = byteBound,
-                ["selectedInputAllowance"] = Math.Min(allowance, SelectConversationInputStep(estimate)),
+                ["selectedInputAllowance"] = SelectedInputStep(policy, estimate),
+                ["writerGoalExceeded"] = writer && estimate > WriterInputGoal,
                 ["fits"] = fits, ["estimatedTotalWithReserve"] = (long)estimate + output + safety + runtimeReserve,
                 ["requestedOutputTokens"] = ReadInt(payload, "maxTokens", output),
                 ["outputReserveAdjusted"] = output != ReadInt(payload, "maxTokens", output),
                 ["physicalCapacityFits"] = capacityFits,
-                ["estimatePolicy"] = writer ? "enforced_writer_window_estimate" : "advisory_after_best_effort_preparation",
+                ["estimatePolicy"] = writer ? "soft_writer_goal_with_binding_capacity" : "advisory_after_best_effort_preparation",
                 ["dispatchAllowed"] = missingSources.Count == 0 && (!writer || fits),
                 ["capacityAccounting"] = writer ? WriterEstimator : runtimeManaged ? "conservative_estimate_with_codex_runtime_enforcement" : "utf8_byte_upper_bound",
                 ["missingSourceIds"] = missingSources, ["requiredSourceCoverageComplete"] = missingSources.Count == 0,

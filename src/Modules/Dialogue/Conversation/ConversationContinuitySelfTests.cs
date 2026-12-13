@@ -30,11 +30,11 @@ namespace ReignServer
                 && !ConversationProviderPreflightAllowsDispatch(TestDict("fits", true, "requiredSourceCoverageComplete", false)), null);
             add("capacity_catalog_default_route_verified", ReadBool(discovered, "capacityVerified", false)
                 && ReadInt(discovered, "verifiedContextTokens", 0) == 1048576
-                && ReadInt(discovered, "inputAllowance", 0) == WriterWindow - 8000 - WriterMargin
+                && ReadInt(discovered, "inputAllowance", 0) == 1048576 - 8000 - WriterMargin
                 && ReadString(discovered, "capacitySourceHash", "").Length > 0, discovered);
             var cappedSettings = new Dictionary<string, object>(settings) { ["conversationInputTokenLimit"] = 120000 };
             var cappedCapacity = ResolveConversationPromptCapacity(TestDict(), "dialogue", cappedSettings, catalog);
-            add("capacity_user_budget_applies_before_allocation", ReadInt(cappedCapacity, "inputAllowance", 0) == WriterWindow - 8192 - WriterMargin
+            add("capacity_user_budget_applies_before_allocation", ReadInt(cappedCapacity, "inputAllowance", 0) == 120000 && ReadInt(cappedCapacity, "allocationTarget", 0) == WriterInputGoal
                 && ReadInt(cappedCapacity, "configuredInputTokenLimit", 0) == 120000, cappedCapacity);
             foreach (string requestType in new[] { "dialogue_integrity_repair", "party_chat_agency_repair", "social_event_expression_repair", "dialogue_communication_metadata_repair", "memory" })
                 add("capacity_user_budget_covers_envelopeless_" + requestType,
@@ -43,12 +43,12 @@ namespace ReignServer
             foreach (object equivalent in new object[] { "120000", 120000L, 120000d })
                 add("capacity_user_budget_numeric_roundtrip_" + equivalent.GetType().Name,
                     ReadInt(ResolveConversationPromptCapacity(TestDict(), "dialogue",
-                        TryParseJsonObject(Json.Serialize(new Dictionary<string, object>(settings) { ["conversationInputTokenLimit"] = equivalent })), catalog), "inputAllowance", 0) == WriterWindow - 8192 - WriterMargin, null);
+                        TryParseJsonObject(Json.Serialize(new Dictionary<string, object>(settings) { ["conversationInputTokenLimit"] = equivalent })), catalog), "inputAllowance", 0) == 120000, null);
             foreach (string route in new[] { "dialogue", "party_chat", "social_event", "correspondence" })
             {
                 var cappedMessages = new List<Dictionary<string, object>> { TestDict("role", "user", "content", "required_latest") };
                 var cappedBody = TestDict("model", model, "messages", cappedMessages, "max_tokens", 8000);
-                int target = WriterWindow - 8000 - WriterMargin;
+                int target = 120000;
                 cappedMessages[0]["content"] = "required_latest" + string.Concat(Enumerable.Repeat(" day", target - WriterRequestEstimate(cappedBody)));
                 var cappedPayload = new Dictionary<string, object>(payload) { ["requestType"] = route };
                 var atLimit = BuildContinuityProviderPreflight(cappedSettings, cappedPayload, cappedBody, PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
@@ -60,8 +60,8 @@ namespace ReignServer
                     && ReadBool(overLimit, "requiredSourceCoverageComplete", false) && !ConversationProviderPreflightAllowsDispatch(overLimit)
                     && Json.Serialize(cappedBody) == beforeRecheck, overLimit);
             }
-            var unknownCapped = ResolveConversationCapacity(cappedSettings, body, "https://unknown.invalid/chat", model, catalog);
-            add("capacity_user_budget_cannot_expand_unverified_model", ReadInt(unknownCapped, "inputAllowance", 0) == ConversationUnverifiedInputLimit, unknownCapped);
+            var unknownCapped = WriterCapacity(ResolveConversationCapacity(cappedSettings, body, "https://unknown.invalid/chat", model, catalog));
+            add("capacity_unverified_honors_operator_limit", ReadInt(unknownCapped, "inputAllowance", 0) == 120000, unknownCapped);
             foreach (object invalid in new object[] { 0, -1, 1000001, "invalid", 120000.5d })
             {
                 bool refused = false;
@@ -77,7 +77,7 @@ namespace ReignServer
                 string before = Json.Serialize(body);
                 var result = BuildContinuityProviderPreflight(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
                 add("capacity_reported_failure_size_" + estimate, ReadBool(result, "fits", false)
-                    && ReadInt(result, "inputTokenEstimate", 0) == estimate && ReadInt(result, "selectedInputAllowance", 0) == WriterWindow - 8000 - WriterMargin
+                    && ReadInt(result, "inputTokenEstimate", 0) == estimate && ReadInt(result, "selectedInputAllowance", 0) == SelectConversationInputStep(estimate)
                     && ReadBool(result, "requiredSourceCoverageComplete", false) && Json.Serialize(body) == before, result);
             }
             add("capacity_catalog_shared_across_speakers", fetches == 1, fetches);
@@ -87,9 +87,9 @@ namespace ReignServer
                     TestDict("role", "user", "content", "required_latest " + new string('p', estimate * 3)) }, "max_tokens", 8000);
                 string original = Json.Serialize(expandedBody);
                 var expanded = BuildContinuityProviderPreflight(settings, payload, expandedBody, PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
-                add("capacity_verified_context_still_respects_writer_budget_" + estimate, !ReadBool(expanded, "fits", true)
-                    && !ConversationProviderPreflightAllowsDispatch(expanded)
-                    && ReadInt(expanded, "selectedInputAllowance", 0) < ReadInt(expanded, "inputTokenEstimate", 0)
+                add("capacity_verified_context_above_goal_" + estimate, ReadBool(expanded, "fits", false)
+                    && ConversationProviderPreflightAllowsDispatch(expanded) && ReadBool(expanded, "writerGoalExceeded", false)
+                    && ReadInt(expanded, "selectedInputAllowance", 0) >= ReadInt(expanded, "inputTokenEstimate", 0)
                     && Json.Serialize(expandedBody) == original, expanded);
             }
             add("capacity_unverified_and_nonconversation_keep_character_ceiling",
@@ -103,7 +103,7 @@ namespace ReignServer
                 foreach (var pair in changed) routed[pair.Key] = pair.Value;
                 var result = BuildContinuityProviderPreflight(settings, payload, routed, PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
                 add("capacity_catalog_refuses_override_" + changed.Keys.Single(), !ReadBool(result, "capacityVerified", true)
-                    && !ReadBool(result, "fits", true), result);
+                    && ReadBool(result, "fits", false) && !ReadBool(result, "hasHardInputLimit", true), result);
             }
             add("capacity_catalog_exact_model_required", !ReadBool(BuildContinuityProviderPreflight(settings, payload, body,
                 PortraitsService.NanoGptChatCompletionsUrl, model + ":fixture", catalog), "capacityVerified", true), null);
@@ -115,7 +115,7 @@ namespace ReignServer
             add("capacity_model_output_ceiling_retained", !ReadBool(BuildContinuityProviderPreflight(settings, payload, changedOutput,
                 PortraitsService.NanoGptChatCompletionsUrl, model, catalog), "fits", true), null);
             body["tools"] = new string('z', 1048576);
-            add("capacity_expansion_still_checks_final_tools", !ReadBool(BuildContinuityProviderPreflight(settings, payload, body,
+            add("capacity_expansion_still_checks_final_tools", !ReadBool(BuildContinuityProviderPreflight(cappedSettings, payload, body,
                 PortraitsService.NanoGptChatCompletionsUrl, model, catalog), "fits", true), null);
             body.Remove("tools");
             var small = new ConversationCapacityCatalog(() => Json.Serialize(TestDict("data", new[] {
@@ -138,17 +138,17 @@ namespace ReignServer
             var envelope = CreatePromptEnvelope("social_event", "capacity_fixture", "GLOBAL", "CHARACTER", selected.LiveTurn);
             var turn = TestDict("continuityEvidence", TestDict("sourceIds", new[] { "required_topical_capacity", "required_latest" }));
             FinalizeContinuityPromptBudget(envelope, turn, sharedCapacity);
-            var finalBody = TestDict("model", model, "messages", envelope.Messages, "max_tokens", 6144,
+            var finalBody = TestDict("model", model, "messages", envelope.Messages, "max_tokens", ReadInt(sharedCapacity, "outputReserve", 0),
                 "response_format", TestDict("type", "json_object"), "tools", new string('z', 3000));
             var final = BuildContinuityProviderPreflight(settings, TestDict("promptEnvelope", envelope.Diagnostics), finalBody,
                 PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
             add("capacity_assembly_and_final_agree_without_losing_roleplay", ReadBool(selected.Diagnostics, "targetMet", false)
-                && ReadInt(selected.Diagnostics, "targetInputTokens", 0) <= WriterWindow - 6144 - WriterMargin && ReadBool(final, "fits", false)
+                && ReadInt(selected.Diagnostics, "targetInputTokens", 0) <= WriterInputGoal && ReadBool(final, "fits", false)
                 && ReadInt(ReadDictionary(envelope.Diagnostics, "continuityPreflight"), "inputAllowance", 0) == ReadInt(final, "inputAllowance", -1)
                 && selected.LiveTurn.Contains(required) && selected.LiveTurn.Contains(exchange) && selected.LiveTurn.Contains(foundation)
                 && selected.LiveTurn.Contains(latestInput), final);
             finalBody["messages"] = envelope.Messages.Concat(new[] { TestDict("role", "user", "content", new string('r', 1048576)) }).ToList();
-            add("capacity_repair_append_rechecked", !ReadBool(BuildContinuityProviderPreflight(settings,
+            add("capacity_repair_append_rechecked", !ReadBool(BuildContinuityProviderPreflight(cappedSettings,
                 TestDict("promptEnvelope", envelope.Diagnostics), finalBody, PortraitsService.NanoGptChatCompletionsUrl, model, catalog), "fits", true), null);
 
             foreach (string route in new[] { "dialogue", "event" })
@@ -166,23 +166,23 @@ namespace ReignServer
                 var largeFinal = BuildContinuityProviderPreflight(settings, TestDict("promptEnvelope", largeEnvelope.Diagnostics),
                     largeBody, PortraitsService.NanoGptChatCompletionsUrl, model, catalog);
                 add("capacity_large_protected_floor_survives_" + route, !ReadBool(large.Diagnostics, "targetMet", true)
-                    && ReadInt(large.Diagnostics, "targetInputTokens", 0) <= WriterWindow && !ReadBool(largeFinal, "fits", true)
+                    && ReadInt(large.Diagnostics, "targetInputTokens", 0) <= WriterInputGoal && ReadBool(largeFinal, "fits", false) && ReadBool(largeFinal, "writerGoalExceeded", false)
                     && large.LiveTurn.Contains(largeRequired) && large.LiveTurn.Contains(exchange)
                     && large.LiveTurn.Contains(foundation) && large.LiveTurn.Contains(latestInput)
-                    && !ConversationProviderPreflightAllowsDispatch(largeFinal), largeFinal);
+                    && ConversationProviderPreflightAllowsDispatch(largeFinal), largeFinal);
             }
             var unavailableEnvelope = CreatePromptEnvelope("dialogue", "capacity_failure", "rules", "character", new string('u', 160000));
             string unavailableOriginal = Json.Serialize(unavailableEnvelope.Messages);
             var unknown = ResolveConversationCapacity(TestDict("llmProvider", "openai_compatible"), TestDict("max_tokens", 8000),
                 "https://unknown.invalid/chat", model, catalog);
-            FinalizeContinuityPromptBudget(unavailableEnvelope, TestDict(), unknown);
+            FinalizeContinuityPromptBudget(unavailableEnvelope, TestDict(), WriterCapacity(unknown));
             var unavailableFinal = BuildContinuityProviderPreflight(TestDict("llmProvider", "openai_compatible"),
                 TestDict("promptEnvelope", unavailableEnvelope.Diagnostics), TestDict("messages", unavailableEnvelope.Messages, "max_tokens", 8000),
                 "https://unknown.invalid/chat", model, catalog);
-            add("capacity_estimate_retains_envelope_and_blocks_provider_dispatch", !ReadBool(unavailableFinal, "fits", true)
-                && ReadBool(ReadDictionary(unavailableEnvelope.Diagnostics, "continuityPreflight"), "capacityRejectionDeferredToProviderPreflight", false)
+            add("capacity_unverified_oversize_retains_envelope", ReadBool(unavailableFinal, "fits", false)
+                && ReadBool(ReadDictionary(unavailableEnvelope.Diagnostics, "continuityPreflight"), "writerGoalExceeded", false)
                 && unavailableOriginal == Json.Serialize(unavailableEnvelope.Messages)
-                && !ConversationProviderPreflightAllowsDispatch(unavailableFinal), unavailableFinal);
+                && ConversationProviderPreflightAllowsDispatch(unavailableFinal), unavailableFinal);
 
             foreach (string invalid in new[] { "{", "{\"data\":[]}", Json.Serialize(TestDict("data", new[] {
                 TestDict("id", model, "context_length", "1 million", "max_output_tokens", 8000) })),
@@ -243,7 +243,7 @@ namespace ReignServer
                         endpoint, "gpt-capacity-fixture"), "fits", true), null);
                     add("codex_capacity_assembly_matches_provider_" + context,
                         CanonicalJson(ResolveConversationPromptCapacity(TestDict(), "dialogue", settings)) ==
-                        CanonicalJson(WriterCapacity(ResolveConversationCapacity(settings, TestDict("max_tokens", 8192), endpoint, "gpt-capacity-fixture"))), null);
+                        CanonicalJson(WriterCapacity(ResolveConversationCapacity(settings, TestDict("max_tokens", 16000), endpoint, "gpt-capacity-fixture"))), null);
                 }
                 var smallBody = TestDict("messages", new[] { TestDict("role", "user", "content", new string('x', 300000)) }, "max_tokens", 8000);
                 foreach (string metadata in new[] { "{", "null", Catalog(0), Catalog(500000, 101), Catalog(500000, 0),

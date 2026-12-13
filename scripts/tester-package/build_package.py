@@ -17,7 +17,7 @@ CONTENT = ('GUI/', 'ModuleData/', 'EventArt/', 'TavernArt/', 'Videos/',
            'PortraitCache/_shared/')
 SUPPORT = ('reignctl', 'reign_versions.py', 'reignserver.service', 'install-reign-control.sh',
            'prepare-systemd-sessions.sh', 'reign-control.py', 'reign-recover.py',
-           'Start-ReignServer-Wsl.ps1', 'Prepare-LinuxRuntime.py', 'Prepare-MemorySelection.py')
+           'Start-ReignServer-Wsl.ps1', 'Connect-GlobalKeys.ps1', 'Prepare-LinuxRuntime.py', 'Prepare-MemorySelection.py')
 CLIENT_DLLS={'ArenaOverhaul.1.4.6.dll','JpegLibrary.dll','Reign.Core.Contracts.dll','Reign.Core.dll','Reign.dll',
              'System.Buffers.dll','System.Memory.dll','System.Runtime.CompilerServices.Unsafe.dll'}
 # Client assemblies bundled when the build produced them but not required: the optional in-game test harness.
@@ -216,6 +216,8 @@ def assemble(args):
     for name, digest in read(manifest)['files'].items():
         a.copy(publish / name, 'server/' + name, digest)
     a.copy(manifest, 'server/reign-linux-artifact.json', linux['ArtifactManifestSha256'])
+    if 'distro-product.json' not in selected_sources: raise ValueError('Untracked Reign provider manifest')
+    a.copy(server / 'distro-product.json', 'server-support/distro-product.json')
     for name in SUPPORT:
         if 'scripts/'+name not in selected_sources: raise ValueError('Untracked support script')
         a.copy(server / 'scripts' / name, 'server-support/scripts/' + name)

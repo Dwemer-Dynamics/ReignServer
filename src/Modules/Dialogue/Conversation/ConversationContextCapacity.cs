@@ -15,7 +15,7 @@ namespace ReignServer
         private const int CodexConversationRuntimeReserve = 16384;
         // Scope the conversation budget to writers and their follow-up requests.
         // Background indexing, profile construction and image requests have separate contracts.
-        private const int WriterWindow = 64000;
+        private const int WriterInputGoal = 64000;
         private const int WriterMargin = 2048;
         private const string WriterEstimator = "decoded_message_lexical_v1_plus_serialized_metadata_and_framing_estimate";
 
@@ -95,44 +95,42 @@ namespace ReignServer
             return tokens + Math.Max(0, (remaining + 2) / 3);
         }
 
-        private static int CompactOutputReserve(string route, int requested, Dictionary<string, object> settings)
-        {
-            // Only the automatic structured-writer floor can be adapted. Keep explicit
-            // larger allowances, small routes, correspondence and repair budgets intact.
-            if (requested != 16000 || route is not ("dialogue" or "social_event" or "party_chat" or "npc_approach")) return requested;
-            return Math.Min(requested, Math.Max(ReadInt(settings, "maxTokens", 900),
-                route is "social_event" or "party_chat" ? 6144 : 8192));
-        }
-
-        internal static void ReserveConversationReply(Dictionary<string, object> settings,
-            Dictionary<string, object> payload, Dictionary<string, object> body)
-        {
-            string route = ReadString(payload, "requestType", "");
-            int output = PositiveCapacityInteger(body, "max_tokens");
-            int compact = CompactOutputReserve(route, output, settings);
-            var prepared = ReadDictionary(ReadDictionary(payload, "promptEnvelope"), "continuityPreflight");
-            if (prepared == null || compact >= output || ReadDictionary(payload, "extra")?.ContainsKey("max_tokens") == true) return;
-            int provider = ReadInt(prepared, "verifiedContextTokens", 0);
-            int window = provider > 0 ? Math.Min(provider, WriterWindow) : WriterWindow;
-            int ceiling = ReadInt(prepared, "maxOutputTokens", 0);
-            if ((long)WriterRequestEstimate(body) + output + WriterMargin + ReadInt(prepared, "runtimeReserve", 0) < window
-                && (ceiling == 0 || ceiling >= output)) return;
-            body["max_tokens"] = compact;
-        }
-
+        // The allocation target guides selection only. A configured input cap or a
+        // verified shared context bounds dispatch. Zero available in a verified
+        // window is different from no known limit.
         private static Dictionary<string, object> WriterCapacity(Dictionary<string, object> policy)
         {
+            int configured = ReadInt(policy, "configuredInputTokenLimit", 0);
             int provider = ReadInt(policy, "verifiedContextTokens", 0);
-            int window = provider > 0 ? Math.Min(WriterWindow, provider) : WriterWindow;
-            long remaining = (long)window - ReadInt(policy, "outputReserve", 0) - WriterMargin - ReadInt(policy, "runtimeReserve", 0);
-            policy["inputAllowance"] = (int)Math.Max(0, Math.Min(remaining, ReadInt(policy, "inputAllowance", 0)));
+            bool bounded = configured > 0 || provider > 0;
+            int limit = configured;
+            if (provider > 0)
+            {
+                int available = (int)Math.Max(0L, (long)provider - ReadInt(policy, "outputReserve", 0)
+                    - WriterMargin - ReadInt(policy, "runtimeReserve", 0));
+                limit = configured > 0 ? Math.Min(configured, available) : available;
+            }
+            policy["inputAllowance"] = limit;
+            policy["hasHardInputLimit"] = bounded;
             policy["safetyReserve"] = WriterMargin;
-            policy["writerWindow"] = window;
+            policy["writerInputGoal"] = WriterInputGoal;
+            policy["allocationTarget"] = bounded ? Math.Min(limit, WriterInputGoal) : WriterInputGoal;
+            policy["capacityBasis"] = provider > 0 ? "verified_combined_context"
+                : configured > 0 ? "operator_input_limit" : "unknown_provider_window";
             return policy;
         }
+
+        private static bool InputWithinCapacity(Dictionary<string, object> policy, int estimate) =>
+            !ReadBool(policy, "hasHardInputLimit", true) || estimate <= ReadInt(policy, "inputAllowance", ConversationUnverifiedInputLimit);
+
+        private static int SelectedInputStep(Dictionary<string, object> policy, int estimate) =>
+            ReadBool(policy, "hasHardInputLimit", true)
+                ? Math.Min(ReadInt(policy, "inputAllowance", ConversationUnverifiedInputLimit), SelectConversationInputStep(estimate))
+                : SelectConversationInputStep(estimate);
+
         internal static bool ConversationProviderPreflightAllowsDispatch(Dictionary<string, object> preflight) =>
             preflight == null || ReadBool(preflight, "requiredSourceCoverageComplete", false)
-                && (!preflight.ContainsKey("writerWindow") || ReadBool(preflight, "fits", false));
+                && (!preflight.ContainsKey("writerInputGoal") || ReadBool(preflight, "fits", false));
         internal static readonly AsyncLocal<string> CodexCapacityMetadataOverride = new AsyncLocal<string>();
         private static readonly object CodexCapacityMetadataGate = new object();
         private static string CodexCapacityRefreshHome = "";
@@ -279,7 +277,7 @@ namespace ReignServer
                         catch (Exception ex) when (ex is HttpRequestException || ex is System.Threading.Tasks.TaskCanceledException
                             || ex is System.Text.Json.JsonException || ex is ArgumentException || ex is InvalidOperationException)
                         {
-                            // Unknown capacity retains the conservative allowance.
+                            // Unknown capacity stays unverified. Writers still honor explicit limits.
                         }
                     }
                     return certificates.TryGetValue(model ?? "", out var certificate)
@@ -384,7 +382,6 @@ namespace ReignServer
             int output = ReadInt(payload, "continuityOutputReserve", requestType == "social_event"
                 ? DialogueService.StructuredEventResponseMaxTokens(settings) : DialogueService.StructuredDialogueResponseMaxTokens(settings));
             if (requestType == "correspondence") output = ReadInt(payload, "continuityOutputReserve", 2400);
-            if (payload?.ContainsKey("continuityOutputReserve") != true) output = CompactOutputReserve(requestType, output, settings);
             var request = new Dictionary<string, object> { ["maxTokens"] = output, ["requestType"] = requestType };
             var body = LlmProviderService.BuildChatRequestBody(settings, request, new List<Dictionary<string, object>>(), model);
             ConfigurePromptCacheRouting(settings, request, body, endpoint, model, requestType);
