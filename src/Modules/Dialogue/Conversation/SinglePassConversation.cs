@@ -49,16 +49,13 @@ namespace ReignServer
             string mode, bool allowQuiet = false)
             => PrepareSinglePassConversationResponse(result, mode, out _, allowQuiet);
 
-        private static Dictionary<string, object> PrepareSinglePassConversationResponse(Dictionary<string, object> result,
-            string mode, out bool delimitedSpeechOnly, bool allowQuiet)
+        private static Dictionary<string, object> ReadSinglePassAnswer(Dictionary<string, object> result,
+            out bool speechOnly, out bool ollamaSpeech)
         {
-            delimitedSpeechOnly = false;
-            if (!ReadBool(result, "ok", false)) return EnsureConversationDelivery(result, allowQuiet);
-            var response = CloneDictionary(result);
-            string content = ReadString(response, "content", "");
+            string content = ReadString(result, "content", "");
             var parsed = TryParseStrictJsonObject(content);
-            bool speechOnly = false;
-            bool ollamaSpeech = false;
+            speechOnly = false;
+            ollamaSpeech = false;
             if (parsed == null)
             {
                 parsed = LlmProviderService.ReadOllamaSpeechFallback(result, content);
@@ -76,10 +73,31 @@ namespace ReignServer
                     speechOnly = true; // Discard even complete effects before a truncated tail.
                 }
             }
-            bool letter = mode.Contains("correspond", StringComparison.OrdinalIgnoreCase);
-            string visible = new[] { letter ? "body" : "reply", "response", "text", letter ? "letter" : "content" }
+            return parsed;
+        }
+
+        private static string SinglePassVisibleText(Dictionary<string, object> parsed, bool letter) =>
+            new[] { letter ? "body" : "reply", "response", "text", letter ? "letter" : "content" }
                 .Select(key => parsed != null && parsed.TryGetValue(key, out var value) && value is string text ? text : "")
                 .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text)) ?? "";
+
+        internal static bool HasCacheableDialogueReply(Dictionary<string, object> result)
+        {
+            var parsed = ReadSinglePassAnswer(result, out _, out _);
+            string visible = SinglePassVisibleText(parsed, false);
+            return HasRecallableConversationSpeech(visible)
+                && !string.IsNullOrWhiteSpace(ConversationResponseService.SanitizeVisibleReply(visible));
+        }
+
+        private static Dictionary<string, object> PrepareSinglePassConversationResponse(Dictionary<string, object> result,
+            string mode, out bool delimitedSpeechOnly, bool allowQuiet)
+        {
+            delimitedSpeechOnly = false;
+            if (!ReadBool(result, "ok", false)) return EnsureConversationDelivery(result, allowQuiet);
+            var response = CloneDictionary(result);
+            var parsed = ReadSinglePassAnswer(result, out bool speechOnly, out bool ollamaSpeech);
+            bool letter = mode.Contains("correspond", StringComparison.OrdinalIgnoreCase);
+            string visible = SinglePassVisibleText(parsed, letter);
             bool quiet = parsed != null && allowQuiet && IsIntentionalConversationSilence(parsed);
             bool noLetter = letter && parsed != null && !ReadBool(parsed, "shouldReply", true) && string.IsNullOrWhiteSpace(visible);
             if (parsed == null || (!quiet && !noLetter && string.IsNullOrWhiteSpace(visible)))

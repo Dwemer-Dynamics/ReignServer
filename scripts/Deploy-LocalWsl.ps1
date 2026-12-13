@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 function Get-ReignPreservedGlobalKeysDistro($PreviousRecord, [string]$Distro) {
     if ($PreviousRecord -and $PreviousRecord.schema -ceq 'reign-installation-v1' -and $PreviousRecord.serverMode -ceq 'dwemerdistro-wsl' -and
         $PreviousRecord.wslDistro -ceq $Distro -and $PreviousRecord.PSObject.Properties['globalKeysDistro'] -and
-        $PreviousRecord.globalKeysDistro -ceq 'DwemerAI4Skyrim3') { return 'DwemerAI4Skyrim3' }
+        $PreviousRecord.globalKeysDistro -is [string]) { return $PreviousRecord.globalKeysDistro }
     return $null
 }
 if ($SkipClient -and $SkipServer) { throw 'Select at least one component.' }
@@ -318,7 +318,7 @@ function Restore-ReignInstallationRecord([string]$Path, $Published) {
         $kept = if ($Published.Backup) { " and $($Published.Backup)" } else { '' }
         throw "the record changed during deployment; it$kept were preserved"
     }
-    if ($Published.Backup) { [IO.File]::Replace($Published.Backup, $Path, $null); return }
+    if ($Published.Backup) { [IO.File]::Replace($Published.Backup, $Path, [NullString]::Value); return }
     Remove-Item -LiteralPath $Path -Force
 }
 
@@ -617,6 +617,11 @@ try {
         Write-Output "Reign $($release.version) client deployed to $module."
     }
     if (-not $SkipServer) {
+        # Only after verified activation. A server-only upgrade also retains the original opt-in.
+        if ((Get-ReignPreservedGlobalKeysDistro $previousRecord $Distro) -ceq 'DwemerAI4Skyrim3') {
+            try { & (Join-Path $PSScriptRoot 'Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $recordPath }
+            catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper and retry on startup.' }
+        }
         if ($LeaveStopped) {
             Write-Output "ReignServer $($release.version) artifacts verified inside $Distro as runtime $($script:transaction.Server.version); service left stopped. Live health and lifecycle acceptance deferred."
         } else {

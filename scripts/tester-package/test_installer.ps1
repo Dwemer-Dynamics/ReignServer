@@ -19,6 +19,7 @@ $package=Join-Path $root 'package';New-Item -ItemType Directory -Path $package |
 $names=@('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
     'Reign/bin/Win64_Shipping_Client/Reign.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
     'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
+    'server-support/scripts/Connect-GlobalKeys.ps1','server-support/distro-product.json',
     'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')
 $entries=@()
 foreach($name in $names){
@@ -29,6 +30,21 @@ foreach($name in $names){
 $manifest=@{schema='reign-tester-package-v1';protocolVersion=1;files=$entries}
 $manifestPath=Join-Path $package 'package-manifest.json';Write-ReignJson $manifestPath $manifest
 Require ((Assert-ReignPackage $package).files.Count -eq $names.Count) 'intact full fixture'
+$chosen=[pscustomobject]@{schema='reign-installation-v1';serverMode='dwemerdistro-wsl';wslDistro='ReignServer';testerOwnerId='fixture';globalKeysDistro='DwemerAI4Skyrim3'}
+$updated=@{wslDistro='ReignServer';testerOwnerId='fixture'}
+Copy-ReignTesterStoreSelection $chosen $updated
+Require ($updated.globalKeysDistro -ceq 'DwemerAI4Skyrim3') 'owned tester upgrade preserves connection'
+$foreign=@{wslDistro='ReignServer';testerOwnerId='other'}
+Copy-ReignTesterStoreSelection $chosen $foreign
+Require (!$foreign.ContainsKey('globalKeysDistro')) 'tester upgrade cannot adopt another owner'
+$fresh=@{wslDistro='ReignServer';testerOwnerId='fixture'}
+Copy-ReignTesterStoreSelection $null $fresh
+Require (!$fresh.ContainsKey('globalKeysDistro')) 'fresh tester has no implicit grant'
+foreach($member in @('server-support/scripts/Connect-GlobalKeys.ps1','server-support/distro-product.json')){
+    $target=Join-Path $root ('launcher\'+$member.Substring('server-support/'.Length))
+    Copy-ReignVerifiedFile $package $member $target $manifest
+    Require ((Get-ReignSha $target) -ceq (Get-ReignSha (Join-Path $package $member))) 'verified enrollment payload'
+}
 $before=Get-ReignSha $manifestPath;Assert-ReignPackage $package | Out-Null
 Require ((Get-ReignSha $manifestPath) -eq $before) 'integrity read nonmutation'
 $path=Join-Path $package 'INSTALL.html';$original=[IO.File]::ReadAllBytes($path)

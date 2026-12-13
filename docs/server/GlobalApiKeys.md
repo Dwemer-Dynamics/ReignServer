@@ -62,12 +62,26 @@ including a request's `apiUrl` override, must have the key's origin. Codex subsc
 `/etc/reignserver/global-keys.json` (root:dwemer 0640, outside `data/`), commits it, and starts the
 `ddistro_keys_api` socket. The providers Reign may use are declared in `distro-product.json` at the repository root. A failure keeps any previous connection and only warns. Use Repair to retry enrollment. DwemerDistro's startup restarts the socket whenever a consumer is enrolled.
 
-**Dedicated `ReignServer` distro (alternative).** Run `scripts/Connect-GlobalKeys.ps1` once from Windows. It stages
-the token in `DwemerAI4Skyrim3` (`register`), pipes it into `reignctl global-keys-enroll` (root:reign 0640), then
-commits it and starts the socket. If storing fails the stage is discarded and the previous enrollment keeps working.
-A crashed run's stage can be dropped after 10 minutes with
-`wsl -d DwemerAI4Skyrim3 -u root --exec /usr/local/bin/ddistro_keys_api discard reign --abandoned`.
-`Start-ReignServer-Wsl.ps1` keeps the store distro alive with a flock-guarded `ddistro_keys_api hold` session.
+**Dedicated `ReignServer` distro (alternative).** For first-time setup run `scripts/Connect-GlobalKeys.ps1`
+from Windows after installing both distros. This selects `DwemerAI4Skyrim3` for the launcher. The launcher
+keeps its socket available with `ddistro_keys_api hold`. A successful dedicated server deployment, tester
+upgrade or launcher startup runs `-RefreshExisting` only for the same opted-in installation. Missing
+enrollments and opt-outs remain disconnected. Other stores, consumers, custom endpoints and key bindings
+are left alone. An unavailable store produces a warning. Start or update DwemerDistro and relaunch Reign.
+
+The only requested providers come from the installed `distro-product.json`. The controller compares the
+authenticated broker list with that manifest. Current access requires no write. For older installations
+without a grant receipt, Reign recognizes only the standard eight providers or the same set with Ploofy.
+New enrollments record the approved provider IDs alongside the root-owned credential. Automatic changes
+require an exact match with that previous set and an additive manifest change. A restricted or unfamiliar
+list needs manual review. A catalog missing an approved provider blocks the upgrade before registration.
+
+DwemerDistro stages a token alongside the existing one. During an upgrade `reignctl global-keys-enroll`
+rechecks the old grant and verifies the staged grant before writing the local file (root:reign 0640).
+Only a confirmed pre-write failure permits automatic discard of this run's stage. If committing fails,
+follow the reported stage-specific commit instruction. If the write outcome is uncertain, preserve both
+grants until an administrator verifies which enrollment was stored. Never discard a possibly active stage
+based on its age. The launcher record is replaced atomically only when an explicit connection changes it.
 
 Before sending the token Reign checks that the config file and `/etc/reignserver` are root-owned and not writable by
 others, that `/mnt/wsl/dwemerdistro-keys` and its socket are root-owned with no replaceable ancestor, and that the

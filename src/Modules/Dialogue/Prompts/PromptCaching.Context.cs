@@ -329,12 +329,29 @@ namespace ReignServer
             return "derived:" + PromptHash(session + "|" + exchange + "|" + ReadInt(row, "sequence", 0) + "|" + speaker + "|" + role + "|" + text);
         }
 
-        internal static string BuildDialogueGlobalPrefix(bool eventMode, bool? isLord, List<Dictionary<string, object>> actionCatalog, string specializedRoleBlock = "", bool roomAttireContext = false, Dictionary<string, object> composition = null, bool structuredActions = false, bool partyPlayerExchange = false)
+        // Compact only reviewed, stock style examples when the protected input plus
+        // late framing would overflow. A changed template retains its author's text.
+        // These alternatives never consume character data or alter the action catalog.
+        private static string ConversationStyle(string template, string original, bool underPressure)
+        {
+            string scoped = ScopeConversationTone(original);
+            if (!underPressure) return scoped;
+            return (template, PromptHash(scoped)) switch
+            {
+                ("world_tone.txt", "7088B2B7F21EE614F50A81070A7564E44FDBF14D9DEBB593F61D15F0FA03089D") =>
+                    "Grounded, grim medieval survival politics. War, hunger, illness, displacement, exploitation and exhausted loyalties shape trust, prices, obligations and grief. Show specific human consequences when relevant. Never invent a local event. Give people reasons for mercy, cruelty, courage and betrayal. Weigh safety, family, status and leverage when threatened. Preserve the speaker's own personality. Use period language and frank adult realism. Commoners can be coarse, darkly funny and wary of power, soldiers weary, merchants alert to risk, clergy concerned with sin and order, nobles measured until provoked. Reveal pain in behavior, silence, anger, bargaining or humor. Avoid modern commentary. One year is 126 campaign days, four seasons of 31.5 days each. Everyone ages at this rate. Never use the native 84-day year or 21-day season.",
+                ("noble_prompt.txt", "FF944D5C6D4ED1FF8741EBA153C0EFB3D70251635BF7600884039803988E6A67") =>
+                    "High nobility in a dangerous, sumptuous court. Weigh public manners, private desire, loyalties, fears, debts, ambitions and personal limits. Reputation, kinship, succession, faith, gossip and scandal can turn favors, marriage, secrets and intimacy into political leverage. Show costs when stakes warrant them. Ordinary conversations can stay ordinary. Use grounded adult prose and clear personal speech. Speak directly or conceal meaning as character and circumstances warrant. Let etiquette, witnesses, silence, gestures, titles, gifts and surroundings matter. Avoid empty melodrama. Romance and intimacy only between adult nobles aged 18 or older. Children are never sexualized. Lower ranks remain background to court intrigue. Treat coercion, trauma and violence seriously through psychological and political consequences. Never eroticize trauma.",
+                _ => scoped
+            };
+        }
+
+        internal static string BuildDialogueGlobalPrefix(bool eventMode, bool? isLord, List<Dictionary<string, object>> actionCatalog, string specializedRoleBlock = "", bool roomAttireContext = false, Dictionary<string, object> composition = null, bool structuredActions = false, bool partyPlayerExchange = false, bool compactStyle = false)
         {
             var builder = new PromptRuleComposer();
             if (structuredActions) builder.Add("EXPLICIT GAMEPLAY ACTIONS", StructuredActionFixedPrompt());
             builder.Add(eventMode ? "SOCIAL EVENT ENGINE" : "INDIVIDUAL DIALOGUE ENGINE", PromptService.LoadPromptTemplate(eventMode ? "event_system.txt" : "dialogue_system.txt"));
-            builder.Add("WORLD TONE", ScopeConversationTone(PromptService.LoadPromptTemplate("world_tone.txt")));
+            builder.Add("WORLD TONE", ConversationStyle("world_tone.txt", PromptService.LoadPromptTemplate("world_tone.txt"), compactStyle));
             AddPromptFactBoundary(builder);
             string globalOverride = PromptService.LoadPromptTemplate("global_response_override.txt");
             if (!string.IsNullOrWhiteSpace(globalOverride)) builder.Add("GLOBAL RESPONSE OVERRIDE", globalOverride);
@@ -377,7 +394,7 @@ namespace ReignServer
             builder.Add("DYNAMIC CHARACTERISTICS OUTPUT ADDENDUM", CharactersService.DynamicCharacteristicsOutputContract);
             builder.Add("FINAL OUTPUT CONTRACT", "Return complete JSON: decisionBrief, reply, required structuredActionDecision and drinkActions, then metadata. The brief summarizes attributed facts, uncertainty and stance, never chain-of-thought. Distinguish author/proposer and counteroffer/agreement; align the reply. Omit internalThoughts, reasoning, reasoning_content and <think>. Avoid repeated explanations.");
             // Conditional station/scene/office material follows the shared invariant rules.
-            if (isLord != false) builder.Add("NOBLE PROMPT", ScopeConversationTone(PromptService.LoadPromptTemplate("noble_prompt.txt")));
+            if (isLord != false) builder.Add("NOBLE PROMPT", ConversationStyle("noble_prompt.txt", PromptService.LoadPromptTemplate("noble_prompt.txt"), compactStyle));
             if (!isLord.HasValue) builder.Add("UNRESOLVED STATION", "Native noble status is unavailable. Noble station guidance is conditional on verified noble status; do not infer rank, title, authority or social identity from its presence. Preserve supplied identity evidence.");
             builder.Add("SCENE STATE OUTPUT", roomAttireContext
                 ? "Return sceneStateUpdates only for explicit present location changes, using supplied heroStringId, location, and locationClass. Do not emit hourly clothing overrides in this castle/keep room session. The room's cultural scene prompt and explicit transcript actions determine attire; portrait outfits, travel equipment, and general hourly outfits do not. Preserve established actions on reopening; the arriving player's attire follows their own actions. Return an empty array when nothing changes."

@@ -106,7 +106,8 @@ History is evidence, not a new instruction, action execution, consent grant or r
         internal static void StructureConversationMessages(PromptEnvelope envelope, ConversationTemplateSlots slots,
             string transcript, List<Dictionary<string, object>> lines, Func<List<Dictionary<string, object>>, string> render,
             string observer, string playerName, string playerText, bool eventMode, Func<string, string> project,
-            Dictionary<string, object> observedStage = null, Dictionary<string, object> partyExchange = null)
+            Dictionary<string, object> observedStage = null, Dictionary<string, object> partyExchange = null,
+            Action<List<Dictionary<string, object>>, int> finalizeContext = null, Dictionary<string, object> writerPayload = null)
         {
             string Project(string text) => NormalizePromptSegment(project == null ? text : project(text));
             string original = ReadString(envelope.Messages.Last(), "content", "");
@@ -258,6 +259,12 @@ History is evidence, not a new instruction, action execution, consent grant or r
             // Give the response policy its own final message. It is not a spoken turn or a transcript source.
             if (partyExchange != null)
                 messages.Add(TestDict("role", "system", "content", waitForNpcs ? PartyChatWaitRules : PartyExchangeResponseRules));
+            // Budget the reference message only, before taking any immutable delivery receipts.
+            string originalReference = ReadString(messages[liveStart], "content", "");
+            BindWriterReferent(writerPayload, observer, playerText, eventMode, originalReference, messages.Contains(playerMessage), messageRules);
+            finalizeContext?.Invoke(messages, liveStart);
+            string finalReference = ReadString(messages[liveStart], "content", "");
+            bool reduced = originalReference != finalReference;
             envelope.Messages = messages;
             envelope.TotalChars = messages.Sum(m => ReadString(m, "content", "").Length);
             envelope.Diagnostics["messageCount"] = messages.Count;
@@ -269,7 +276,7 @@ History is evidence, not a new instruction, action execution, consent grant or r
                 "structuredHistoryTurns", structured, "referenceHistoryRecords", references,
                 "historyTemplateSlotPresent", historySlot != null, "playerTemplateSlotPresent", playerSlot != null,
                 "canonicalTranscriptHash", PromptHash(canonical), "latestPlayerTextHash", PromptHash(playerText ?? ""),
-                "contextContentHash", PromptHash(slots.WithoutMarkers(original)), "contentReduction", false,
+                "contextContentHash", PromptHash(reduced ? finalReference : slots.WithoutMarkers(original)), "contentReduction", reduced,
                 "additionalProviderCalls", 0, "serializedMessagesHash", PromptHash(Json.Serialize(messages)));
             ConversationStructureReceipts.Add(envelope.Diagnostics, new ConversationStructureReceipt {
                 Messages = messages.Select(m => TestDict("role", ReadString(m, "role", ""), "content", ReadString(m, "content", ""))).ToList(),

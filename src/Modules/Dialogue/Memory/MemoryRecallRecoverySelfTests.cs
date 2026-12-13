@@ -177,9 +177,10 @@ namespace ReignServer
 
             string proofBody = ReadString(proofWire, "requestJson", "");
             string proofMessages = string.Join("\n", ReadDictionaryList(TryParseJsonObject(proofBody), "messages").Select(m => ReadString(m, "content", "")));
-            Check("repair_wire_keeps_all_complete_bound_originals", ReadString(proofWire, "status", "") == "blocked"
-                && ReadString(proofWire, "errorCode", "") == "prompt_context_budget_exceeded"
-                && !ReadBool(proofPreflight, "fits", true) && ReadBool(proofPreflight, "requiredSourceCoverageComplete", false)
+            Check("repair_wire_keeps_all_complete_bound_originals", ReadString(proofWire, "status", "") == "captured"
+                && ReadInt(proofWire, "providerCalls", -1) == 0 && ReadInt(proofPreflight, "outputReserve", 0) == 8000
+                && ReadInt(proofPreflight, "inputTokenEstimate", int.MaxValue) <= WriterInputGoal
+                && ReadBool(proofPreflight, "fits", false) && ReadBool(proofPreflight, "requiredSourceCoverageComplete", false)
                 && ReadStringList(ReadDictionary(proofPreflight, "requiredSources"), "requiredSourceIds").Count == 73
                 && completeProofRecords.All(r => proofMessages.Contains(NormalizePromptSegment(r), StringComparison.Ordinal)));
             Check("repair_wire_preserves_paired_and_buried_source_answers", new[] { pairedContext, buriedContext }.All(r =>
@@ -199,6 +200,7 @@ namespace ReignServer
             ReadDictionary(ReadDictionary(smallProofSettings, "verifiedConversationContextWindows"), proofRoute)["contextTokens"] = 16000;
             var smallProofWire = ProofWire(proofRequest, smallProofSettings);
             Check("repair_capacity_blocks_without_removing_complete_sources", ReadString(smallProofWire, "status", "") == "blocked"
+                && ReadString(smallProofWire, "errorCode", "") == "prompt_context_budget_exceeded"
                 && ReadString(smallProofWire, "requestJson", "") == proofBody && ReadInt(smallProofWire, "providerCalls", -1) == 0
                 && !ReadBool(ReadDictionary(smallProofWire, "providerPreflight"), "fits", true)
                 && !ReadBool(ReadDictionary(smallProofWire, "providerPreflight"), "dispatchAllowed", true)
