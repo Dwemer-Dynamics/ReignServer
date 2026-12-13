@@ -21,7 +21,8 @@ namespace ReignServer
 {
     internal static partial class DialogueService
     {
-        internal static Dictionary<string, object> BuildNpcMemoryPacket(string campaignId, string npcId, string playerId, string locationId, string topic, int tokenBudget, Dictionary<string, object> npcContext = null, Dictionary<string, object> settingsOverride = null)
+        internal static Dictionary<string, object> BuildNpcMemoryPacket(string campaignId, string npcId, string playerId, string locationId, string topic, int tokenBudget, Dictionary<string, object> npcContext = null, Dictionary<string, object> settingsOverride = null,
+            ReferentReview referentReview = ReferentReview.None)
         {
             OperationsService.ReignTraceScope retrievalTrace = OperationsService.BeginReignSpan("memory.retrieve", new Dictionary<string, object>
             { ["campaignId"] = campaignId, ["npcId"] = npcId, ["playerId"] = playerId, ["tokenBudget"] = tokenBudget });
@@ -59,7 +60,8 @@ namespace ReignServer
             topic = precisionQuery;
             if (precisionMode == "precision")
             {
-                var precise = DialogueService.BuildPrecisionMemoryPacket(campaignId, npcId, playerId, locationId, precisionQuery, routeContext, settings, false);
+                var precise = DialogueService.BuildPrecisionMemoryPacket(campaignId, npcId, playerId, locationId, precisionQuery, routeContext, settings, false,
+                    referentReview: referentReview);
                 retrievalTrace.Dispose();
                 return precise;
             }

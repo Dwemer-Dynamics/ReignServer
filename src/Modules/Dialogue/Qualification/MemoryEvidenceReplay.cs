@@ -231,7 +231,6 @@ namespace ReignServer
             var body = LlmProviderService.BuildChatRequestBody(settings, payload, messages, model);
             ConfigurePromptCacheRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
             wire["reasoningRouting"] = ConfigureReasoningRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
-            ReserveConversationReply(settings, payload, body);
             string json = Json.Serialize(body);
             wire["requestJson"] = json;
             wire["requestSha256"] = PromptHash(json);

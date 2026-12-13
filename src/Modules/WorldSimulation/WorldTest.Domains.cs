@@ -13,7 +13,8 @@ namespace ReignServer
     internal static partial class WorldSimulationService
     {
         private static Dictionary<string, object> BuildWorldTestRelationships(
-            ReignDbConnection connection, string campaignId, string timelineId, double latestDay, string mainHeroId)
+            ReignDbConnection connection, string campaignId, string timelineId, double latestDay, string mainHeroId,
+            WorldTestActionDay actionDay)
         {
             RelationshipsService.EnsureNotableMbtiSchema(connection);
             RelationshipsService.EnsureRelationshipFlingSchemaCore(connection);
@@ -347,7 +348,12 @@ namespace ReignServer
             int persistedTargetFailures = ReadInt(WorldSimulationStore.CountRelationshipNativeTargets3(connection, playerParameter).FirstOrDefault(), "count", 0);
             int latestClientFailures = ReadInt(latestNativeBatch, "client_failed", 0);
             int nativeFailures = Math.Max(persistedTargetFailures, latestClientFailures);
-            int directorFailures = ReadInt(WorldSimulationStore.CountRelationshipDirectorActions(connection, playerParameter).FirstOrDefault(), "count", 0);
+            // Director receipts are events. Failed native projections above are outstanding work.
+            int directorFailures = actionDay.Actions.Count(x =>
+                ReadString(x, "source", "") == "relationship_director" && ReadString(x, "type", "") != "native_relation"
+                && ReadString(x, "status", "") == "failed" && actionDay.Failed(x)
+                && (string.IsNullOrEmpty(mainHeroId) || (ReadString(ReadDictionary(x, "record"), "actorId", "") != mainHeroId
+                    && ReadString(ReadDictionary(x, "record"), "targetId", "") != mainHeroId)));
             int failed = nativeFailures + directorFailures;
             Dictionary<string, object> openingSeed = WorldSimulationStore.SelectRelationshipOpeningSeedRuns(connection, pairParameters).FirstOrDefault()
                 ?? new Dictionary<string, object>();
@@ -499,17 +505,19 @@ namespace ReignServer
         private static Dictionary<string, object> BuildWorldTestDiplomacy(
             ReignDbConnection connection, string campaignId, string timelineId,
             double latestDay, double elapsedObservedDays,
-            Dictionary<string, object> nativePayload)
+            Dictionary<string, object> nativePayload, WorldTestActionDay actionDay = null)
         {
             List<Dictionary<string, object>> events = ReadWorldTestDiplomacyEvents(campaignId);
             Dictionary<string, object> state = DiplomacyService.ReadDirectorState(campaignId);
-            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId, timelineId);
+            actionDay ??= ReadWorldTestActionDay(connection, campaignId, timelineId, (int)Math.Floor(latestDay),
+                ReadWorldTestActions(campaignId, timelineId));
+            var actions = actionDay.Actions;
             List<Dictionary<string, object>> diplomaticActions = actions.Where(x =>
             {
                 Dictionary<string, object> record = ReadDictionary(x, "record") ?? x;
                 return ReadString(record, "source", "").Equals("world_diplomacy_director", StringComparison.OrdinalIgnoreCase);
             }).ToList();
-            int failed = diplomaticActions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")));
+            int failed = diplomaticActions.Count(actionDay.Failed);
             int pending = diplomaticActions.Count(x => IsPendingStatus(ReadString(x, "status", "")));
             var stalledHearings = diplomaticActions.Where(x => TreatyHearingRecovery.IsAwaitingGovernment(x)
                 && WorldTestActionOverdue(x, latestDay, nativePayload)).ToList();
@@ -556,6 +564,7 @@ namespace ReignServer
                 ["name"] = "NPC Diplomacy", ["status"] = status, ["latestSuccessfulDay"] = lastEvaluation,
                 ["eventCount"] = events.Count, ["accepted"] = events.Count(x => ReadBool(x, "accepted", false)),
                 ["refused"] = events.Count(x => !ReadBool(x, "accepted", false)), ["pendingActions"] = pending, ["failedActions"] = failed,
+                ["failureDay"] = actionDay.Day,
                 ["undeliveredAnnouncements"] = events.Count(x =>
                     ReadBool(x, "announcementReady", false)
                     && !ReadBool(x, "delivered", false)

@@ -27,7 +27,6 @@ namespace ReignServer
             internal string Observer = "", Peer = "", Timeline = "main", Generation = "", Query = "", Session = "";
             internal double WorldDay;
             internal bool ExactWording;
-            internal readonly List<string> Entities = new List<string>();
             internal readonly List<string> ExplicitEntities = new List<string>();
             internal readonly List<string> Terms = new List<string>();
             internal readonly List<string> Needs = new List<string>();
@@ -648,7 +647,6 @@ namespace ReignServer
                 Timeline = ContinuityTimeline(context), Query = query ?? "", Session = GroupConversationSessionId(context),
                 WorldDay = ReadDouble(context, "worldDay", double.MaxValue),
                 ExactWording = Regex.IsMatch(query ?? "", @"\b(exact|quote|wording|said|remember|agreed|promised|how much|when|where)\b", RegexOptions.IgnoreCase) };
-            plan.Entities.AddRange(new[] { observer, peer }.Where(s => !string.IsNullOrWhiteSpace(s)));
             foreach (var pair in (ReadDictionary(context, "memoryPromptSourceHashes") ?? new Dictionary<string, object>()).Take(100))
                 if (pair.Value is string hash && hash.Length > 0) plan.SuppliedSources[pair.Key] = hash;
             if (context != null && context.ContainsKey("memoryAsOfWorldDay"))
@@ -657,7 +655,7 @@ namespace ReignServer
             {
                 string name = ReadString(profile, "name", ""), id = CampaignFileService.CharacterIdFrom(profile);
                 if (name.Length > 0 && id.Length > 0 && Regex.IsMatch(plan.Query, @"(?<![\p{L}\p{Nd}_])" + Regex.Escape(name) + @"(?![\p{L}\p{Nd}_])", RegexOptions.IgnoreCase))
-                { plan.Entities.Add(id); plan.ExplicitEntities.Add(id); }
+                    plan.ExplicitEntities.Add(id);
             }
             plan.Terms.AddRange(DialogueService.MemoryQueryTerms(plan.Query).Where(t => !ExactRecallStopWords.Contains(t, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
             // The current answer may be short ("yes", "you named it"). Include
@@ -667,7 +665,7 @@ namespace ReignServer
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(12));
             if (Regex.IsMatch(plan.Query, @"\b(agree|agreed|promise|promised|owe|owed|pay|payment|amount|terms|how much)\b", RegexOptions.IgnoreCase)) plan.Needs.Add("commitment");
             if (Regex.IsMatch(plan.Query, @"\b(when|yesterday|tomorrow|before|after|day)\b", RegexOptions.IgnoreCase)) plan.Needs.Add("chronology");
-            if (Regex.IsMatch(plan.Query, @"\b(who|he|she|they|them|his|her)\b", RegexOptions.IgnoreCase)) plan.Needs.Add("referent");
+            if (Regex.IsMatch(plan.Query, ReferentPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) plan.Needs.Add("referent");
             return plan;
         }
 
@@ -712,7 +710,8 @@ namespace ReignServer
 
         internal static Dictionary<string, object> BuildPrecisionMemoryPacket(string campaign, string npc, string peer,
             string location, string query, Dictionary<string, object> context, Dictionary<string, object> settings, bool shadow,
-            PublishedPartyReplayView publishedParty = null, ReviewedDurableReplayRead durableRead = null)
+            PublishedPartyReplayView publishedParty = null, ReviewedDurableReplayRead durableRead = null,
+            ReferentReview referentReview = ReferentReview.None)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
             context ??= new Dictionary<string, object>();
@@ -836,7 +835,10 @@ namespace ReignServer
             // A single bounded second pass follows the strongest eligible source
             // to the last exchange in that episode; it cannot search another
             // character's private history or recursively grow the context.
-            if (unresolved.Count > 0 && durableRead == null)
+            bool deferReferent = referentReview != ReferentReview.None && unresolved.Contains("referent");
+            bool sceneOnly = deferReferent && unresolved.Count == 1
+                && referentReview is ReferentReview.GroupGesture or ReferentReview.PairGesture;
+            if (unresolved.Count > 0 && durableRead == null && !sceneOnly)
             {
                 var anchor = candidates.Where(e => e.Session.Length > 0).OrderByDescending(e => e.Score).FirstOrDefault();
                 if (anchor != null)
@@ -874,7 +876,11 @@ namespace ReignServer
             string nativeHistoryRules = packet.Selected.Any(e => e.Kind == "native_confirmed" && nativeEventIds.Contains(e.SourceId))
                 ? KnownWorldHistoryRules + "\n\n" : "";
             string text = ProtectMemoryRecallSourcePolicy(npc) + "\n\n" + header + "\n\n" + nativeHistoryRules + packet.Text;
-            if (packet.Unresolved.Count > 0) text += "\nUnresolved evidence needs: " + string.Join(", ", packet.Unresolved) + ". Acknowledge uncertainty naturally; do not invent precision.";
+            // This review is supplied by the structured prompt builder, never deserialized from a request.
+            // Keep the raw need pending until the current player turn and role map have actually been assembled.
+            if (deferReferent) audit["referentReview"] = referentReview.ToString();
+            var notices = packet.Unresolved.Where(n => !deferReferent || n != "referent").ToList();
+            if (notices.Count > 0) text += "\nUnresolved evidence needs: " + string.Join(", ", notices) + ". Acknowledge uncertainty naturally; do not invent precision.";
             audit["dynamicMemoryTokenEstimate"] = EstimateContinuityTokens(text);
             audit["retrievalMs"] = timer.ElapsedMilliseconds;
             return new Dictionary<string, object> { ["memoryPacket"] = text, ["precisionEvidence"] = audit,

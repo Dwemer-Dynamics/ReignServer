@@ -379,8 +379,8 @@ namespace ReignServer
                         PortraitsService.NanoGptChatCompletionsUrl, budgetModel, budgetCatalog);
                     Check("chain_budget_preserves_thirty_whole_records_" + route, exactRecent.All(selection.LiveTurn.Contains)
                         && !selection.LiveTurn.Contains(new string('g', 40)) && ReadBool(final, "fits", false)
-                        && ReadInt(final, "inputTokenEstimate", int.MaxValue) <= WriterWindow - 16000 - WriterMargin, final);
-                    int headroom = Math.Max(0, WriterWindow - 16000 - WriterMargin - ReadInt(final, "inputTokenEstimate", 0));
+                        && ReadInt(final, "inputTokenEstimate", int.MaxValue) <= WriterInputGoal, final);
+                    int headroom = Math.Max(0, ReadInt(final, "inputAllowance", 0) - ReadInt(final, "inputTokenEstimate", 0));
                     body["tools"] = new[] { TestDict("type", "function", "function", TestDict("name", "chain_fixture",
                         "description", new string('界', headroom + 128), "parameters", TestDict("type", "object", "properties", TestDict()))) };
                     var late = BuildContinuityProviderPreflight(budgetSettings, TestDict("promptEnvelope", envelope.Diagnostics), body,

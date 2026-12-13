@@ -12,6 +12,8 @@ namespace ReignServer
             var rows = new List<Dictionary<string, object>>();
             void Check(string id, bool ok) => rows.Add(TestDict("caseId", "single_pass_" + id, "passed", ok, "summary", id));
             const string speech = "I'll put it to each of them. If the caravan stands, would you go?";
+            LlmProviderService.CheckDialogueRetryCache(Check, content =>
+                PrepareSinglePassConversationResponse(TestDict("ok", true, "content", content), "dialogue"));
             int configuredLimit = SettingsService.CheckNpcReplyLimitSettings(Check);
             foreach (string mode in new[] { "dialogue", "party_chat", "social_event", "castle_chat", "court_life", "family_chambers", "royal_council" })
             {
@@ -197,6 +199,85 @@ namespace ReignServer
                 && Reason(Bind(partyWinner, partySpeaker with { CorrelationId = "other" })) == "transport_scope_mismatch"
                 && Reason(Bind(partyWinner, partySpeaker with { CampaignId = "other" })) == "transport_scope_mismatch"
                 && Reason(Bind(partyWinner, origin)) == "transport_scope_mismatch");
+        }
+    }
+
+    internal static partial class LlmProviderService
+    {
+        // Exercise the real queue, cache, extraction and delivery path with only the HTTP send replaced.
+        internal static void CheckDialogueRetryCache(Action<string, bool> check,
+            Func<string, Dictionary<string, object>> prepare)
+        {
+            const string url = "https://dialogue-retry.invalid/v1/chat/completions";
+            string model = "fixture-" + Guid.NewGuid().ToString("N");
+            string providerKey = ActionPipelineService.NormalizeLookup(url) + "|" + ActionPipelineService.NormalizeLookup(model);
+            var keys = new HashSet<string>();
+            int sends = 0;
+            string Wire(string content) => Json.Serialize(TestDict("choices", new[] { TestDict("message", TestDict("content", content)) }));
+            const string good = "{\"reply\":\"We can speak again.\"}";
+            Dictionary<string, object> Attempt(string id, string answer, out bool hit, string purpose = "dialogue", bool late = false)
+            {
+                var diagnostics = TestDict();
+                var wire = ProviderPostJsonCore(url, "{}", TestDict(), diagnostics, id, purpose, model, null, key =>
+                {
+                    sends++;
+                    keys.Add(key);
+                    // Model a second, successful completion between this request's miss and its late empty response.
+                    if (late) lock (ProviderMiddlewareLock)
+                        ProviderResponses["dialogue|" + key] = new ProviderCachedResponse
+                            { Response = Wire(good), ExpiresUtc = DateTime.UtcNow.AddMinutes(10) };
+                    return Wire(answer);
+                });
+                hit = ReadBool(diagnostics, "idempotencyCacheHit", false);
+                string cleaned = DialogueService.SanitizeReasoningContent(ExtractAssistantContent(TryParseStrictJsonObject(wire)));
+                return prepare(cleaned);
+            }
+            try
+            {
+                foreach (var (id, bad) in new[] { ("empty_object", "{}"), ("empty_text", ""), ("whitespace", "  "),
+                    ("reasoning", "<think>private</think>{}"), ("effects_only", "{\"reply\":\" \",\"memoryWrites\":[{}]}"),
+                    ("nested", "{\"private\":{\"reply\":\"hidden\"}}"), ("number", "{\"reply\":5}"), ("unfinished", "{\"reply\":\"unfinished") })
+                {
+                    int before = sends;
+                    var failed = Attempt(id, bad, out bool badHit);
+                    bool rejected = !badHit && sends == before + 1 && !ReadBool(failed, "ok", true)
+                        && ReadString(failed, "content", "unexpected") == ""
+                        && ReadInt(ReadDictionary(failed, "conversationRecovery"), "additionalProviderCalls", -1) == 0;
+                    var fresh = Attempt(id, good, out bool retryHit);
+                    var reused = Attempt(id, "{}", out bool validHit);
+                    check("retry_cache_" + id, rejected && !retryHit && validHit
+                        && sends == before + 2 && ReadBool(fresh, "ok", false) && ReadBool(reused, "ok", false));
+                }
+                foreach (string field in new[] { "reply", "response", "text", "content" })
+                {
+                    int before = sends;
+                    var initial = Attempt(field, Json.Serialize(TestDict(field, "We can speak again.")), out bool hit);
+                    var repeat = Attempt(field, "{}", out bool cached);
+                    check("retry_alias_" + field, !hit && cached && sends == before + 1
+                        && ReadBool(initial, "ok", false) && ReadBool(repeat, "ok", false));
+                }
+                Attempt("truncated", "{\"reply\":\"We can speak again.\",\"drinkActions\":[", out _);
+                var recovered = Attempt("truncated", "{}", out bool recoveredHit);
+                check("retry_cache_truncated_speech_only", recoveredHit && ReadBool(recovered, "ok", false)
+                    && ReadBool(recovered, "conversationEffectsUnavailable", false));
+                check("retry_cache_ollama_speech", CanCacheDialogueResponse(Wire(OllamaSpeechStart + "We can speak again." + OllamaSpeechEnd),
+                    TestDict("llmProvider", OllamaCloudProvider)));
+                Attempt("shared", "{}", out _, "conversation_input_grounding");
+                Attempt("shared", good, out bool otherHit, "conversation_input_grounding");
+                var separate = Attempt("shared", good, out bool leaked);
+                check("retry_cache_other_purpose", otherHit && !leaked && ReadBool(separate, "ok", false));
+                Attempt("late", "{}", out _, late: true);
+                var concurrent = Attempt("late", "{}", out bool preserved);
+                check("retry_cache_late_failure", preserved && ReadBool(concurrent, "ok", false));
+            }
+            finally
+            {
+                lock (ProviderMiddlewareLock)
+                {
+                    ProviderStates.Remove(providerKey);
+                    foreach (string key in keys) { ProviderResponses.Remove(key); ProviderResponses.Remove("dialogue|" + key); }
+                }
+            }
         }
     }
 

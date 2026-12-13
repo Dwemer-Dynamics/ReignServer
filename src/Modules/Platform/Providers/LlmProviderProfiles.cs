@@ -83,7 +83,6 @@ namespace ReignServer
                 int extraBudget = ReadInt(ReadDictionary(payload, "extra"), "max_tokens", budget);
                 if (extraBudget > 0 && extraBudget < budget) body["max_tokens"] = extraBudget;
                 body["messages"] = CharactersService.RequiredPoliticalMessages(payload, messages);
-                DialogueService.ReserveConversationReply(settings, payload, body);
                 return body;
             }
             foreach (string key in new[] { "response_format", "tools", "tool_choice", "stop", "seed" }) ActionPipelineService.CopyOptional(payload, body, key);
@@ -96,7 +95,6 @@ namespace ReignServer
                 body.Remove("response_format");
                 ollamaConversation = AppendOllamaConversationContract(payload, wireMessages);
             }
-            DialogueService.ReserveConversationReply(settings, payload, body);
             return body;
         }
 

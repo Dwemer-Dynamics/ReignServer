@@ -383,12 +383,17 @@ FROM relationship_native_targets WHERE status='failed'
 AND ($player='' OR (hero_a_id<>$player AND hero_b_id<>$player));", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> CountRelationshipDirectorActions(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static List<Dictionary<string, object>> SelectWorldTestReceiptWindow(
+            ReignDbConnection connection, Dictionary<string, object> parameters)
         {
-            return ReignDatabase.QuerySql(connection, @"SELECT COUNT(*) AS count
-FROM relationship_director_actions
-WHERE action_type<>'native_relation' AND status='failed'
-AND ($player='' OR (actor_id<>$player AND target_id<>$player));", parameters, transaction);
+            // created_ts is stable across heartbeat revisions. updated_ts is not.
+            return ReignDatabase.QuerySql(connection, @"
+SELECT h.created_ts AS opened,
+ (SELECT n.created_ts FROM world_test_native_heartbeats n
+  WHERE n.campaign_id=h.campaign_id AND n.timeline_id=h.timeline_id AND n.day_key>h.day_key
+  ORDER BY n.day_key LIMIT 1) AS closed
+FROM world_test_native_heartbeats h
+WHERE h.campaign_id=$campaign AND h.timeline_id=$timeline AND h.day_key=$day;", parameters);
         }
 
         internal static List<Dictionary<string, object>> SelectRelationshipOpeningSeedRuns(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

@@ -2,14 +2,25 @@
 
 ## Conversation budget and memory selection
 
-The writer budgets the final request at 64,000 estimated tokens, including the reply, a 2,048-token margin
-and any provider runtime reserve. The smaller of the configured limit, verified model capacity and writer
-budget controls. Unverified routes keep the existing 48,000-input fallback. Short requests retain their
-existing reply allowance. When space is tight the automatic structured allowance can fall to 8,192 for
-dialogue or 6,144 for events. Higher explicit settings are respected. Diagnostics record adjustments.
-The final check includes provider metadata and tools. It measures serialized characters and estimates the
-cost of decoded message content and framing. It cannot certify a provider token count. An over-budget or
-incomplete request stops before dispatch and preserves required evidence.
+Writers aim for 64,000 estimated **input** tokens. The configured reply allowance remains separate.
+An explicit operator input limit is binding, even when set above the goal. For verified shared contexts,
+subtract the actual output allowance, a 2,048-token safety reserve and any runtime reserve from the
+verified context and honor the lower applicable limit. A verified output maximum is enforced independently.
+Unknown provider capacity stays unknown. A zero input allowance with `hasHardInputLimit=false` means
+no known hard limit. Diagnostics distinguish the allocation target, actual limits and combined estimate.
+
+If protected evidence plus late framing would overflow, dialogue and event writers use shorter versions
+of the two stock tone guides, preserving the calendar, station, character voice and boundaries. Only
+recognized content hashes qualify. Custom tone and office rules, personal history, action definitions,
+schemas, public witness classification and all evidence remain intact. The writer also groups identical
+observed roster statuses after audience filtering, shortens private gossip classification guidance and
+omits instructions for *updating* an existing question only when the verified ledger is empty. New-question
+rules remain. This happens before evidence hashing. Optional records can be omitted whole.
+After dialogue and event messages are assembled, a local adapter preview guides removal of the
+lowest-ranked whole optional memories whose evidence hashes match. Ambiguous records stay intact.
+The final dispatch check independently measures the actual serialized request with provider metadata
+and tools. Estimates can differ from provider token counts. Going over the goal alone permits dispatch
+without shortening the reply or retrying. Missing protected evidence or an exceeded hard limit stops it.
 
 The recent window is a candidate set. Keep recent original speech, identity, relationship milestones,
 obligations and the current exchange. Rank older complete exchanges against the current question and search
@@ -17,6 +28,20 @@ for later qualifications. Use bounded summaries and relevant public news as seco
 can establish the speaker's report of a story event. Native actions, recipient knowledge and delivery
 require separate evidence. Banter retains its smaller shared-audience budget. Shared group state never
 authorizes a participant to read another participant's private history.
+
+### References in current dialogue
+
+Precision writers retain the lexical `queryNeeds` signal. Only a narrow present-tense gesture inside
+balanced action markers can clear a referent warning. The current scene must establish a single
+compatible interlocutor or a visible group, and the delivered role map and player contribution must
+agree. A name elsewhere in the input cannot settle a pronoun. Uncertain references retain a short
+instruction in the structured message rules. Independent chronology and commitment checks continue.
+This decision establishes no fact, identity, consent, private knowledge or mechanical outcome.
+
+Check `referentDisposition` and `unresolvedNeeds` after assembly. In Party Chat, group diagnostics by
+`referentContributionKey` when present, keeping each observer's decision separate. The key groups one
+contribution across speakers and contains no player text. Precomputed or standalone memory packets
+without a structured writer retain conservative uncertainty. No extra helper or provider call is needed.
 
 The isolated memory precision suite exercises production retrieval, envelope assembly and wire preflight.
 Compare the historySelection diagnostic with the final provider preflight. The former measures memory
