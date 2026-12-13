@@ -40,6 +40,7 @@ namespace ReignServer
                 double latest = Math.Max(day(WorldSimulationStore.SelectWorldTestNativeHeartbeatsSql),
                     LatestKnownWorldDay(connection, campaignId, timelineId));
                 parameters["latest"] = Math.Max(0, latest);
+                var actionDay = ReadWorldTestActionDay(connection, campaignId, timelineId, (int)Math.Floor(latest), actions);
                 const string nativeFilter = " AND ($player='' OR (hero_a_id<>$player AND hero_b_id<>$player))";
                 long pending = count(WorldSimulationStore.CountRelationshipNativeTargetsSql(nativeFilter));
                 pending += RelationshipsService.CountUnrepresentedNativeFlags(connection, player);
@@ -89,7 +90,8 @@ namespace ReignServer
                     },
                     ["pipeline"] = new Dictionary<string, object>
                     {
-                        ["failedActions"] = actions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")))
+                        ["failedActions"] = actions.Count(actionDay.Failed),
+                        ["failureDay"] = actionDay.Day
                     }
                 };
                 result["readinessQueryMs"] = timer.ElapsedMilliseconds;

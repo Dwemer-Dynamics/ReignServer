@@ -263,7 +263,10 @@ activated Reign. The alternative layout is a dedicated `ReignServer` WSL distro 
 
 - `scripts/reignctl` (installed to `/usr/local/bin/reignctl`) owns the lifecycle: `start`, `stop`, `status`,
   `prepare` (pinned dependencies and models), `activate` / `rollback`, `rollback-list`, `repair-permissions`,
-  `configure-web` and `global-keys-enroll`. Public `start`/`stop` delegate to `reignserver.service`
+  `configure-web`, `global-keys-status` and `global-keys-enroll`. The two key operations remain root-only.
+  The first classifies the authenticated provider list without returning key metadata. The second verifies
+  both grants on refresh and replaces the enrollment atomically. See [Global API Keys](server/GlobalApiKeys.md).
+  Public `start`/`stop` delegate to `reignserver.service`
   (`scripts/reignserver.service`), whose ExecStart/ExecStop call back into `reignctl`.
 - `scripts/reign-control.py` is the Apache CGI behind the Control Center's service controls; `scripts/reign_versions.py`
   manages retained runtime versions; `scripts/install-reign-control.sh` installs these with recoverable begin, restore

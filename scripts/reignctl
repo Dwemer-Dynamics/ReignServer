@@ -653,57 +653,135 @@ EOF
             exit "$status"
         fi
         ;;
-    global-keys-enroll)
-        # Bounded stdin from the Windows installer: the DwemerDistro consumer token never appears in argv, env or logs.
-        # Stored outside data/ so support bundles cannot include it; the server re-reads it on every key operation.
-        # The directory and any existing file must already be root-owned and unreplaceable by others; a symlink, wrong
-        # owner or mode is refused, never repaired. On any failure the previous enrollment file is left untouched.
+    global-keys-status|global-keys-enroll)
+        # Status returns one classification only. The existing credential and masked
+        # broker rows stay inside this distro. Enrollment receives bounded stdin.
         python3 -I -c '
-import grp, json, os, re, secrets, stat, sys
-def refuse(message):
-    sys.exit(message)
-raw = sys.stdin.buffer.read(4097)
+import grp, json, os, re, secrets, socket, stat, struct, sys, time
+
+directory = "/etc/reignserver"
+path = directory + "/global-keys.json"
+socket_dir = "/mnt/wsl/dwemerdistro-keys"
+endpoint = socket_dir + "/keys.sock"
+mode, target = sys.argv[1:]
+replacing = False
+
+def require(ok):
+    if not ok:
+        raise ValueError()
+
+def trusted(name, kind, mask=0o022):
+    info = os.lstat(name)
+    require(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & mask)
+    return info
+
+def providers(names):
+    require(isinstance(names, list) and 1 <= len(names) <= 32)
+    require(all(isinstance(n, str) and re.fullmatch(r"[a-z0-9_]{1,32}", n) for n in names))
+    require(len(set(names)) == len(names))
+    return set(names)
+
+def valid(config):
+    return (isinstance(config, dict) and config.get("client") == "reign"
+            and config.get("socket") == endpoint and isinstance(config.get("token"), str)
+            and re.fullmatch(r"[A-Za-z0-9_-]{20,128}", config["token"]))
+
+def granted(config):
+    require(valid(config))
+    for parent in ("/mnt", "/mnt/wsl"):
+        info = trusted(parent, stat.S_ISDIR, 0)
+        require(not info.st_mode & 0o022 or info.st_mode & stat.S_ISVTX)
+    trusted(socket_dir, stat.S_ISDIR)
+    trusted(endpoint, stat.S_ISSOCK, 0)
+    deadline = time.monotonic() + 15
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(5)
+        peer.connect(endpoint)
+        require(struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] == 0)
+        peer.sendall((json.dumps({"op":"status", "token":config["token"], "body":{}}) + "\n").encode())
+        data = bytearray()
+        while not data.endswith(b"\n"):
+            peer.settimeout(deadline - time.monotonic())
+            chunk = peer.recv(8192)
+            require(chunk and len(data) + len(chunk) <= 256 * 1024)
+            data.extend(chunk)
+    response = json.loads(data)
+    require(response.get("ok") is True and response.get("outcome") == "listed")
+    return providers([row["provider"] for row in response["providers"]])
+
+def classify(wanted):
+    if not os.path.lexists(path):
+        return "absent"
+    with open(path, "rb") as handle:
+        raw = handle.read(4097)
+    require(len(raw) <= 4096)
+    saved = json.loads(raw)
+    require(saved.get("schema") == "reign-global-keys-v1")
+    live = granted(saved)
+    if live == wanted:
+        return "current"
+    # Before grant receipts existed, only these two released standard sets
+    # were issued by Reign. Never widen a partial/custom or revoked grant.
+    legacy = {"openrouter", "nano_gpt", "atlascloud", "ollama_cloud", "custom_openai", "openai", "google", "groq"}
+    known = (live == providers(saved["providers"]) if "providers" in saved
+             else live == legacy or live == legacy | {"ploofy"})
+    return "stale" if known and live < wanted else "custom"
+
+def main():
+    global replacing
+    trusted("/etc", stat.S_ISDIR)
+    if not os.path.lexists(directory):
+        if mode == "global-keys-status":
+            return "absent"
+        os.mkdir(directory, 0o755)
+    trusted(directory, stat.S_ISDIR)
+    group = grp.getgrnam("reign").gr_gid
+    if os.path.lexists(path):
+        info = trusted(path, stat.S_ISREG, 0o7137)
+        require(info.st_gid == group and info.st_nlink == 1)
+    if mode == "global-keys-status":
+        return classify(providers(target.split(",")))
+    raw = sys.stdin.buffer.read(4097)
+    require(len(raw) <= 4096)
+    request = json.loads(raw)
+    require(valid(request) and set(request) in ({"client","token","socket","providers"},
+        {"client","token","socket","providers","refreshExisting"}))
+    wanted = providers(request["providers"].split(","))
+    if "refreshExisting" in request:
+        require(request["refreshExisting"] is True and classify(wanted) == "stale")
+        # The staged token works alongside the current one. Confirm every
+        # requested provider before replacing the working connection.
+        require(granted(request) == wanted)
+    temp = path + "." + secrets.token_hex(8) + ".tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            os.fchown(fd, 0, group)
+            os.fchmod(fd, 0o640)
+            json.dump({"schema":"reign-global-keys-v1", "client":"reign", "socket":endpoint,
+                       "token":request["token"], "providers":sorted(wanted)}, handle)
+            handle.flush()
+            os.fsync(fd)
+        replacing = True
+        os.replace(temp, path)
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+    return "stored"
+
 try:
-    request = json.loads(raw) if len(raw) <= 4096 else None
-except ValueError:
-    request = None
-if not isinstance(request, dict) or set(request) != {"client", "token", "socket", "providers"} \
-        or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", str(request["token"])) \
-        or request["client"] != "reign" or request["socket"] != "/mnt/wsl/dwemerdistro-keys/keys.sock":
-    refuse("Invalid global keys enrollment.")
-for parent in ("/etc",):
-    info = os.lstat(parent)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-        refuse("Untrusted /etc; enrollment refused.")
-directory, path = "/etc/reignserver", "/etc/reignserver/global-keys.json"
-if not os.path.lexists(directory):
-    os.mkdir(directory, 0o755)
-info = os.lstat(directory)
-if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-    refuse("/etc/reignserver is not a root-owned directory; enrollment refused.")
-group = grp.getgrnam("reign").gr_gid
-if os.path.lexists(path):
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != group or info.st_mode & 0o7137:
-        refuse("Existing global-keys.json has an unexpected type, owner or mode; enrollment refused.")
-temp = path + "." + secrets.token_hex(8) + ".tmp"
-fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-try:
-    os.fchown(fd, 0, group)
-    os.fchmod(fd, 0o640)
-    with os.fdopen(fd, "w") as handle:
-        json.dump({"schema": "reign-global-keys-v1", "client": request["client"], "socket": request["socket"], "token": request["token"]}, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temp, path)
-    dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    os.fsync(dir_fd)
-    os.close(dir_fd)
-finally:
-    if os.path.lexists(temp):
-        os.unlink(temp)
-print("Global API Keys enrollment saved.")
-'
+    print(main())
+except Exception:
+    if mode == "global-keys-enroll" and not replacing:
+        print("reign-keys-not-written")
+        sys.exit(3)
+    sys.exit("Global API Keys operation could not be confirmed.")
+' "$command" "${2:-}"
         ;;
-    *) echo 'Usage: reignctl prepare|activate <validated-package> [--start|--leave-stopped] [--await-commit] [--manifest-sha256=<sha>]|commit-activation <version-id>|abort-activation <version-id>|rollback-list|rollback <version-id> [options]|repair-permissions|start|stop|status|global-keys-enroll' >&2; exit 64 ;;
+    *) echo 'Usage: reignctl prepare|activate <validated-package> [--start|--leave-stopped] [--await-commit] [--manifest-sha256=<sha>]|commit-activation <version-id>|abort-activation <version-id>|rollback-list|rollback <version-id> [options]|repair-permissions|start|stop|status|global-keys-status <provider-list>|global-keys-enroll' >&2; exit 64 ;;
 esac

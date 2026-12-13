@@ -634,8 +634,8 @@ namespace ReignServer
                 && Regex.IsMatch(e.Text, @"\b(accept|accepted|agree|agreed|owes|only after|promise|promised)\b", RegexOptions.IgnoreCase)))
                 unresolved.Remove("commitment");
             if (candidates.Any(e => e.Day > 0 && plan.Terms.Any(t => e.Text.Contains(t,StringComparison.OrdinalIgnoreCase)))) unresolved.Remove("chronology");
-            if (plan.Entities.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 2) unresolved.Remove("referent");
-            if (unresolved.Count == 0) return;
+            // A third name is a retrieval term, never evidence of who a pronoun denotes.
+            // Structured writers reassess visible gestures after selection and speaker projection.
         }
     }
 }

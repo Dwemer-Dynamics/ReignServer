@@ -55,14 +55,39 @@ namespace ReignServer
         internal static string ProviderPostJson(string apiUrl, string apiKey, string requestJson, Dictionary<string, object> settings,
             Dictionary<string, object> diagnostics, string correlationId, string requestType, string model,
             Action<string> contentDelta = null, Func<bool> canceled = null)
+            => ProviderPostJsonCore(apiUrl, requestJson, settings, diagnostics, correlationId, requestType, model, canceled,
+                key => contentDelta != null ? PostStreamingProviderJson(apiUrl, apiKey, requestJson, settings, contentDelta, canceled)
+                    : PostJsonToLlmWithTransientRetry(apiUrl, apiKey, requestJson, settings, diagnostics,
+                        correlationId, requestType, model, key));
+
+        private static bool CanCacheDialogueResponse(string response, Dictionary<string, object> settings)
+        {
+            // Cache admission must never turn a completed transport into a retry or a circuit failure.
+            try
+            {
+                string content = DialogueService.SanitizeReasoningContent(ExtractAssistantContent(TryParseStrictJsonObject(response)));
+                if (string.IsNullOrWhiteSpace(content)) return false;
+                bool ollama = NormalizeLlmProvider(ReadString(settings, "llmProvider", "")) == OllamaCloudProvider;
+                var result = CheckConversationProviderResult(TestDict("ok", true, "content", content), "dialogue", ollama);
+                return ReadBool(result, "ok", false) && DialogueService.HasCacheableDialogueReply(result);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static string ProviderPostJsonCore(string apiUrl, string requestJson, Dictionary<string, object> settings,
+            Dictionary<string, object> diagnostics, string correlationId, string requestType, string model,
+            Func<bool> canceled, Func<string, string> send)
         {
             string providerKey = ActionPipelineService.NormalizeLookup(apiUrl) + "|" + ActionPipelineService.NormalizeLookup(model);
             string responseKey = DialogueService.PromptHash(providerKey + "|" + (correlationId ?? "") + "|" + requestJson);
+            bool dialogue = string.Equals(requestType?.Trim(), "dialogue", StringComparison.OrdinalIgnoreCase);
+            // Isolate local dialogue entries from other callers without changing the provider's wire key.
+            string cacheKey = dialogue ? "dialogue|" + responseKey : responseKey;
             ProviderState state;
             lock (ProviderMiddlewareLock)
             {
                 PruneProviderResponseCacheLocked();
-                if (ProviderResponses.TryGetValue(responseKey, out ProviderCachedResponse cached) && cached.ExpiresUtc > DateTime.UtcNow)
+                if (ProviderResponses.TryGetValue(cacheKey, out ProviderCachedResponse cached) && cached.ExpiresUtc > DateTime.UtcNow)
                 {
                     state = GetProviderStateLocked(providerKey, settings);
                     state.CacheHits++;
@@ -88,15 +113,14 @@ namespace ReignServer
             {
                 lock (ProviderMiddlewareLock) state.Requests++;
                 if (canceled?.Invoke() == true) throw new OperationCanceledException();
-                string response = contentDelta != null ? PostStreamingProviderJson(apiUrl, apiKey, requestJson, settings, contentDelta, canceled)
-                    : PostJsonToLlmWithTransientRetry(
-                    apiUrl, apiKey, requestJson, settings, diagnostics,
-                    correlationId, requestType, model, responseKey);
+                string response = send(responseKey);
                 timer.Stop();
+                // Never publish an unusable answer. A late failure cannot evict a concurrent valid one.
+                bool cacheable = !dialogue || CanCacheDialogueResponse(response, settings);
                 lock (ProviderMiddlewareLock)
                 {
                     state.Successes++; state.ConsecutiveFailures = 0; state.CircuitOpenUntilUtc = DateTime.MinValue; state.TotalDurationMs += timer.ElapsedMilliseconds;
-                    ProviderResponses[responseKey] = new ProviderCachedResponse { Response = response, ExpiresUtc = DateTime.UtcNow.AddMinutes(10) };
+                    if (cacheable) ProviderResponses[cacheKey] = new ProviderCachedResponse { Response = response, ExpiresUtc = DateTime.UtcNow.AddMinutes(10) };
                 }
                 if (diagnostics != null)
                 {

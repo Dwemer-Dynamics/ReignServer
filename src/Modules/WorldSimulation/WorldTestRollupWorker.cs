@@ -83,8 +83,9 @@ namespace ReignServer
                 // authoritative ledgers they inspect. Holding the same
                 // non-recursive read lock around the whole rollup causes a
                 // recursive-lock failure before any rollup can be written.
-                Dictionary<string, object> overview = BuildWorldTestOverview(
-                    item.CampaignId, item.TimelineId, double.MinValue, double.MaxValue, 100);
+                // Backlogged days must not inherit the latest overview's failure count or status.
+                Dictionary<string, object> overview = BuildWorldTestOverviewUncached(
+                    item.CampaignId, item.TimelineId, double.MinValue, double.MaxValue, 100, item.DayKey);
                 Dictionary<string, object> rollup = CompactWorldTestRollup(overview);
                 using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(item.CampaignId))
                 using (ReignDbTransaction transaction = connection.BeginTransaction())

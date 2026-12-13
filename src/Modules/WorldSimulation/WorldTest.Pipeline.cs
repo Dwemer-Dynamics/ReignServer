@@ -13,11 +13,14 @@ namespace ReignServer
     internal static partial class WorldSimulationService
     {
         private static Dictionary<string, object> BuildWorldTestPipeline(ReignDbConnection connection, string campaignId,
-            string timelineId, double latestDay, Dictionary<string, object> nativePayload, bool witnessedPolicy, double rumorEvidenceDay)
+            string timelineId, double latestDay, Dictionary<string, object> nativePayload, bool witnessedPolicy, double rumorEvidenceDay,
+            WorldTestActionDay actionDay = null)
         {
             EnsureWorldHistorySchema(connection);
-            List<Dictionary<string, object>> actions = ReadWorldTestActions(campaignId, timelineId);
-            int failed = actions.Count(x => IsTerminalFailureStatus(ReadString(x, "status", "")));
+            actionDay ??= ReadWorldTestActionDay(connection, campaignId, timelineId, (int)Math.Floor(latestDay),
+                ReadWorldTestActions(campaignId, timelineId));
+            var actions = actionDay.Actions;
+            int failed = actions.Count(actionDay.Failed);
             int pending = actions.Count(x => IsPendingStatus(ReadString(x, "status", "")));
             int overdue = actions.Count(x => WorldTestActionOverdue(x, latestDay, nativePayload));
             int unknownOffers = actions.Count(x => ReadString(x, "status", "") == "wedding_offer_pending"
@@ -91,7 +94,7 @@ namespace ReignServer
             return new Dictionary<string, object>
             {
                 ["name"] = "Supporting Pipeline Health", ["status"] = status, ["latestSuccessfulDay"] = latestDay,
-                ["actionStatuses"] = CountBy(actions, "status"), ["pendingActions"] = pending, ["failedActions"] = failed,
+                ["failureDay"] = actionDay.Day, ["actionStatuses"] = CountBy(actions, "status"), ["pendingActions"] = pending, ["failedActions"] = failed,
                 ["overdueActions"] = overdue, ["weddingsWithoutSchedule"] = unknownWeddingSchedules,
                 ["offersWithoutTiming"] = unknownOffers, ["saveSync"] = saveSync,
                 ["relationshipProcessingLagDays"] = relationshipLag,
@@ -176,6 +179,7 @@ namespace ReignServer
                     compact["refused"] = ReadInt(source, "refused", 0);
                     compact["pendingActions"] = ReadInt(source, "pendingActions", 0);
                     compact["failedActions"] = ReadInt(source, "failedActions", 0);
+                    compact["failureDay"] = ReadInt(source, "failureDay", -1);
                 }
                 else if (key == "politicalPressures")
                 {
@@ -234,6 +238,7 @@ namespace ReignServer
                     compact["offersWithoutTiming"] = ReadInt(source, "offersWithoutTiming", 0);
                     compact["overdueActions"] = ReadInt(source, "overdueActions", 0);
                     compact["failedActions"] = ReadInt(source, "failedActions", 0);
+                    compact["failureDay"] = ReadInt(source, "failureDay", -1);
                 }
                 result[key] = compact;
             }
@@ -384,6 +389,11 @@ namespace ReignServer
                     foreach (var pair in start.Row) action[pair.Key] = pair.Value;
                 action.Remove("report");
                 foreach (var pair in winner.Row) action[pair.Key] = pair.Value;
+                // Replayed terminal receipts for the same attempt are not fresh failures.
+                if (IsTerminalFailureStatus(winner.Status))
+                    action["firstFailureTs"] = current.Where(x => x.Attempt == winner.Attempt && x.Status == winner.Status
+                        && x.Day == winner.Day && x.Time > 0 && (x.Record == null || x.Row.ContainsKey("reportTs")))
+                        .Select(x => x.Time).DefaultIfEmpty(0).Min();
                 action["id"] = group.Key;
                 action["status"] = winner.Status;
                 actions[group.Key] = action;
@@ -436,6 +446,7 @@ namespace ReignServer
                         {
                             ["id"] = id,
                             ["source"] = "relationship_director",
+                            ["reportTs"] = ReadLong(row, "resolved_ts", 0),
                             ["type"] = ReadString(row, "action_type", ""),
                             ["status"] = ReadString(row, "status", ""),
                             ["createdDay"] = ReadDouble(row, "world_day", 0d),
@@ -449,6 +460,7 @@ namespace ReignServer
                                 ["payload"] = payload
                             }
                         };
+                        if (ReadString(ReadDictionary(action, "result"), "timelineId", timelineId) != timelineId) continue;
                         if (ReadString(action, "status", "") == "wedding_offer_pending")
                             action["offerDeadline"] = WorldTestOfferDeadline(mail?[id], timelineId, ReadString(payload, "leaderAId", ""));
                         byId["relationship_director:" + id] = action;
@@ -607,6 +619,57 @@ namespace ReignServer
             foreach (Dictionary<string, object> row in WorldSimulationStore.SelectDynamic(connection, column, table, column))
                 result[ReadString(row, column, "unknown")] = ReadInt(row, "count", 0);
             return result;
+        }
+
+        private static WorldTestActionDay ReadWorldTestActionDay(ReignDbConnection connection,
+            string campaign, string timeline, int day, List<Dictionary<string, object>> actions)
+        {
+            var bounds = WorldSimulationStore.SelectWorldTestReceiptWindow(connection,
+                new Dictionary<string, object> { ["campaign"] = campaign, ["timeline"] = timeline, ["day"] = day })
+                .FirstOrDefault();
+            return new WorldTestActionDay(actions, day, ReadLong(bounds, "opened", 0), ReadLong(bounds, "closed", 0));
+        }
+
+        // Only terminal errors are daily events. Pending/overdue checks and status history
+        // keep the complete resolved ledger, including actions opened on earlier days.
+        private sealed class WorldTestActionDay
+        {
+            internal readonly List<Dictionary<string, object>> Actions;
+            internal readonly int Day;
+            private readonly long opened, closed;
+
+            internal WorldTestActionDay(List<Dictionary<string, object>> actions, int day, long opened, long closed)
+            {
+                Actions = actions;
+                Day = day;
+                this.opened = opened;
+                this.closed = closed;
+            }
+
+            internal bool Failed(Dictionary<string, object> action)
+            {
+                if (!IsTerminalFailureStatus(ReadString(action, "status", ""))) return false;
+                var report = ReadDictionary(action, "report");
+                var result = ReadDictionary(action, "result") ?? ReadDictionary(report, "result");
+                double eventDay = ReadDouble(report, "worldDay", ReadDouble(result, "worldDay",
+                    ReadDouble(action, "worldDay", ReadDouble(ReadDictionary(action, "record") ?? action, "createdDay", -1))));
+                long received = ReadLong(action, "firstFailureTs", ReadLong(action, "reportTs", 0));
+                return InWindow(eventDay, received, Day, opened, closed);
+            }
+
+            internal static bool InWindow(double eventDay, long received, int day, long opened, long closed)
+            {
+                // The worker keys by floor(worldDay), not a rolling 24-hour interval.
+                // Never promote future evidence after a rewind. A genuinely late receipt
+                // belongs to its arrival day when heartbeat timestamps establish that day.
+                if (day < 0 || !double.IsFinite(eventDay) || eventDay >= day + 1d) return false;
+                if (opened > 0 && (closed == 0 || closed > opened) && received > 0)
+                {
+                    if (closed > 0 && received >= closed) return false;
+                    if (received >= opened) return true;
+                }
+                return eventDay >= day;
+            }
         }
 
         internal static bool IsTerminalFailureStatus(string status)
@@ -1371,6 +1434,23 @@ namespace ReignServer
                 RelationshipsService.EnsureRelationshipAndCorrespondenceSchema(rollupDb);
                 Dictionary<string, object> Pipeline() =>
                     BuildWorldTestPipeline(rollupDb, campaign, "main", 7.25, heartbeat, false, -1);
+                var failedLedger = new List<Dictionary<string, object>>
+                {
+                    TestDict("id", "old", "status", "failed", "report", TestDict("worldDay", 6.99)),
+                    TestDict("id", "new", "status", "blocked", "report", TestDict("worldDay", 7.01)),
+                    TestDict("id", "waiting", "status", "pending", "createdDay", 2d)
+                };
+                Dictionary<string, object> DailyPipeline(int day) =>
+                    BuildWorldTestPipeline(rollupDb, campaign, "main", 8.25, heartbeat, false, -1,
+                        new WorldTestActionDay(failedLedger, day, 0, 0));
+                var daySeven = DailyPipeline(7);
+                var dayEight = DailyPipeline(8);
+                var compactEight = ReadDictionary(CompactWorldTestRollup(TestDict("pipeline", dayEight)), "pipeline");
+                add("backlogged_failure_day_matches_compact_pipeline",
+                    ReadString(daySeven, "status", "") == "error" && ReadInt(daySeven, "failedActions", -1) == 1
+                    && ReadInt(compactEight, "failedActions", -1) == 0 && ReadInt(compactEight, "failureDay", -1) == 8
+                    && ReadInt(compactEight, "pendingActions", -1) == 1 && ReadInt(compactEight, "overdueActions", -1) == 1,
+                    "Queued days use their own failures while the same unresolved action remains overdue.");
                 var before = Pipeline();
                 WorldSimulationStore.InsertWorldTestOfferFixture(rollupDb);
                 var after = Pipeline();
@@ -1464,6 +1544,38 @@ namespace ReignServer
                     && ReadInt(compact, "failedActions", -1) == 1,
                     "Duplicate acknowledgements preserve twelve completions and one failure in the compact rollup.");
             }
+            var legacy = Report("duel", "failed", 1, 91098);
+            ReadDictionary(legacy, "report")["worldDay"] = 91098.18008d;
+            legacy["ts"] = 100L;
+            var replay = new Dictionary<string, object>(legacy) { ["ts"] = 550L };
+            var ack = Report("duel", "enqueued_immediate", 1, 91098);
+            var current = Report("current", "blocked", 1, 91128);
+            current["ts"] = 560L;
+            var daily = ResolveWorldTestActions(new[] { legacy, ack, replay, current,
+                Report("other", "failed", 1, 91128, "branch") }, empty, "main").Values.ToList();
+            var today = new WorldTestActionDay(daily, 91128, 500, 600);
+            var tomorrow = new WorldTestActionDay(daily, 91129, 600, 0);
+            add("terminal_error_is_daily_not_cumulative",
+                daily.Count == 2 && daily.Count(today.Failed) == 1 && daily.Count(tomorrow.Failed) == 0
+                && daily.Count(a => IsTerminalFailureStatus(ReadString(a, "status", ""))) == 2
+                && !daily.Any(a => WorldTestActionOverdue(a, 91129)),
+                "A replay and stale acknowledgement leave the prior failure in history without repeating its error.");
+            add("failure_day_boundaries",
+                WorldTestActionDay.InWindow(7, 0, 7, 0, 0) && WorldTestActionDay.InWindow(7.99999, 0, 7, 0, 0)
+                && !WorldTestActionDay.InWindow(8, 0, 7, 0, 0) && !WorldTestActionDay.InWindow(6.99, 0, 7, 0, 0)
+                && !WorldTestActionDay.InWindow(8, 510, 7, 500, 600)
+                && !WorldTestActionDay.InWindow(7, 600, 7, 500, 600)
+                && WorldTestActionDay.InWindow(7, 600, 8, 600, 0)
+                && !WorldTestActionDay.InWindow(7, 600, 9, 700, 0)
+                && !WorldTestActionDay.InWindow(-1, 0, 7, 0, 0),
+                "Half-open day and receipt boundaries handle late arrivals, missing dates and rewinds.");
+            add("failure_uses_terminal_day",
+                today.Failed(TestDict("status", "expired", "createdDay", 1, "result", TestDict("worldDay", 91128.5)))
+                && today.Failed(TestDict("status", "validation_failed", "record", TestDict("createdDay", 1),
+                    "report", TestDict("worldDay", 91128.9)))
+                && !today.Failed(TestDict("status", "invalid", "createdDay", 91128))
+                && WorldTestActionOverdue(TestDict("status", "pending", "createdDay", 1), 91128),
+                "Creation day cannot hide a fresh terminal outcome or age out pending work.");
             var retried = ResolveWorldTestActions(rows.Concat(new[] { Report("a12", "retry", 2, 5),
                 Report("a12", "failed", 3, 6, "other") }), empty, "main")["a12"];
             var lateReceipt = Report("a0", "failed", 3, 3);

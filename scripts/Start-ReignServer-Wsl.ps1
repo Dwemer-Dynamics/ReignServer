@@ -214,7 +214,13 @@ $health = Ensure-ReignServer -Health { Get-ReignServerHealth } -Recover {
         if ([DateTime]::UtcNow -ge $deadline) { throw 'ReignServer did not become healthy within 60 seconds.' }
         Start-Sleep -Milliseconds 500
     }
-} -OpenBrowser { if ($OpenControlCenter) { Show-ReignControlCenter } }
+} -OpenBrowser {
+    if ($record.PSObject.Properties['globalKeysDistro'] -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3') {
+        try { & (Join-Path $PSScriptRoot 'Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $recordPath }
+        catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper.' }
+    }
+    if ($OpenControlCenter) { Show-ReignControlCenter }
+}
 Write-Output "ReignServer $($health.serverVersion) is running in its own WSL distro."
 } catch {
     $message = $_.Exception.Message

@@ -429,7 +429,11 @@ namespace ReignServer
                 Save("revision", "Please wait until the harvest before speaking to your father.", revised, 21d, obligationId);
                 string revision = Build();
                 Check("revision_keeps_original_and_latest_exchange", revision.Contains(originalQuestion) && revision.Contains(promise)
-                    && revision.Contains("turn_id=revision_npc") && revision.Contains(revised) && revision.Contains("current ledger controls status"));
+                    && revision.Contains("turn_id=original_player") && revision.Contains("turn_id=original_npc")
+                    && revision.Contains("turn_id=revision_player") && revision.Contains("turn_id=revision_npc")
+                    && revision.Contains("Please wait until the harvest before speaking to your father.") && revision.Contains(revised)
+                    && revision.Contains("Check later accounts for reported fulfillment before treating an older open interpretation as overdue.")
+                    && revision.Contains("Only verified state controls mechanical status."));
                 Check("revision_retains_first_source_reference", ReadString(ReadDictionary(TryParseJsonObject(ReadString(DialogueSelfTestStore.SelectObligations7(c, TestDict("id", obligationId)).Single(), "payload_json", "{}")), "commitmentOriginalSource"), "sourceEventId", "") == "original");
                 Check("future_source_cannot_leak", !Build(new Dictionary<string, object>(context) { ["worldDay"] = 20d }).Contains(revised));
                 Check("sequence_cutoff_cannot_leak", !Build(new Dictionary<string, object>(context) { ["memoryAsOfAcceptedSequence"] = 0L }).Contains(originalQuestion));

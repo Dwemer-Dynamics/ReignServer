@@ -13,6 +13,13 @@ if($PSVersionTable.PSVersion.Major -eq 5){
     $env:PSModulePath=$systemModules+';'+$env:PSModulePath
 }
 
+function Copy-ReignTesterStoreSelection($PreviousRecord, $NextRecord) {
+    if($PreviousRecord -and $PreviousRecord.schema -ceq 'reign-installation-v1' -and
+        $PreviousRecord.serverMode -ceq 'dwemerdistro-wsl' -and $PreviousRecord.wslDistro -ceq $NextRecord.wslDistro -and
+        $PreviousRecord.testerOwnerId -and $PreviousRecord.testerOwnerId -ceq $NextRecord.testerOwnerId -and
+        $PreviousRecord.globalKeysDistro -is [string]) { $NextRecord.globalKeysDistro=$PreviousRecord.globalKeysDistro }
+}
+
 function Get-ReignSha([string]$Path) {
     $algorithm=[Security.Cryptography.SHA256]::Create();$stream=[IO.File]::OpenRead($Path)
     try{([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}
@@ -72,6 +79,7 @@ function Assert-ReignPackage([string]$Root) {
     foreach ($required in @('reign-server-image.tar','server/reign-linux-artifact.json','Reign/SubModule.xml',
         'Reign/bin/Win64_Shipping_Client/Reign.dll','portrait-helper/Bannerlord.NativeCharacterImageGenerator.App.exe',
         'initialize-server.sh','Start-Reign.ps1','server-support/scripts/Start-ReignServer-Wsl.ps1',
+        'server-support/scripts/Connect-GlobalKeys.ps1','server-support/distro-product.json',
         'server-support/scripts/reign-recover.py','server-support/release/release.json','image-receipt.json','INSTALL.html','Reign User Guide.html')) {
         if (@($manifest.files | Where-Object {$_.path -ceq $required}).Count -ne 1) { throw "Required payload missing: $required" }
     }
@@ -247,6 +255,7 @@ try {
         } else { Assert-ReignCopiedPayload 'Reign/' $module $oldManifest }
     } elseif (((Test-Path -LiteralPath $InstallationFile) -or (Test-Path -LiteralPath $module)) -and -not ($Resume -and $journal)) { throw 'An existing Reign installation was preserved. This installer cannot adopt a legacy/developer installation.' }
     if(-not $previous -and $Resume -and $journal -and (Test-Path -LiteralPath $module)){Assert-ReignCopiedPayload 'Reign/' $module $manifest}
+    $ownedRecord=$null
     if(Test-Path -LiteralPath $InstallationFile){
         $ownedRecord=Get-Content -LiteralPath $InstallationFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $expectedOwner=if($previous){$previous.ownerId}elseif($journal){$journal.ownerId}else{''}
@@ -294,6 +303,8 @@ try {
     $inputFiles=@($manifest.files | Where-Object {$_.path.StartsWith('server/',[StringComparison]::Ordinal) -or $_.path.StartsWith('server-support/',[StringComparison]::Ordinal) -or $_.path -ceq 'initialize-server.sh'})
     Write-ReignJson (Join-Path $serverStage 'install-inputs.json') ([ordered]@{schema='reign-tester-inputs-v1';files=$inputFiles})
     $launcher=Join-Path $InstallRoot "launchers\$packageId"
+    Copy-ReignVerifiedFile $package 'server-support/scripts/Connect-GlobalKeys.ps1' (Join-Path $launcher 'scripts\Connect-GlobalKeys.ps1') $manifest
+    Copy-ReignVerifiedFile $package 'server-support/distro-product.json' (Join-Path $launcher 'distro-product.json') $manifest
     foreach($name in @('Start-Reign.ps1','Start-ReignServer-Wsl.ps1','reign-recover.py')){
         $member=if($name -eq 'Start-Reign.ps1'){$name}else{"server-support/scripts/$name"}
         Copy-ReignVerifiedFile $package $member (Join-Path $launcher $name) $manifest
@@ -341,6 +352,7 @@ try {
     if(-not $alreadyActivated){[IO.Directory]::Move($stage,$module)}
     $prefix="\\wsl.localhost\$Distro"
     $record=[ordered]@{schema='reign-installation-v1';version=$manifest.version;protocolVersion=1;contentVersion=$manifest.contentVersion;serverMode='dwemerdistro-wsl';wslDistro=$Distro;serverRoot="$prefix\var\www\html\ReignServer\runtime\current";contentRoot=$module;dataRoot="$prefix\var\www\html\ReignServer\data";bannerlordRoot=$game;moduleRoot=$module;postgresBin='';postgresPort=5432;nativeGeneratorRoot=$helper;testerOwnerId=$journal.ownerId}
+    Copy-ReignTesterStoreSelection $ownedRecord $record
     Write-ReignJson $InstallationFile $record
     Copy-Item -LiteralPath (Join-Path $package 'package-manifest.json') -Destination (Join-Path $InstallRoot 'installed-package-manifest.json') -Force
     Write-ReignJson $ownerPath ([ordered]@{schema='reign-tester-installation-v1';ownerId=$journal.ownerId;windowsUserSid=$windowsSid;packageId=$packageId;gameRoot=$game;distro=$Distro;installationFile=$InstallationFile;clientCommit=$manifest.clientCommit;serverCommit=$manifest.serverCommit})
@@ -352,6 +364,10 @@ try {
         $shortcut.WorkingDirectory=$launcher; $shortcut.Save()
     }
     $journal.phase='complete'; $journal.complete=$true; Write-ReignJson $journalPath $journal
+    if($Distro -ceq 'ReignServer' -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'){
+        try { & (Join-Path $launcher 'scripts\Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $InstallationFile }
+        catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper and retry on startup.' }
+    }
     Write-Output 'Reign installation completed. Services are stopped. Use Start Reign Tester to start the server, then configure your own AI provider.'
 } catch {
     if ($journal -and $journalPath) { Write-ReignJson $journalPath $journal }

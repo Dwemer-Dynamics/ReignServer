@@ -581,7 +581,9 @@ namespace ReignServer
                 string playerId = ReadFirstString(npcContext, "mainHeroStringId", "playerHeroStringId");
                 string locationId = FirstNonEmpty(ReadFirstString(npcContext, "locationId", "currentSettlementId", "settlementId"), "");
                 string topic = (playerText ?? "").Trim();
-                Dictionary<string, object> packet = BuildNpcMemoryPacket(campaignId, heroId, playerId, locationId, topic, 2500, npcContext);
+                var review = PlanWriterReferent(interactionContext, heroId, playerId, playerText, interactionMode);
+                Dictionary<string, object> packet = BuildNpcMemoryPacket(campaignId, heroId, playerId, locationId, topic, 2500, npcContext,
+                    referentReview: review);
                 if (interactionContext != null) interactionContext["memoryPrecisionEvidence"] = ReadDictionary(packet, "precisionEvidence");
                 if (promptTiming != null)
                 {

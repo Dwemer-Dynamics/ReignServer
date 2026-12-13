@@ -8,6 +8,9 @@ $distro=$record.wslDistro
 $selected=@(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | ForEach-Object {Get-ItemProperty $_.PSPath} | Where-Object {$_.DistributionName -ceq $distro})
 if($selected.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $selected[0].BasePath 'ext4.vhdx'))){throw 'The selected dedicated Reign distro is missing.'}
 $wsl="$env:SystemRoot\System32\wsl.exe"
+if($distro -ceq 'ReignServer' -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'){
+    Start-Process -FilePath $wsl -WindowStyle Hidden -ArgumentList @('-d','DwemerAI4Skyrim3','-u','root','--exec','/usr/local/bin/ddistro_keys_api','hold')
+}
 Start-Process -FilePath $wsl -WindowStyle Hidden -ArgumentList @('-d',$distro,'-u','reign','--exec','/usr/bin/flock','-n','/var/www/html/ReignServer/data/launcher-keepalive.lock','/bin/sleep','infinity')
 & $wsl -d $distro -u root --exec /usr/bin/systemctl start postgresql apache2
 if($LASTEXITCODE -ne 0){throw 'Reign database or proxy could not start.'}
@@ -32,5 +35,11 @@ Ensure-ReignServer -Health {Health} -Recover {
     if($LASTEXITCODE -ne 0){throw 'Reign managed startup failed.'}
     $deadline=[DateTime]::UtcNow.AddSeconds(90)
     while(-not (Health)){if([DateTime]::UtcNow -ge $deadline){throw 'Reign did not become healthy.'};Start-Sleep -Milliseconds 500}
-} -OpenBrowser {if($OpenControlCenter){Show-ReignControlCenter}} | Out-Null
+} -OpenBrowser {
+    if($distro -ceq 'ReignServer' -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'){
+        try { & (Join-Path $PSScriptRoot 'scripts\Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $InstallationFile }
+        catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper.' }
+    }
+    if($OpenControlCenter){Show-ReignControlCenter}
+} | Out-Null
 Write-Output 'Reign is running. The Control Center manages server start and stop.'

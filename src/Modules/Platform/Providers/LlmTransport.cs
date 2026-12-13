@@ -136,7 +136,6 @@ namespace ReignServer
                 reasoningRouting["requested"] = ReadString(codexContext, "requestedReasoningEffort", "none") != "none";
                 reasoningRouting["adapter"] = "codex_subscription";
             }
-            DialogueService.ReserveConversationReply(settings, payload, requestBody);
             string outboundJson = Json.Serialize(requestBody);
             var continuityPreflight = DialogueService.NeedsContinuityProviderPreflight(settings, payload, requestType, codexSubscription)
                 ? DialogueService.BuildContinuityProviderPreflight(settings, payload, requestBody, apiUrl, ReadString(requestBody, "model", model), requestType: requestType) : null;

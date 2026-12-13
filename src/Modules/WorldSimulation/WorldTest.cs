@@ -670,7 +670,7 @@ namespace ReignServer
             return overview;
         }
 
-        private static Dictionary<string, object> BuildWorldTestOverviewUncached(string campaignId, string timelineId, double fromDay, double toDay, int limit)
+        private static Dictionary<string, object> BuildWorldTestOverviewUncached(string campaignId, string timelineId, double fromDay, double toDay, int limit, int? rollupDay = null)
         {
             Dictionary<string, object> metadata = CampaignFileService.ReadJsonObject(CampaignFileService.CampaignFile(campaignId, "campaign.json"));
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
@@ -702,8 +702,10 @@ namespace ReignServer
                 double firstObservedDay = ReadDouble(firstHeartbeat, "world_day", latestDay);
                 double elapsedObservedDays = Math.Max(0d, latestDay - firstObservedDay);
                 string mainHeroId = ReadFirstString(metadata, "mainHeroStringId", "mainHeroId");
+                var actionDay = ReadWorldTestActionDay(connection, campaignId, timelineId,
+                    rollupDay ?? (int)Math.Floor(latestDay), ReadWorldTestActions(campaignId, timelineId));
                 Dictionary<string, object> relationships = BuildWorldTestRelationships(
-                    connection, campaignId, timelineId, latestDay, mainHeroId);
+                    connection, campaignId, timelineId, latestDay, mainHeroId, actionDay);
                 relationships["playerGainBudget"] = RelationshipsService.ReadWorldTestPlayerRelationshipGains(
                     connection, timelineId, latestDay);
                 Dictionary<string, object> kingdomLeaders =
@@ -717,13 +719,13 @@ namespace ReignServer
                         timelineId, latestDay);
                 Dictionary<string, object> diplomacy = BuildWorldTestDiplomacy(
                     connection, campaignId, timelineId, latestDay,
-                    elapsedObservedDays, nativePayload);
+                    elapsedObservedDays, nativePayload, actionDay);
                 Dictionary<string, object> rumors = BuildWorldTestRumorOverview(
                     connection, campaignId, timelineId, rumorPolicy, latestDay, rumorEvidenceDay, fromDay, toDay);
                 Dictionary<string, object> rebellions = BuildWorldTestRebellions(connection, campaignId, timelineId, latestDay);
                 Dictionary<string, object> warEconomy = BuildWorldTestWarEconomy(nativePayload, latestDay);
                 Dictionary<string, object> pipeline = BuildWorldTestPipeline(connection, campaignId, timelineId, latestDay,
-                    nativePayload, witnessedPolicy, rumorEvidenceDay);
+                    nativePayload, witnessedPolicy, rumorEvidenceDay, actionDay);
                 List<Dictionary<string, object>> systems = new[] { relationships, kingdomLeaders, politicalPressures, clanConflicts, diplomacy, rumors, rebellions, warEconomy, pipeline }.ToList();
                 string overall = WorstWorldTestStatus(systems.Select(x => ReadString(x, "status", "insufficient_data")));
                 List<Dictionary<string, object>> trends = WorldSimulationStore.SelectWorldTestDailyRollups3(connection, Math.Max(10, Math.Min(500, limit)).ToString(CultureInfo.InvariantCulture),                    new Dictionary<string, object> { ["timeline"] = timelineId, ["from"] = fromDay, ["to"] = toDay });
