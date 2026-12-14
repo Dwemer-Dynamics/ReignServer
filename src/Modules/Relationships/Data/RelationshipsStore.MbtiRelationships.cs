@@ -654,7 +654,8 @@ OR relationship_personalities.description<>excluded.description
 OR relationship_personalities.source<>excluded.source
 OR relationship_personalities.assignment_day<>excluded.assignment_day
 OR relationship_personalities.template_version<>excluded.template_version
-OR relationship_personalities.traits_json<>excluded.traits_json;", parameters, transaction);
+OR relationship_personalities.traits_json<>excluded.traits_json;", parameters, transaction,
+                skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> SelectRelationshipPersonalities2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
@@ -667,7 +668,8 @@ OR relationship_personalities.traits_json<>excluded.traits_json;", parameters, t
             ReignDatabase.ExecuteSql(connection, @"INSERT INTO relationship_personalities(
 hero_id,mbti_type,title,description,source,assignment_day,template_version,traits_json,created_ts,updated_ts)
 VALUES($hero,$type,$title,$description,$source,$day,$version,$traits,$ts,$ts)
-ON CONFLICT(hero_id) DO NOTHING;", parameters, transaction);
+ON CONFLICT(hero_id) DO NOTHING;", parameters, transaction,
+                skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> SelectRelationshipPersonalities3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

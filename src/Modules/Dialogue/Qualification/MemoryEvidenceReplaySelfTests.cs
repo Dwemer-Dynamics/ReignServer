@@ -1090,6 +1090,9 @@ namespace ReignServer
                         && !withoutWrite.Contains("bronze lantern") && !withoutWrite.Contains(accepted),
                         TestDict("withWrite", ReadString(later, "status", ""), "packed", ReadBool(later, "memoryPacked", false),
                             "derivedPresent", laterText.Contains(recollection), "rawPresent", laterText.Contains(accepted),
+                            "packetContainsFact", ReadString(ReadDictionary(later, "compactPacket"), "memoryPacket", "").Contains(recollection),
+                            "wireStatus", ReadString(ReadDictionary(later, "compactWire"), "status", ""),
+                            "wireLength", laterText.Length,
                             "sameSpeech", ReadString(acceptedRecovery, "acceptedProse", "") == ReadString(control, "acceptedProse", ""),
                             "withoutWrite", ReadString(laterControl, "status", ""), "controlPacked", ReadBool(laterControl, "memoryPacked", true),
                             "controlRaw", withoutWrite.Contains("bronze lantern")));

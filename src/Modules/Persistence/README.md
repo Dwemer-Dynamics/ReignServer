@@ -9,17 +9,17 @@ retirement, and the validation archive.
 
 ## Main files
 
-- `PostgreSqlStorage.cs`: `ReignPostgreSqlOptions` (`REIGN_DB_*`, databases `reign` and `ReignValidation`) and
+- `Data/PostgreSqlStorage.cs`: `ReignPostgreSqlOptions` (`REIGN_DB_*`, databases `reign` and `ReignValidation`) and
   `ReignPostgreSqlStorage` (`EnsureInfrastructure`, `ApplyInfrastructureMigrations`, `RequiredDatabaseSchemaVersion`,
   `OpenCampaignConnection`, `CampaignSchemaName`, `SnapshotSchemaName`, `CloneCampaignToSnapshot`,
   `RestoreCampaignSnapshot`, campaign archive export/import, drop and diagnostics).
-- `PostgreSqlSaveSync.cs`, `SaveSync.cs`: Save Sync register, finalize, load, status and the optimiser.
-- `CampaignBackups.cs`: campaign export/import/delete/delete-all, zero-save cleanup, storage audit, retirement, and
+- `Data/PostgreSqlSaveSync.cs`, `SaveSync/SaveSync.cs`: Save Sync register, finalize, load, status and the optimiser.
+- `Backups/CampaignBackups.cs`: campaign export/import/delete/delete-all, zero-save cleanup, storage audit, retirement, and
   `CampaignBackupMutationLock`.
-- `CampaignProviderWait.cs`: `CampaignRequestLease` and `CampaignReplacementGeneration`; lets a synchronous HTTP
+- `Availability/CampaignProviderWait.cs`: `CampaignRequestLease` and `CampaignReplacementGeneration`; lets a synchronous HTTP
   request suspend its `CampaignDataGate` read lease during a provider wait.
-- `PostgreSqlDialect.cs`, `DatabaseParameterExtensions.cs`, `DatabaseAvailability.cs`, `GlobalDatabaseAliases.cs`,
-  `WorldHistoryPostgreSqlBulk.cs`, `PostgreSqlValidationArchive.cs`: SQL helpers, the shared outage probe, bulk
+- `Data/PostgreSqlDialect.cs`, `Data/DatabaseParameterExtensions.cs`, `Availability/DatabaseAvailability.cs`, `Data/GlobalDatabaseAliases.cs`,
+  `Data/WorldHistoryPostgreSqlBulk.cs`, `Data/PostgreSqlValidationArchive.cs`: SQL helpers, the shared outage probe, bulk
   writes and the validation-run campaign archive.
 
 ## Service class
@@ -28,10 +28,10 @@ The module's `Program` partials are now `internal static partial class Persisten
 calls `Program` members with an explicit `Program.` qualifier, and `Program` and the other modules call it as
 `PersistenceService.X`; the members used across that boundary are `internal`. `PersistenceRoutes.cs` (an `internal static` route class called
 from `Platform/RouteTable.cs`) registers the service handlers. The PostgreSQL helper types listed above
-(`ReignPostgreSqlStorage`, `ReignPostgreSqlDialect` and the others in `PostgreSqlStorage.cs`, `PostgreSqlDialect.cs`,
-`DatabaseParameterExtensions.cs`, `DatabaseAvailability.cs`, `GlobalDatabaseAliases.cs`,
-`PostgreSqlCampaignOwnership.cs`, `PostgreSqlValidationArchive.cs`) were already their own types.
-Those PostgreSQL files and `CampaignMigrations.cs` now live in `Data/`; the campaign connection and
+(`ReignPostgreSqlStorage`, `ReignPostgreSqlDialect` and the others in `Data/PostgreSqlStorage.cs`, `Data/PostgreSqlDialect.cs`,
+`Data/DatabaseParameterExtensions.cs`, `Availability/DatabaseAvailability.cs`, `Data/GlobalDatabaseAliases.cs`,
+`Data/PostgreSqlCampaignOwnership.cs`, `Data/PostgreSqlValidationArchive.cs`) were already their own types.
+Those PostgreSQL files and `Data/CampaignMigrations.cs` now live in `Data/`; the campaign connection and
 `QuerySql`/`ExecuteSql` are in the `ReignDatabase` data core (`Platform/Data/ReignDatabase.cs`). `PersistenceService` holds Save Sync, campaign
 backups, campaign migrations and the provider-wait leases. The self-tests listed below are `PersistenceService`
 members.
@@ -58,7 +58,7 @@ The `reign_meta` schema from `database/reign_meta.sql`: `storage_version`, `camp
 
 `RunPostgreSqlStorageSelfTests`, `RunCampaignSchemaLockSelfTests`, `RunCampaignProviderWaitSelfTests`,
 `RunCampaignBackupSelfTests`, `RunSaveSyncSelfTests` (CLI `--run-save-sync-tests`). Test files compiled into the
-server: `PostgreSqlStorageSelfTests.cs`, `CampaignSchemaLockSelfTests.cs`, `CampaignProviderWaitSelfTests.cs`.
+server: `Data/PostgreSqlStorageSelfTests.cs`, `Verification/CampaignSchemaLockSelfTests.cs`, `Verification/CampaignProviderWaitSelfTests.cs`.
 
 ## Dependencies
 

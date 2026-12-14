@@ -12,9 +12,9 @@ const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8').replace(/^\uFEFF
 assert.equal(fixture.schema, 'reign-war-economy-options-browser-fixture-v1');
 const template = fs.readFileSync(path.join(serverRoot, 'ui/index.html'), 'utf8');
 const prefix = template.slice(0, template.indexOf("<section id='general'"));
-const css = fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/Settings/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
 assert.ok(template.includes('Object.assign(s, warEconomyPatchForSave());'));
-assert.ok(fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/ReignXpOptions.cs'), 'utf8').includes('loadWarEconomyOptions(settings);'));
+assert.ok(fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/Settings/ReignXpOptions.cs'), 'utf8').includes('loadWarEconomyOptions(settings);'));
 fs.mkdirSync(output, {recursive:true});
 const report = {schema:'reign-war-economy-options-browser-v1', fixturePath, providerCalls:0, liveSettingsAccess:false, screenshots:[], checks:[], errors:[]};
 const browser = await chromium.launch({headless:true, channel:'msedge'});

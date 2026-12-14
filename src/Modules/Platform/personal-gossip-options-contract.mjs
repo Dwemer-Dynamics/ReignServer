@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8').replace(/^\uFEFF/, ''));
 const template = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
 const prefix = template.slice(0, template.indexOf("<section id='general'"));
-const css = fs.readFileSync(path.join(root, 'src/Modules/Platform/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.join(root, 'src/Modules/Platform/Settings/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
 const globalSave = template.slice(template.indexOf('async function saveSettings()'), template.indexOf('function updateReasoningPolicyHint()'));
 const numberFields = ['intIds', 'floatIds', 'secretIds'].map(name => template.match(new RegExp('const ' + name + ' = [^\\n]+'))[0]).join('\n');
 const stubs = "const chatModelProfiles={};function captureChatModels(){}function npcLivesSettingsForSave(){return {}}function codexPerformanceLegacyReasoningForSave(){return {}}function codexPerformanceSettingsForSave(){return {}}async function savePromptDrafts(){}async function loadSettings(){loadPersonalGossipOptions(await(await fetch('/api/settings')).json())}function updateImagePresetHints(){}function updateReasoningPolicyHint(){}async function controlCenterJson(url,options){const r=await fetch(url,options),d=await r.json();if(!r.ok||d.ok===false)throw Error(d.error||'save');return d;}";

@@ -12,7 +12,7 @@ const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8').replace(/^\uFEFF/, ''));
 const template = fs.readFileSync(path.join(serverRoot, 'ui/index.html'), 'utf8');
 const prefix = template.slice(0, template.indexOf("<section id='general'"));
-const css = fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.join(serverRoot, 'src/Modules/Platform/Settings/ReignXpOptions.cs'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
 const switches = [...fixture.markup.matchAll(/type='checkbox' checked id='([^']+)'/g)].map(m => m[1]);
 assert.equal(switches.length, 10);
 assert.ok(switches.includes('announcementGovernmentEnabled'));

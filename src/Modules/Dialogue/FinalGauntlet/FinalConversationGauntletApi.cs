@@ -708,8 +708,7 @@ namespace ReignServer
                 : Path.Combine(
                     root,
                     "Reign",
-                    "src",
-                    "World",
+                    "src", "Modules", "WorldSimulation", "World", "Actions",
                     "ReignWorldActionType.cs");
             List<string> actions = VerificationService.DiscoverActionNames(enumPath)
                 .Where(value => !string.Equals(

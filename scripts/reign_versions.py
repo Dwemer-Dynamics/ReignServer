@@ -6,6 +6,8 @@ import os
 import pathlib
 import pwd
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import urllib.request
@@ -88,6 +90,43 @@ def compatible(version_id, schema):
     return metadata
 
 
+def retain(package, version_id):
+    """Share only verified read-only libraries between retained distro builds."""
+    if not ID.fullmatch(version_id):
+        raise ValueError('Invalid runtime version')
+    versions = ROOT / 'versions'
+    destination = versions / version_id
+    previous = (ROOT / 'current-version').read_text().strip() if (ROOT / 'current-version').is_file() else ''
+    prior = versions / previous if ID.fullmatch(previous) else None
+    files = json.loads((package / 'reign-linux-artifact.json').read_text())['files']
+
+    def copy_library(src, dst):
+        source = pathlib.Path(src)
+        name = source.relative_to(package).as_posix()
+        info = source.lstat()
+        if not stat.S_ISREG(info.st_mode) or name not in files or info.st_size < 65536 or not name.endswith(('.dll', '.so')):
+            return shutil.copy2(src, dst)
+        mode = stat.S_IMODE(info.st_mode) & ~0o222
+        if prior is not None:
+            candidate = prior / name
+            try:
+                old = candidate.lstat()
+                if (stat.S_ISREG(old.st_mode) and old.st_uid == os.geteuid()
+                        and stat.S_IMODE(old.st_mode) == mode and old.st_size == info.st_size
+                        and candidate.resolve() == candidate
+                        and hashlib.sha256(candidate.read_bytes()).hexdigest() == files[name]):
+                    os.link(candidate, dst, follow_symlinks=False)
+                    return dst
+            except OSError:
+                pass  # Missing previous build or filesystem without hard links.
+        shutil.copy2(src, dst)
+        os.chmod(dst, mode)
+        return dst
+
+    # copytree creates an exclusive destination. Activation still copies to an independent current/.
+    shutil.copytree(package, destination, copy_function=copy_library)
+
+
 def main():
     if os.geteuid() and pwd.getpwuid(os.geteuid()).pw_name != 'dwemer':
         raise PermissionError('Use reignctl to manage retained builds')
@@ -96,6 +135,9 @@ def main():
             raise ValueError('Redirected runtime directories are not supported')
     (ROOT / 'rollback-metadata').mkdir(mode=0o700, exist_ok=True)
     action = sys.argv[1]
+    if action == 'retain':
+        retain(pathlib.Path(sys.argv[2]).resolve(), sys.argv[3])
+        return
     if action == 'record':
         record_current()
         return

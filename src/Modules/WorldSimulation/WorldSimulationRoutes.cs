@@ -76,8 +76,8 @@ namespace ReignServer
 #endif
 #endif
             routes.Post("/events/social/approaches/roll", request => WorldSimulationService.SocialEventApproachRollApi(request.JsonBody));
-            routes.Post("/events/social/turn", request => Program.RunInteractiveRequest(() => WorldSimulationService.SocialEventTurnApi(request.JsonBody)));
-            routes.Post("/events/social/turn-plan", request => Program.RunInteractiveRequest(() => WorldSimulationService.SocialEventTurnPlanApi(request.JsonBody)));
+            routes.Post("/events/social/turn", request => InteractiveRequests.RunInteractiveRequest(() => WorldSimulationService.SocialEventTurnApi(request.JsonBody)));
+            routes.Post("/events/social/turn-plan", request => InteractiveRequests.RunInteractiveRequest(() => WorldSimulationService.SocialEventTurnPlanApi(request.JsonBody)));
             routes.Post("/campaign-commands/report", request => WorldSimulationService.CampaignCommandReportApi(request.JsonBody));
             routes.Post("/campaign-commands/judge", request => WorldSimulationService.CampaignCommandJudgeApi(request.JsonBody));
         }

@@ -58,11 +58,16 @@ flowchart LR
 
 ## Process composition
 
+Keep route registration at the feature root, workflow logic in the owning feature folder and SQL in Data. For a new chat driver, implement the existing provider interface under Platform/Providers/Drivers and register it in the ordered provider list. The Transport folder owns the HTTP and streaming lifecycle. Configuration owns provider selection settings. Provider checks live in Verification.
+
+A Verification directory is excluded from the verification-free build. A file ending in .Verification.cs can also contain runtime reporting code. Keep it alongside its primary partial unless the entire file is test-only. Update the source locator and project exclusions together.
+
+
 `internal static partial class Program` (namespace `ReignServer`) is now only the host: `Platform/Program.cs`
 (the core fields, `Main`, `RunServer`, the startup helpers, `HandleClient`, the campaign request gate,
-`RunInteractiveRequest`, `ControlCenterHtml` and `HttpRequest`), `Platform/Program.HttpIngress.cs` (ingress limits,
+`ControlCenterHtml` and `HttpRequest`), `Platform/Program.HttpIngress.cs` (ingress limits,
 `ReadRequest`, response writers), the router (`Platform/RouteTable.cs`, `Platform/Program.PlatformRoutes.cs`) and the
-bootstrap files `Platform/ServerActivation.cs` and `Platform/InitializationReadiness.cs`. No module file is a
+bootstrap files `Platform/Host/ServerActivation.cs` and `Platform/Host/InitializationReadiness.cs`. No module file is a
 `Program` partial (P3-3). Every domain module is its own `internal static partial class <Module>Service`:
 `DialogueService`, `CharactersService`, `WorldSimulationService`, `RelationshipsService`, `PersistenceService`,
 `ReputationService`, `DiplomacyService`, `CourtService`, `PortraitsService`, `GovernmentService`, `RebellionService`
@@ -71,6 +76,8 @@ and `SpymasterService`, and registers its routes from an `internal static class 
 
 | Service | Files (in `src/Modules/Platform`) |
 |---|---|
+| `InteractiveRequests` | `Host/InteractiveRequests.cs` tracks interactive work and signals background workers |
+| `PromptRuntimeCache` | `Prompts/PromptRuntimeCache.cs` owns template snapshots and eviction |
 | `LlmProviderService` | `Providers/`: `LlmTransport` (`ChatWithLlm`, provider requests), `ProviderMiddleware`, `CodexAppServerProvider`, `CodexRuntime*`, `CodexFailureRecovery`, `CodexPerformance*`, `LlmProviderProfiles`, `LlmProviderControlCenter`, and the provider contract tests |
 | `SettingsService` | `Settings`, `SettingsSecretVault`, `LinuxSecretVault`, `GlobalKeyBridge`, `RuntimeData` and the `*Options` files |
 | `PromptService` | `PromptTemplates`, `DefaultPromptTemplates`, `PromptEditorPersistence` |
@@ -81,15 +88,15 @@ and `SpymasterService`, and registers its routes from an `internal static class 
 | `VerificationService` | `VerificationLab*`, `ArchitectureSelfTests`, `RouteTableContractSelfTests`, `PipelineTestRunner`, `DefaultTestCases` |
 
 The main turn handlers that were `Program.<Area>.cs` files are module service files: Dialogue's
-`Memory/MemoryStore.cs`, `Memory/MemoryPacket.cs`, `Memory/MemoryRetrieval.cs`, `Memory/ContextPulls.cs`,
-`Conversation/DialogueTurns.cs` (`/dialogue/respond`, `/dialogue/history`), `Conversation/EventConversations.cs`
-and `Prompts/PromptContext.cs` (`DialogueService`); Characters' `CharacterConstruction.cs` and
+`Memory/Retrieval/MemoryStore.cs`, `Memory/Retrieval/MemoryPacket.cs`, `Memory/Retrieval/MemoryRetrieval.cs`, `Memory/Retrieval/ContextPulls.cs`,
+`Conversation/Turns/DialogueTurns.cs` (`/dialogue/respond`, `/dialogue/history`), `Conversation/Turns/EventConversations.cs`
+and `Prompts/Composition/PromptContext.cs` (`DialogueService`); Characters' `CharacterConstruction.cs` and
 `CharacterProfiles.cs` (`CharactersService`); Portraits' `PortraitRequests.cs` (`PortraitsService`). Member names
 did not change and no overload group was split. Static fields that moved out of `Program` have side-effect-free
 initializers, so initializing them with their new class instead of with `Program` does not change behaviour.
 
-LLM chat providers implement `ILlmProvider` (`Providers/ILlmProvider.cs`): the Codex subscription, OpenRouter,
-Ollama Cloud and an OpenAI-compatible fallback (NanoGPT and custom endpoints) in `Providers/ChatProviders.cs`.
+LLM chat providers implement `ILlmProvider` (`Providers/ILlmProvider.cs`): the Codex subscription, Ploofy, OpenRouter,
+Ollama Cloud and an OpenAI-compatible fallback (NanoGPT and custom endpoints) in `Providers/Drivers/ChatProviders.cs`.
 `LlmProviders.Select` picks one in that order, and `ChatWithLlm` dispatches through it. The HTTP providers share
 the campaign provider wait and `ProviderMiddleware` (concurrency slots, response cache, streaming).
 
@@ -100,7 +107,7 @@ in the client tests.
 `Main` (`Platform/Program.cs`) runs in this order:
 
 1. Commands that run before normal startup. `--import-tavern-native-sources`
-   (`Portraits/PreparedTavernPortraitSources.cs`) is checked first. Then a `--run-verification` process is forced
+   (`Portraits/Sources/PreparedTavernPortraitSources.cs`) is checked first. Then a `--run-verification` process is forced
    onto the isolated `ReignValidation` database (`REIGN_VALIDATION_MODE=1`). Then `--activate-only` (which must not
    touch campaign storage) and `--continuity-repair` (which repairs a campaign schema) run and exit.
 2. `RunServer`: more one-shot commands (`--author-character-narratives`, `--complete-delete-all`,
@@ -134,7 +141,7 @@ checks the table against the pre-table route inventory, gate decisions and prece
 4. Writes the JSON response, logs it, releases the campaign access, deletes any unconsumed upload and returns the
    ingress reservations in `finally`.
 
-Interactive LLM routes are wrapped in `RunInteractiveRequest(...)`, which counts and traces in-flight interactive
+Interactive LLM routes are wrapped in `InteractiveRequests.RunInteractiveRequest(...)`, which counts and traces in-flight interactive
 requests; background work checks `InteractiveRequestActiveOrRecent` and defers while one is active or recent.
 
 ### Ingress limits
@@ -155,7 +162,7 @@ and 128 MiB of buffered JSON shared across all connections. Repeated framing or 
 - Exempt (no lease): `/health`, the Control Center shell and assets, `/api/shutdown`, `/save-sync/*`,
   `/api/save-sync/*`, the campaign export/import/delete/delete-all/cleanup routes, `/tests/*` except `/tests/live*`,
   and `/verification/*`. The exempt routes that change campaigns take the write lock themselves: Save Sync register,
-  load and finalize (`Persistence/SaveSync.cs`) and the campaign backup operations (`Persistence/CampaignBackups.cs`).
+  load and finalize (`Persistence/SaveSync/SaveSync.cs`) and the campaign backup operations (`Persistence/Backups/CampaignBackups.cs`).
 - The exemptions are declared on the routes (`.WithoutCampaignGate()`) and as exempt areas (`CampaignGateExemptArea`) in
   the module route files; `EnterCampaignRequestAccess` asks the route table. They apply to the path for every method,
   registered or not.
@@ -164,7 +171,7 @@ Documented lock order, outermost first: `CampaignDataGate`, then `CampaignBackup
 `DeleteAllScheduleLock` (innermost; never held across I/O or waits). Cold per-campaign schema initialisation takes
 `FileLock` (also exposed as `SettingsSaveGate`) before `CampaignSchemaLock`; `OpenCampaignConnection` throws if
 the reverse order is attempted. Other module-local lock orders are documented in comments at their call sites (for
-example `Dialogue/Actions/PlayerActionIntents.cs`, `Relationships/WorldRelationshipModel.cs`, `Platform/VerificationLab.cs`).
+example `Dialogue/Actions/PlayerActionIntents.cs`, `Relationships/Simulation/WorldRelationshipModel.cs`, `Platform/Verification/VerificationLab.cs`).
 
 ## Storage
 
@@ -190,7 +197,7 @@ database is `reign` and validation runs use `ReignValidation`.
   about 255 `CREATE TABLE` statements in 88 source files. Each module README lists the tables it creates.
 - Files under the data root (`REIGN_DATA_ROOT`, else `data/` beside the executable): `settings.json`, prompts,
   logs, campaign folders, Save Sync stores and vectors. Secrets go through `LinuxSecretVault` /
-  `SettingsSecretVault`; shared provider keys come from the global key bridge (`Platform/GlobalKeyBridge.cs`).
+  `SettingsSecretVault`; shared provider keys come from the global key bridge (`Platform/Settings/GlobalKeyBridge.cs`).
 
 ## Verification compiled into the server
 
@@ -199,10 +206,10 @@ The shipped server contains its own test system. It is not a separate test proje
 - Self-test suites are static `Run*SelfTests` / `Run*Tests` / `Run*Checks` methods in `*SelfTests.cs`,
   `*Tests.cs`, `*ContractTests.cs`, fixture and replay files inside each module folder. Some product types expose
   `*ForTests` hooks used only by these suites.
-- `Platform/VerificationLab.cs` aggregates them into tiers (`quick`, `offline`, `live-llm`, `game`, `all`) and named
+- `Platform/Verification/VerificationLab.cs` aggregates them into tiers (`quick`, `offline`, `live-llm`, `game`, `all`) and named
   suites (`--suite`, for example `contracts`, `pipeline`, `memory_precision`, `government`, `spymaster`,
   `social_reputation`, `campaign_command`, `rebellion`, `shadow_world`, `long_run`, `provider_faults`,
-  `war_economy_options`, `interaction_architecture`, `baselines`). `Platform/ArchitectureSelfTests.cs` holds
+  `war_economy_options`, `interaction_architecture`, `baselines`). `Platform/Verification/ArchitectureSelfTests.cs` holds
   architecture and source-text contract checks.
 - Command-line entry points in `Main`/`RunServer`: `--run-verification` (with `--tier`, `--suite`, `--seed`,
   `--repeat`, `--fail-fast`, `--json`), `--cancel-verification`, `--run-tests`, and about 25 targeted flags such as
@@ -229,18 +236,18 @@ The shipped server contains its own test system. It is not a separate test proje
 The default build is unchanged and still ships everything above. Building with
 `-p:ReignExcludeVerification=true` defines `REIGN_EXCLUDE_VERIFICATION` and removes the compiled-in test system:
 
-- Sources left out: `src/**/*SelfTests*.cs`, `src/**/*Tests.cs`, `src/**/*Fixtures.cs`, `Platform/VerificationLab.cs`
+- Sources left out: `src/**/*SelfTests*.cs`, `src/**/*Tests.cs`, `src/**/*Fixtures.cs`, `Platform/Verification/VerificationLab.cs`
   with its `VerificationLab.Contracts.cs`, `VerificationLab.Suites.cs` and `VerificationLab.Support.cs` partials,
-  `Platform/VerificationSourceLocator.cs`, `Platform/CodexPerformanceVerification.cs`,
-  `Court/CapitalAmbassadorTestSystem.cs`, `Portraits/BackgroundPortraitContracts.cs` and
-  `Dialogue/Gossip/PersonalGossipCompositionProbe.cs`.
+  `Platform/Verification/VerificationSourceLocator.cs`, `Platform/CodexPerformanceVerification.cs`,
+  `Court/Verification/CapitalAmbassadorTestSystem.cs`, `Portraits/Verification/BackgroundPortraitContracts.cs` and
+  `Dialogue/Gossip/Verification/PersonalGossipCompositionProbe.cs`.
 - `#if !REIGN_EXCLUDE_VERIFICATION` guards the product call sites that reach them: the `Run*SelfTests` aggregators
   inside product files, the `--run-*` / `--cancel-verification` dispatch in `RunServer` (the flavour refuses those
   flags with exit code 1 instead of starting the server), the `/tests/*` and `/verification/*` route
   registrations, and the module self-test routes (`/court/tests`,
   `/court/foreign-ambassadors/test`, `/rebellions/tests`, `/world-history/tests`, `/world-test/tests`,
   `/arrests/test/contracts`, `/gossip/test`). Those routes take the normal "Unknown route." 404 path.
-- The live-test bridge (`WorldSimulation/LiveInteractionTest.cs`), the final conversation gauntlet store and provider
+- The live-test bridge (`WorldSimulation/LiveTesting/LiveInteractionTest.cs`), the final conversation gauntlet store and provider
   budget, and the social-balance harness stay compiled because product paths consult them (prompt-override
   authorization, relationship-worker pauses, the LLM retry budget); only their verification-only methods are guarded.
 - The validator still builds and tests the default flavour. Nothing ships the test-free flavour yet.
@@ -250,7 +257,7 @@ The default build is unchanged and still ships everything above. Building with
 `services/vector-worker/worker.py` is a local HTTP service (default loopback port 5102) for semantic memory:
 FastEmbed ONNX `BAAI/bge-small-en-v1.5` embeddings with local Qdrant, ColBERT late-interaction discovery, memory
 selection/reranking and dialogue claim validation helpers. The server owns its lifetime: the semantic memory
-subsystem (`Dialogue/Memory/SemanticMemory.cs`) starts it with `REIGN_VECTOR_PYTHON` against the data directory, monitors
+subsystem (`Dialogue/Memory/Indexing/SemanticMemory.cs`) starts it with `REIGN_VECTOR_PYTHON` against the data directory, monitors
 `/health`, and stops it on shutdown. When semantic retrieval is unavailable, memory retrieval falls back to
 PostgreSQL full-text search. See
 `services/vector-worker/README.md`.
@@ -322,7 +329,7 @@ lands.
    chain, and gate exemptions are declared on the routes instead of in a separate list. Landed: every route is
    registered in the table and the chain is gone.
 3. Shared helpers (`ReadString`, `TestDict`, `QuerySql`, `ExecuteSql` and similar) move to a static `ServerCore`.
-   Partly landed: `Platform/ServerCore.cs` holds the stateless helpers (the `Read*`/`TestDict`/`TestList` family,
+   Partly landed: `Platform/Host/ServerCore.cs` holds the stateless helpers (the `Read*`/`TestDict`/`TestList` family,
    `FirstNonEmpty`, the shared `Json` serializer, `UnwrapJsonResponse`, `TryParseStrictJsonObject`,
    `TryParseJsonObject`, `CanonicalJson`, `CanonicalizeJsonValue`, and the stateless PostgreSQL helpers
    `AddSqlParameters`, `IsTransientDatabaseContention`, `IsStalePostgreSqlPreparedPlan`, `ResetPostgreSqlPreparedPlans`,

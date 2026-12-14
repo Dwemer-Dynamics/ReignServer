@@ -116,10 +116,13 @@ Engine owns intoxication, recovery and tolerance; stateUpdates cannot change the
 
         private static void EnsureIntoxicationSchema(ReignDbConnection connection)
         {
+            const string marker = "conversation_intoxication_schema";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             // Campaign schemas and their tables are cloned atomically by Save Sync.
             // Restored state seeds a new history branch instead of resetting sobriety.
             DialogueSchema.CreateConversationIntoxication(connection);
             DialogueSchema.CreateConversationDrinkScene(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         private static double IntoxicationEndurance(Dictionary<string, object> profile, Dictionary<string, object> characteristics)

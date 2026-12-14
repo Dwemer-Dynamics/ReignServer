@@ -351,7 +351,8 @@ active=1,required=$required,last_day=$day,details_json=$details,updated_ts=$ts
 WHERE relationship_pair_provenance.active<>1
 OR relationship_pair_provenance.required<>$required
 OR relationship_pair_provenance.last_day<>$day
-OR relationship_pair_provenance.details_json<>$details;", parameters, transaction);
+OR relationship_pair_provenance.details_json<>$details;", parameters, transaction,
+                skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> SelectCharacterPublicStanding5(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

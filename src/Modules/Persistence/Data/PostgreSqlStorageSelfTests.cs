@@ -440,6 +440,13 @@ DROP COLUMN manual_origin_timeline_id,DROP COLUMN manual_origin_lineage_id,DROP 
                         && ReadCampaignMigrationVersion(raw, null) == NativeEditorOwnershipCampaignMigrationVersion - 1,
                         "A no-initialization reader identifies a legacy campaign before any data or schema mutation.");
 
+                var preview = PreviewCampaignMigration(campaign);
+                add("migration_preview_preserves_legacy_schema",
+                    ReadString(preview, "status", "") == "pending"
+                    && ReadInt(preview, "currentVersion", -1) == NativeEditorOwnershipCampaignMigrationVersion - 1
+                    && ReadDictionaryList(preview, "pending").Count == LatestCampaignMigrationVersion - NativeEditorOwnershipCampaignMigrationVersion + 1
+                    && ReadInt(PreviewCampaignMigration(campaign), "currentVersion", -1) == NativeEditorOwnershipCampaignMigrationVersion - 1,
+                    "A repeated preview lists only pending steps and does not upgrade a legacy campaign.");
                 ReignPostgreSqlStorage.CloneCampaignToSnapshot(campaign, older);
                 bool LegacyUnowned(ReignDbConnection connection)
                 {

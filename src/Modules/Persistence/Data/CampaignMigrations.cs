@@ -150,6 +150,43 @@ CHECK(scheduled_due_day<=issued_day AND issued_day<=expires_day),
 PRIMARY KEY(campaign_id,timeline_id,restore_generation,action_id));");
         }
 
+        // Inspect only an existing registration. Opening a campaign normally would upgrade it.
+        internal static Dictionary<string, object> PreviewCampaignMigration(string campaignId)
+        {
+            var result = new Dictionary<string, object>
+            {
+                ["ok"] = false, ["status"] = "unavailable",
+                ["requiredVersion"] = LatestCampaignMigrationVersion
+            };
+            if (string.IsNullOrWhiteSpace(campaignId)) return result;
+            using var connection = ReignPostgreSqlStorage.TryOpenRegisteredCampaignConnection(
+                campaignId, initializeInfrastructure: false, boundedMaintenance: true);
+            if (connection == null) return result;
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SET TRANSACTION READ ONLY";
+            command.ExecuteNonQuery();
+            command.CommandText = "SELECT to_regclass('schema_meta') IS NOT NULL";
+            if (command.ExecuteScalar() is not true) return result;
+            command.CommandText = "SELECT value FROM schema_meta WHERE key=@key";
+            command.Parameters.AddWithValue("key", CampaignMigrationVersionKey);
+            object marker = command.ExecuteScalar();
+            int version = 0;
+            if (marker != null && !int.TryParse(marker.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out version))
+            {
+                result["status"] = "invalid_marker";
+                return result;
+            }
+            result["currentVersion"] = version;
+            result["ok"] = version <= LatestCampaignMigrationVersion;
+            result["status"] = version > LatestCampaignMigrationVersion ? "newer_than_server"
+                : version == LatestCampaignMigrationVersion ? "current" : "pending";
+            result["pending"] = CampaignSchemaMigrations.Where(step => step.Version > version)
+                .Select(step => new Dictionary<string, object> { ["version"] = step.Version, ["name"] = step.Name }).ToList();
+            return result;
+        }
+
         // Applies every numbered migration above the schema's recorded version.
         // Requires the baseline (schema_meta) to exist. Each migration runs in
         // its own transaction under the campaign schema mutation advisory lock

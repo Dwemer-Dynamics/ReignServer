@@ -20,12 +20,7 @@ For example, a personally meaningful public dance invitation can be shared_activ
 When there is no meaningful feeling or personal question, return one topic=impression entry classifying this exchange's privacy, with excitement/curiosity/hurt=0.
 That privacy-only entry grants no sharing intent: the server uses actual applied conversation relationship changes for impressions.
 Missing, malformed or unsupported privacy classification permits no gossip, including an impression that the encounter occurred.
-Each entry is {topic:'family|relationship|intimacy|politics|shared_activity|gift|question|conversation|impression',subjectId:'',
-evidenceQuote:'exact current player/NPC words',confidence:0.0,excitement:0,curiosity:0,hurt:0,
-privacy:'public|personal|intimate|secret',existencePrivacy:'public|personal|intimate|secret',
-confidenceOwnerIds:[],promisedSecrecy:false,ownCompromising:false,question:false,
-targets:[{heroId:'',evidenceQuote:'exact supporting current words',relevant:false,hurt:0,grievance:0,knownJealousy:false,knownEnvy:false}]}.
-For excitement, curiosity, hurt and every target's hurt/grievance, use ONLY the exact integer values 0, 25, 50, 75 or 100.
+" + GossipSignalFields + @"For excitement, curiosity, hurt and every target's hurt/grievance, use ONLY the exact integer values 0, 25, 50, 75 or 100.
 Intermediate values and decimals are invalid and the server discards them. These are evidence categories, not probabilities.
 Choose the lower supported category when uncertain. Levels: 0 absent; 25 mild; 50 personally meaningful interest, grievance or competitive opportunity;
 75 strong excitement/hurt/persistent curiosity or desire to provoke a rival; 100 exceptional or defining.
@@ -38,7 +33,25 @@ Confidence must be >=0.80. Targets use your own known relationships and concerns
 The topic must concern a real encounter or received report. Preserve fact vs question vs belief; a quoted insult or friendly correction is not automatically hostility.
 The entry's evidenceQuote identifies the actual encounter or report to share. Keep a separate exact NPC quote establishing recipient-directed intent in targets.evidenceQuote; do not replace the story's source with only a plan or hypothetical statement about telling it later.
 Use a stable topic category and subject across repeated discussion. Do not invent probabilities, destinations or deliveries.
-Every entry must classify the most private source fact actually disclosed anywhere in this accepted exchange and the privacy of the encounter's existence separately.
+" + GossipPrivacyRules;
+
+        private const string GossipSignalFields = @"Each entry is {topic:'family|relationship|intimacy|politics|shared_activity|gift|question|conversation|impression',subjectId:'',
+evidenceQuote:'exact current player/NPC words',confidence:0.0,excitement:0,curiosity:0,hurt:0,
+privacy:'public|personal|intimate|secret',existencePrivacy:'public|personal|intimate|secret',
+confidenceOwnerIds:[],promisedSecrecy:false,ownCompromising:false,question:false,
+targets:[{heroId:'',evidenceQuote:'exact supporting current words',relevant:false,hurt:0,grievance:0,knownJealousy:false,knownEnvy:false}]}.
+";
+
+        // Even everyday exchanges can disclose a confidence. Keep the complete
+        // privacy and public-witness rules and the same structured fields.
+        private const string EverydayGossipRules = @"Private source classification: return gossipSignals as an array.
+Classify an actual encounter or received report, preserving fact, question and belief. For ordinary talk use one topic=impression with zero feelings and no sharing intent. Never invent a motive. Unsupported privacy permits no gossip.
+Only supported personal feelings or unresolved questions justify a detailed topic. For an actual commitment to consult a known person use topic=question and question=true with the exact question including limitations. A player's request, hypothetical, refusal or settled news is insufficient.
+" + GossipSignalFields + @"Confidence >=0.80. Use only 0 absent, 25 mild, 50 personally meaningful, 75 strong or 100 defining for feelings and grievance. Choose lower when uncertain. Keep topic and subject stable.
+Quote the actual encounter separately from exact visible reply evidence for each known target. Your hurt is distinct from targets.hurt, your desire to provoke that person through this disclosure. Grievance is perceived injury, never proof or intent. One target quote must support all its nonzero fields. Do not infer hidden feelings.
+" + GossipPrivacyRules;
+
+        private const string GossipPrivacyRules = @"Every entry must classify the most private source fact actually disclosed anywhere in this accepted exchange and the privacy of the encounter's existence separately.
 Use an exact nonempty current player/NPC evidenceQuote for privacy-only entries too; do not copy a background profile or retrieved conversation.
 Always supply privacy, existencePrivacy, promisedSecrecy and ownCompromising, including explicit false values when applicable.
 An explicit confidence is secret even when you feel no urge to discuss it. If asked to hide that this discussion happened, existencePrivacy is secret.
@@ -79,7 +92,7 @@ The server independently binds the exact public quotation to accepted source tur
 Use public_accusation or public_commendation when the author makes a substantive public allegation or commendation. Its subject is the person praised or accused, who can be absent. A name used to address the listener is separate. Give the actual subject's spoken name and keep the original attribution, exact words and qualifications. An allegation establishes only who said it. A defense, opinion on policy, performance, denial or quotation of somebody else's words does not make its speaker the accuser. Use public_familiarity for an intimate form of address that actually risks a breach of public etiquette given the relationship and occasion, improper_flirtation for overt improper courtship, or sovereign_humiliation for a deliberate insult to the sovereign being addressed. A publicly addressed endearment may qualify even if the other person does not reciprocate. Family affection, friendly manners, disagreement and a discussion of love do not establish a breach. Use none for routine conduct. For reciprocal_married_flirtation supply reciprocalQuote from the other participant's publicly spoken response in this same exchange. Your character decides freely what to say.";
 
         private static string BuildPersonalGossipPrompt(string campaign, string hero, Dictionary<string, object> payload, List<string> sourceIds,
-            bool separateIdentitySystemMessage = false, bool omitLocalContacts = false)
+            bool separateIdentitySystemMessage = false, bool omitLocalContacts = false, bool brief = false)
         {
             if (ReadBool(payload, "officialMemoryFirewall", false)) return "";
             if (!ReadBool(PersonalGossipSettings(), "enabled", true))
@@ -105,7 +118,7 @@ Use public_accusation or public_commendation when the author makes a substantive
                     bool fresh = GossipAcceptPresence(c, payload);
                     if (fresh) PublishReadyPersonalGossip(c, campaign, payload);
                     if (fresh) DeliverPersonalGossip(c, campaign, timeline, day);
-                    text.AppendLine(PersonalGossipSignalContract);
+                    text.AppendLine(brief ? EverydayGossipRules : PersonalGossipSignalContract);
                     // Contact selection itself signals proximity, even without the
                     // suffix. Preserve delivery and history, omit that list only.
                     if (fresh && !omitLocalContacts)

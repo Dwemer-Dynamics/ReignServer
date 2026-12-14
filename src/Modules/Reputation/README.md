@@ -11,17 +11,17 @@ the social-balance test harness.
 
 The [relationship source and consumer registry](../../../docs/server/WitnessRelationSources.md) records who owns each direct change, which incidents can change an observer’s opinion, and what needs proof at conversion.
 
-`WitnessedIncidents.cs` records numbered, accepted events and observer decisions.
+`Witnesses/WitnessedIncidents.cs` records numbered, accepted events and observer decisions.
 `Data/ReputationStore.WitnessedIncidents.cs` owns the versioned SQL records and
 their visibility after Save Sync restores. The accepted dialogue transaction binds
 public words to their author and admitted listeners. World Test distinguishes
 firsthand knowledge, protective silence, delivery intent and actual relation effects.
 
 - `ReputationRoutes.cs`: this module's route registrations (see `Platform/RouteTable.cs`).
-- `SocialReputation.cs`, `ExpandedSocialReputation.cs`, `CharacterSocialProfile.cs`, `PublicStanding.cs`.
-- `CourtSocialReputation.cs`, `RulerFavorContact.cs`, `WhoremongerReputation.cs`.
-- `SocialBalanceTest.cs`: the social-balance harness and its routes (with its `SocialBalanceTest.Profiles.cs` and
-  `SocialBalanceTest.Status.cs` partials).
+- `Social/SocialReputation.cs`, `Social/ExpandedSocialReputation.cs`, `Social/CharacterSocialProfile.cs`, `Standing/PublicStanding.cs`.
+- `Standing/CourtSocialReputation.cs`, `Standing/RulerFavorContact.cs`, `Social/WhoremongerReputation.cs`.
+- `Simulation/SocialBalanceTest.cs`: the social-balance harness and its routes (with its `Simulation/SocialBalanceTest.Profiles.cs` and
+  `Simulation/SocialBalanceTest.Status.cs` partials).
 
 ## Service class
 
@@ -65,7 +65,7 @@ Created by `EnsureSocialReputationSchema`, `EnsureRumorSchema`, `EnsureExpandedS
 `RunRumorSubsystemSelfTests` (CLI `--run-rumor-tests`), `RunSocialBalanceHarnessSelfTests`
 (`--run-social-balance-harness-tests`), `RunRulerFavorContactBatchSelfTests`, `RunWhoremongerSelfTests`,
 `RunWhoremongerDelayedConfirmationSelfTests`, all `ReputationService` members. VerificationLab suite `social_reputation`. Test files compiled into
-the server: `RulerFavorContactBatchSelfTests.cs`, `SocialBalanceTest.cs`, `WhoremongerReputationSelfTests.cs`.
+the server: `Verification/RulerFavorContactBatchSelfTests.cs`, `Simulation/SocialBalanceTest.cs`, `Verification/WhoremongerReputationSelfTests.cs`.
 
 ## Dependencies
 

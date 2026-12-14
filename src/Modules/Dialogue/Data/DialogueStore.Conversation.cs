@@ -61,11 +61,6 @@ AND o.payload_json::jsonb->'sourceEvidence'->>'status'='supported_span';", param
 WHERE status='active' AND speaker_id=$speaker AND (turn_id=$turn OR event_id=$event);", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> SelectConversationTurns12(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
-        {
-            return ReignDatabase.QuerySql(connection, "SELECT * FROM conversation_turns WHERE session_id=$session AND exchange_id=$exchange AND status='active' ORDER BY turn_order;", parameters, transaction);
-        }
-
         internal static List<Dictionary<string, object>> SelectConversationTurns13(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"SELECT * FROM (
@@ -425,6 +420,15 @@ ORDER BY turn_order DESC LIMIT 1;", parameters, transaction);
         {
             ReignDatabase.ExecuteSql(connection, @"UPDATE conversation_input_receipts SET projection_json=$json,updated_ts=$now
 WHERE input_id=$id AND restore_generation=$generation;", parameters, transaction);
+        }
+
+        // Retrieve originals once per distinct event. The caller still applies
+        // the current observer, time and timeline predicates to every turn.
+        internal static List<Dictionary<string, object>> SelectProjectionTurns(ReignDbConnection connection, string eventsJson)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT * FROM conversation_turns
+WHERE status='active' AND event_id IN (SELECT jsonb_array_elements_text(CAST($events AS jsonb)))
+ORDER BY event_id,accepted_sequence;", new Dictionary<string, object> { ["events"] = eventsJson });
         }
 
         internal static List<Dictionary<string, object>> SelectConversationTurns25(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

@@ -6,6 +6,17 @@ namespace ReignServer
     /// <summary>The Dialogue module's schema statements (tables, indexes and columns); every statement runs through <see cref="ReignDatabase"/>.</summary>
     internal static partial class DialogueSchema
     {
+        internal static void EnsureConversationTables(ReignDbConnection connection)
+        {
+            CreateConversationSessions(connection);
+            CreateIndexConversationSessionsNpc(connection);
+
+            CreateConversationTurns(connection);
+            CreateIndexConversationTurnsSession(connection);
+            CreateIndexConversationTurnsTs(connection);
+            CreateIndexConversationTurnsSpeakerTs(connection);
+        }
+
         internal static void CreateConversationActionOutbox(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             ReignDatabase.ExecuteSql(connection, "CREATE TABLE IF NOT EXISTS conversation_action_outbox (action_id TEXT PRIMARY KEY,timeline_id TEXT NOT NULL,fingerprint TEXT NOT NULL,payload_json TEXT NOT NULL);", parameters, transaction);

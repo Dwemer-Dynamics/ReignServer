@@ -224,8 +224,7 @@ For a continuity update linking earlier dialogue, include relatedTurnId, relatio
                 // Adjacent *complete* exchanges keep questions with answers and
                 // reciprocal questions. Historical evaluation still uses as-of guards.
                 long first = group.Min(r => ReadLong(r, "turn_order", 0)), last = group.Max(r => ReadLong(r, "turn_order", 0));
-                var nearby = DialogueStore.SelectConversationTurns41(connection, new Dictionary<string, object> {
-                    ["session"] = group.Key, ["first"] = Math.Max(0, first - 2), ["last"] = last + 4 });
+                var nearby = ConversationRecallStore.ActiveWindow(connection, group.Key, Math.Max(0, first - 2), last + 4);
                 result.AddRange(nearby.Where(r => MemoryTimeVisible(r, knowledge, connection)
                     && (ReadString(r, "speaker_id", "") == knowledge.NpcId || DialogueService.TextListFromJson(ReadString(r, "participants_json", "[]")).Contains(knowledge.NpcId))));
             }
@@ -238,7 +237,8 @@ For a continuity update linking earlier dialogue, include relatedTurnId, relatio
         // to the separate source-linked question state. A returned question needs
         // its answer too, but unrelated neighboring exchanges do not belong here.
         private static List<Dictionary<string, object>> ExpandPrecisionQuestionContext(ReignDbConnection connection,
-            List<Dictionary<string, object>> anchors, DialogueService.KnowledgeAccessContext knowledge)
+            List<Dictionary<string, object>> anchors, DialogueService.KnowledgeAccessContext knowledge,
+            IEnumerable<Dictionary<string, object>> neighbors = null)
         {
             var result = new List<Dictionary<string, object>>(anchors);
             string Spoken(Dictionary<string, object> row) => Regex.Replace(ObserverConversationText(ReadString(row, "text", ""),
@@ -267,7 +267,10 @@ For a continuity update linking earlier dialogue, include relatedTurnId, relatio
                 var ordered = group.OrderBy(row => ReadLong(row, "turn_order", 0)).ToList();
                 var first = ordered.First(); var last = ordered.Last();
                 long start = ReadLong(first, "turn_order", 0), end = ReadLong(last, "turn_order", 0);
-                var nearby = DialogueStore.SelectConversationTurns41(connection, TestDict("session", group.Key, "first", Math.Max(0, start - 2), "last", end + 4));
+                var nearby = neighbors == null
+                    ? ConversationRecallStore.ActiveWindow(connection, group.Key, Math.Max(0, start - 2), end + 4)
+                    : neighbors.Where(turn => ReadLong(turn, "turn_order", 0) >= Math.Max(0, start - 2)
+                        && ReadLong(turn, "turn_order", 0) <= end + 4).ToList();
                 // Inspect actual neighboring order before visibility filtering:
                 // hidden dialogue cannot be skipped to invent adjacency.
                 var previous = nearby.LastOrDefault(row => ReadLong(row, "turn_order", 0) < start);

@@ -8,8 +8,8 @@ treaties, incidents, war origins), political pressure, and clan accords.
 
 ## Main files
 
-`WorldDiplomacyDirector.cs`, `WorldDiplomacyDebug.cs`, `KingdomLeaderDiplomacy.cs`, `PoliticalPressureSystem.cs`,
-`ClanAccords.cs`; tests in `ClanAccordTests.cs` and `ClanAccordServerTests.cs`.
+`World/WorldDiplomacyDirector.cs`, `World/WorldDiplomacyDebug.cs`, `World/KingdomLeaderDiplomacy.cs`, `Pressure/PoliticalPressureSystem.cs`,
+`Accords/ClanAccords.cs`; tests in `Verification/ClanAccordTests.cs` and `Verification/ClanAccordServerTests.cs`.
 
 ## Service class
 
@@ -40,8 +40,8 @@ Relationships.)
 ## Self-tests
 
 `RunWorldDiplomacySelfTests` (CLI `--run-diplomacy-tests`), `RunPoliticalPressureSelfTests`,
-`RunClanAccordSelfTests`, `RunClanAccordServerSelfTests`, all `DiplomacyService` members. Test files compiled into the server: `ClanAccordTests.cs`,
-`ClanAccordServerTests.cs`; `WorldDiplomacyDebug.cs` backs the debug route.
+`RunClanAccordSelfTests`, `RunClanAccordServerSelfTests`, all `DiplomacyService` members. Test files compiled into the server: `Verification/ClanAccordTests.cs`,
+`Verification/ClanAccordServerTests.cs`; `World/WorldDiplomacyDebug.cs` backs the debug route.
 
 ## Dependencies
 

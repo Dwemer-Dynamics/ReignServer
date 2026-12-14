@@ -128,8 +128,7 @@ PY
             version=$target
         else
             version=$(date -u +%Y%m%d%H%M%S)-$$
-            install -d "$root/versions/$version"
-            cp -a "$package/." "$root/versions/$version/"
+            python3 "$source_root/scripts/reign_versions.py" retain "$package" "$version"
         fi
         chmod +x "$root/versions/$version/$executable"
         # Windows reads current/ through \\wsl.localhost, which cannot follow WSL symlinks, so it is a real copy.

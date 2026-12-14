@@ -10,12 +10,6 @@ namespace ReignServer
             return ReignDatabase.QuerySql(connection, "SELECT * FROM conversation_turns WHERE event_id=$id AND status='active';", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> SelectConversationTurns41(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
-        {
-            return ReignDatabase.QuerySql(connection, @"SELECT * FROM conversation_turns WHERE session_id=$session AND status='active'
-AND turn_order BETWEEN $first AND $last ORDER BY turn_order;", parameters, transaction);
-        }
-
         internal static List<Dictionary<string, object>> SelectConversationTurns42(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM conversation_turns WHERE event_id=$event AND status='active' ORDER BY turn_order;", parameters, transaction);

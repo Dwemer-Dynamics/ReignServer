@@ -18,7 +18,7 @@ LIB = ROOT / 'ReignServer/ProfileLibrary'
 SCHEMA = 'reign-narrative-v1'
 
 # Copy the exact runtime guard text and scale; fail if their declaration changes.
-runtime_source = (ROOT/'src/Modules/Characters/CharacterNarrative.cs').read_text(encoding='utf-8-sig')
+runtime_source = (ROOT/'src/Modules/Characters/Narrative/CharacterNarrative.cs').read_text(encoding='utf-8-sig')
 def runtime_strings(pattern):
     match = re.search(pattern, runtime_source, re.S)
     assert match, 'Canonical narrative metadata declaration changed.'

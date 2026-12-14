@@ -467,7 +467,7 @@ The pending commitments below are your own private dispatch ledger. Mention a pa
             row["status"] = status; row["payload_json"] = Json.Serialize(data);
         }
 
-        private static string BuildCommunicationPrompt(ReignDbConnection c, string hero, Dictionary<string, object> payload, List<string> sourceIds)
+        private static string BuildCommunicationPrompt(ReignDbConnection c, string hero, Dictionary<string, object> payload, List<string> sourceIds, bool brief = false)
         {
             if (ReadBool(payload, "officialMemoryFirewall", false)) return "";
             EnsureCommunicationSchema(c);
@@ -502,6 +502,12 @@ The pending commitments below are your own private dispatch ledger. Mention a pa
                 text.AppendLine(RenderContinuityRecord(id, "delivered_communication", hero, "", ReadDouble(row, "acquired_day", 0), 120, true,
                     "Private correspondence, attributed testimony rather than verified world facts: " + ReadString(data, "body", "")));
             }
+            // Retain the complete instructions beside any dispatch or delivery evidence.
+            if (brief && text.Length == CommunicationContract.Length)
+                return @"MESSAGES AND SUMMONS THAT REALLY HAPPEN
+communicationPlans=[] unless you explicitly and unconditionally commit to contacting a named NPC. Never author a player decision or address background dispatch to the player.
+Each {key, operation:'send|cancel', kind:'inform|ask|summon|summon_then_inform', recipientId, evidenceQuote, contentEvidence:[{turnId,quote}], destinationId, stayDays, delayDays} needs your exact first-person commitment or withdrawal. Reuse topic key and recipient on cancellation. Quote only intended accessible passages with original IDs or current_player/current_npc, preserving questions, amounts, dates and conditions. Never forward excluded confidences.
+Dispatch after conversation ends, delayDays=0 unless later promised. Summons require agreed fixed destination and stayDays 0.25–31.5. For summon_then_inform share only purpose until arrival. Dispatch, receipt, answer and arrival are distinct. No message grants consent or gameplay effects.";
             return text.ToString();
         }
 
