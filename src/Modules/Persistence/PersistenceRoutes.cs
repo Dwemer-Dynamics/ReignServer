@@ -14,7 +14,10 @@ namespace ReignServer
             routes.CampaignGateExemptArea("/save-sync/");
             routes.CampaignGateExemptArea("/api/save-sync/");
             routes.Get("/api/campaigns", request => OperationsService.ListCampaigns());
-            routes.Get("/api/campaigns/storage-audit", request => PersistenceService.CampaignStorageAuditApi());
+            routes.Get("/api/campaigns/storage-audit", request =>
+                request.Query.TryGetValue("previewMigrationFor", out string campaign)
+                    ? PersistenceService.PreviewCampaignMigration(campaign)
+                    : PersistenceService.CampaignStorageAuditApi());
             // Campaign backup export, import and deletion take the campaign gate themselves.
             routes.Get("/api/campaigns/export", (request, route) =>
             {

@@ -11,21 +11,21 @@ namespace ReignServer
 
         internal static Dictionary<string, object> RunInteractiveRequest(Func<Dictionary<string, object>> request)
         {
-            Interlocked.Increment(ref InteractiveRequestCount);
-            OperationsService.ReignTraceScope trace = OperationsService.BeginReignSpan("interaction.production", new Dictionary<string, object>
-            { ["activeRequests"] = Volatile.Read(ref InteractiveRequestCount) });
+            int active = Interlocked.Increment(ref InteractiveRequestCount);
             try
             {
-                return request();
-            }
-            catch (Exception ex)
-            {
-                trace.Fail(ex);
-                throw;
+                using var trace = OperationsService.BeginReignSpan("interaction.production", new Dictionary<string, object>
+                { ["activeRequests"] = active });
+                try { return request(); }
+                catch (Exception ex)
+                {
+                    trace.Fail(ex);
+                    throw;
+                }
             }
             finally
             {
-                trace.Dispose();
+                // Always release background work even if tracing failed to start or finish.
                 Interlocked.Exchange(ref LastInteractiveRequestCompletedUtcTicks, DateTime.UtcNow.Ticks);
                 Interlocked.Decrement(ref InteractiveRequestCount);
             }

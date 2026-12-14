@@ -330,6 +330,33 @@ namespace ReignServer
                 && ReadBool(subscriptionSafeRouting, "subscriptionSafeImplicit", false),
                 "Legacy explicit-cache settings cannot emit NanoGPT cache-provider routing fields that bypass subscription coverage.",
                 new Dictionary<string, object> { ["settings"] = legacyCacheSettings, ["body"] = outgoingCacheBody, ["routing"] = subscriptionSafeRouting });
+            var keyPayload = TestDict("promptEnvelope", TestDict("globalPrefixHash", PromptHash("shared rules")));
+            const string directChat = "https://api.openai.com/v1/chat/completions";
+            var originalMessages = new List<Dictionary<string, object>>
+            {
+                TestDict("role", "system", "content", "shared rules"),
+                TestDict("role", "user", "content", "unchanged")
+            };
+            var keyedBody = LlmProviderService.BuildChatRequestBody(legacyCacheSettings, keyPayload, originalMessages, "model");
+            string originalWire = Json.Serialize(keyedBody["messages"]);
+            var keyedRoute = ConfigurePromptCacheRouting(legacyCacheSettings, keyPayload, keyedBody, directChat, "model", "dialogue");
+            var nextBody = TestDict("messages", "different live turn", "stream", false);
+            var streamedBody = TestDict("stream", true);
+            ConfigurePromptCacheRouting(legacyCacheSettings, keyPayload, streamedBody, directChat, "model", "dialogue");
+            ConfigurePromptCacheRouting(legacyCacheSettings, keyPayload, nextBody, directChat, "model", "dialogue");
+            var proxyBody = TestDict("messages", "unchanged");
+            ConfigurePromptCacheRouting(legacyCacheSettings, keyPayload, proxyBody, directChat + "/other", "model", "dialogue");
+            var singleBody = TestDict("messages", "unchanged");
+            keyPayload["singleProviderAttempt"] = true;
+            ConfigurePromptCacheRouting(legacyCacheSettings, keyPayload, singleBody, directChat, "model", "dialogue");
+            add("prompt_cache_direct_prefix_isolation", keyedBody.ContainsKey("prompt_cache_key")
+                && Equals(keyedBody["prompt_cache_key"], nextBody["prompt_cache_key"])
+                && Json.Serialize(keyedBody["messages"]) == originalWire
+                && !streamedBody.ContainsKey("prompt_cache_key") && !proxyBody.ContainsKey("prompt_cache_key")
+                && !singleBody.ContainsKey("prompt_cache_key")
+                && ShouldRetryWithoutCache(keyedRoute, "unsupported_parameter prompt_cache_key")
+                && !ShouldRetryWithoutCache(keyedRoute, "timeout prompt_cache_key"),
+                "Direct cache hints reuse a stable prefix without changing content or proxy and single-attempt contracts.", keyedRoute);
             Dictionary<string, object> absentUsage = BuildPromptCacheDiagnostics(new Dictionary<string, object>(), new Dictionary<string, object> { ["eligible"] = true }, 1, "self_test", "self_test", "", false);
             add("prompt_cache_missing_usage", !ReadBool(absentUsage, "usageReported", true) && absentUsage.ContainsKey("cachedTokens") && absentUsage["cachedTokens"] == null && absentUsage["cacheHit"] == null, "Missing provider usage is represented as unreported rather than as zero tokens or a cache miss.", absentUsage);
             Dictionary<string, object> reportedUsage = BuildPromptCacheDiagnostics(new Dictionary<string, object>

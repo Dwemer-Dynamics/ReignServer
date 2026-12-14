@@ -40,34 +40,7 @@ namespace ReignServer
                 OperationsService.LogRequest(request, 200);
                 return RouteResponseWritten;
             }).WithoutCampaignGate();
-            routes.Get("/health", request =>
-            {
-                return new Dictionary<string, object>
-                {
-                    ["ok"] = true,
-                    ["service"] = "BannerlordReignServer",
-                    ["databaseName"] = ReignPostgreSqlOptions.FromEnvironment().Database,
-                    ["databaseSchemaVersion"] = ReignPostgreSqlStorage.DatabaseSchemaVersion,
-                    ["requiredDatabaseSchemaVersion"] = ReignPostgreSqlStorage.RequiredDatabaseSchemaVersion,
-                    ["databaseSchemaUpToDate"] = ReignPostgreSqlStorage.DatabaseSchemaVersion == ReignPostgreSqlStorage.RequiredDatabaseSchemaVersion,
-                    ["requiredCampaignMigrationVersion"] = PersistenceService.LatestCampaignMigrationVersion,
-                    ["characterEditorNativeOwnershipEnabled"] = CharactersService.OwnedAutomaticNotableDeliveryReady,
-                    ["protocolVersion"] = Reign.Core.Contracts.Platform.ReignInstallation.SupportedProtocol,
-                    ["serverVersion"] = Reign.Core.Contracts.Platform.ReignInstallation.TryLoadCurrent()?.Version ?? typeof(Program).Assembly.GetName().Version.ToString(3),
-                    ["contentVersion"] = Reign.Core.Contracts.Platform.ReignInstallation.TryLoadCurrent()?.ContentVersion ?? "development",
-                    ["dataDir"] = DataDir,
-                    ["processId"] = Process.GetCurrentProcess().Id,
-                    ["port"] = ActiveServerPort,
-                    ["managedBy"] = "ReignServer",
-                    [Reign.Core.Contracts.Actions.ReignRulerRecruitment.Capability] = Reign.Core.Contracts.Actions.ReignRulerRecruitment.Schema,
-                    // Exact additive capability: the route, preflight and legacy guards are wired.
-                    [Reign.Core.Contracts.Actions.TerminalActionReportProtocol.HealthCapabilityField] =
-                        Reign.Core.Contracts.Actions.TerminalActionReportProtocol.RequestSchema,
-                    // Additive: verified-load recovery, load proofs and admission-bound acks are wired.
-                    [Reign.Core.Contracts.Actions.TerminalActionReportProtocol.RecoveryHealthCapabilityField] =
-                        Reign.Core.Contracts.Actions.TerminalActionReportProtocol.RecoverySchema
-                };
-            }).WithoutCampaignGate();
+            routes.Get("/health", request => ServerHealth()).WithoutCampaignGate();
             routes.Post("/api/activate", request => ActivateRunningServer(request.JsonBody));
             routes.Get("/api/settings", request => SettingsService.SettingsForUi(SettingsService.LoadSettings()));
             routes.Get("/api/gameplay-options", request => SettingsService.ReignXpOptionsForClient());

@@ -347,8 +347,19 @@ namespace ReignServer
             string mode = ReadString(settings, "promptCacheMode", "implicit");
             bool eligible = ReadBool(payload, "promptCacheEligible", IsPromptCacheEligibleRequestType(requestType));
             bool nano = IsNanoGptApiUrl(apiUrl);
-            bool coolingDown = false;
-            bool routed = false;
+            // The routing hint belongs only to the direct chat endpoint. Proxies and
+            // subscription adapters keep their original wire format and implicit caching.
+            bool direct = apiUrl == "https://api.openai.com/v1/chat/completions"
+                && !LlmProviderService.UsesPloofy(settings) && !LlmProviderService.UsesCodexSubscription(settings);
+            var prefix = ReadDictionary(payload, "promptEnvelope");
+            string global = ReadString(prefix, "globalPrefixHash", "");
+            DateTime until = direct ? PromptCacheCooldownUntil(PromptCacheRouteKey(apiUrl, model)) : DateTime.MinValue;
+            bool coolingDown = until > DateTime.UtcNow;
+            bool routed = direct && eligible && !coolingDown && !ReadBool(payload, "singleProviderAttempt", false)
+                && !ReadBool(requestBody, "stream", false) && !requestBody.ContainsKey("prompt_cache_key")
+                && global.Length == 64 && global.All(Uri.IsHexDigit);
+            if (routed)
+                requestBody["prompt_cache_key"] = "reign-" + PromptHash(global + "|" + model).Substring(0, 32);
             requestBody.Remove("caching");
             requestBody.Remove("stickyprovider");
             requestBody.Remove("stickyProvider");
@@ -359,13 +370,18 @@ namespace ReignServer
                 ["eligible"] = eligible,
                 ["nanoGpt"] = nano,
                 ["openRouter"] = LlmProviderService.IsOpenRouterApiUrl(apiUrl),
-                ["cacheCapableRouteRequested"] = routed,
+                ["cacheProvider"] = direct ? "openai" : nano ? "nano_gpt"
+                    : LlmProviderService.IsOpenRouterApiUrl(apiUrl) ? "openrouter"
+                    : apiUrl == LlmProviderService.PloofyChatUrl ? "ploofy"
+                    : LlmProviderService.UsesCodexSubscription(settings) ? "codex_subscription" : "compatible",
+                ["prefixKeyRequested"] = routed,
+                ["cacheCapableRouteRequested"] = false,
                 ["subscriptionSafeImplicit"] = nano,
                 ["cooldownActive"] = coolingDown,
-                ["cooldownUntilUtc"] = "",
+                ["cooldownUntilUtc"] = coolingDown ? until.ToString("o") : "",
                 ["fallbackUsed"] = false,
                 ["attemptCount"] = 1,
-                ["prefix"] = ReadDictionary(payload, "promptEnvelope") ?? new Dictionary<string, object>()
+                ["prefix"] = prefix ?? new Dictionary<string, object>()
             };
         }
 
@@ -405,9 +421,12 @@ namespace ReignServer
 
         internal static bool ShouldRetryWithoutCache(Dictionary<string, object> routing, string error)
         {
-            if (!ReadBool(routing, "cacheCapableRouteRequested", false) || !ReadString(routing, "mode", "").Equals("prefer", StringComparison.OrdinalIgnoreCase)) return false;
             string lower = (error ?? "").ToLowerInvariant();
             if (lower.Contains("invalid_api_key") || lower.Contains("unauthorized") || lower.Contains("rate_limit") || lower.Contains("timeout") || lower.Contains("context_length")) return false;
+            if (ReadBool(routing, "prefixKeyRequested", false))
+                return lower.Contains("prompt_cache_key") && (lower.Contains("unsupported_parameter")
+                    || lower.Contains("unknown_parameter") || lower.Contains("unrecognized request argument"));
+            if (!ReadBool(routing, "cacheCapableRouteRequested", false) || !ReadString(routing, "mode", "").Equals("prefer", StringComparison.OrdinalIgnoreCase)) return false;
             bool explicitCacheRouteFailure = lower.Contains("no_cache_capable_provider")
                 || lower.Contains("cache_provider_unavailable")
                 || lower.Contains("no_fallback_available")
@@ -426,15 +445,18 @@ namespace ReignServer
 
         private static void UpdatePromptCacheAggregate(string requestType, string model, Dictionary<string, object> diagnostics, string error)
         {
-            string key = (requestType ?? "") + "|" + (model ?? "");
+            string provider = ReadString(diagnostics, "cacheProvider", "compatible");
+            string key = provider + "|" + (requestType ?? "") + "|" + (model ?? "");
             lock (PromptCacheStateLock)
             {
                 if (!PromptCacheAggregates.TryGetValue(key, out PromptCacheAggregate aggregate))
                 {
-                    aggregate = new PromptCacheAggregate { RequestType = requestType ?? "", Model = model ?? "" };
+                    aggregate = new PromptCacheAggregate { Provider = provider, RequestType = requestType ?? "", Model = model ?? "" };
                     PromptCacheAggregates[key] = aggregate;
                 }
                 aggregate.Calls++;
+                if (ReadBool(diagnostics, "prefixKeyRequested", false)) aggregate.PrefixKeyCalls++;
+                if (diagnostics.TryGetValue("cacheHit", out var hit) && hit is bool) aggregate.CacheReportedCalls++;
                 if (ReadBool(diagnostics, "eligible", false)) aggregate.EligibleCalls++;
                 if (ReadBool(diagnostics, "cacheCapableRouteRequested", false)) aggregate.RoutedCalls++;
                 if (ReadBool(diagnostics, "fallbackUsed", false)) aggregate.FallbackCalls++;
@@ -482,7 +504,7 @@ namespace ReignServer
             List<Dictionary<string, object>> stats;
             List<Dictionary<string, object>> cooldowns;
             long calls;
-            long usageReportedCalls;
+            long usageReportedCalls, cacheReportedCalls;
             long hitCalls;
             long promptTokens;
             long cachedTokens;
@@ -490,6 +512,9 @@ namespace ReignServer
             {
                 stats = PromptCacheAggregates.Values.OrderBy(x => x.RequestType).ThenBy(x => x.Model).Select(x => new Dictionary<string, object>
                 {
+                    ["provider"] = x.Provider,
+                    ["prefixKeyCalls"] = x.PrefixKeyCalls,
+                    ["cacheReportedCalls"] = x.CacheReportedCalls,
                     ["requestType"] = x.RequestType,
                     ["model"] = x.Model,
                     ["calls"] = x.Calls,
@@ -498,7 +523,7 @@ namespace ReignServer
                     ["fallbackCalls"] = x.FallbackCalls,
                     ["usageReportedCalls"] = x.UsageReportedCalls,
                     ["cacheHitCalls"] = x.HitCalls,
-                    ["hitRate"] = x.UsageReportedCalls > 0 ? Math.Round((double)x.HitCalls / x.UsageReportedCalls, 4) : 0d,
+                    ["hitRate"] = x.CacheReportedCalls > 0 ? Math.Round((double)x.HitCalls / x.CacheReportedCalls, 4) : 0d,
                     ["promptTokens"] = x.PromptTokens,
                     ["completionTokens"] = x.CompletionTokens,
                     ["cachedTokens"] = x.CachedTokens,
@@ -513,6 +538,7 @@ namespace ReignServer
                 cooldowns = PromptCacheCooldowns.Where(x => x.Value > DateTime.UtcNow).Select(x => new Dictionary<string, object> { ["route"] = PromptHash(x.Key).Substring(0, 16), ["untilUtc"] = x.Value.ToString("o") }).ToList();
                 calls = PromptCacheAggregates.Values.Sum(x => x.Calls);
                 usageReportedCalls = PromptCacheAggregates.Values.Sum(x => x.UsageReportedCalls);
+                cacheReportedCalls = PromptCacheAggregates.Values.Sum(x => x.CacheReportedCalls);
                 hitCalls = PromptCacheAggregates.Values.Sum(x => x.HitCalls);
                 promptTokens = PromptCacheAggregates.Values.Sum(x => x.PromptTokens);
                 cachedTokens = PromptCacheAggregates.Values.Sum(x => x.CachedTokens);
@@ -529,8 +555,9 @@ namespace ReignServer
                 {
                     ["calls"] = calls,
                     ["usageReportedCalls"] = usageReportedCalls,
+                    ["cacheReportedCalls"] = cacheReportedCalls,
                     ["cacheHitCalls"] = hitCalls,
-                    ["hitRate"] = usageReportedCalls > 0 ? Math.Round((double)hitCalls / usageReportedCalls, 4) : 0d,
+                    ["hitRate"] = cacheReportedCalls > 0 ? Math.Round((double)hitCalls / cacheReportedCalls, 4) : 0d,
                     ["promptTokens"] = usageReportedCalls > 0 ? (object)promptTokens : null,
                     ["cachedTokens"] = usageReportedCalls > 0 ? (object)cachedTokens : null,
                     ["tokenSavings"] = usageReportedCalls > 0 ? (object)cachedTokens : null,

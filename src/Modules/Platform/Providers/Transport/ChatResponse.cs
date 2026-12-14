@@ -85,7 +85,8 @@ namespace ReignServer
             Dictionary<string, object> routing, long durationMs, string error)
         {
             Dictionary<string, object> usage = ReadDictionary(raw, "usage") ?? new Dictionary<string, object>();
-            Dictionary<string, object> details = ReadDictionary(usage, "prompt_tokens_details") ?? new Dictionary<string, object>();
+            Dictionary<string, object> details = ReadDictionary(usage, "prompt_tokens_details")
+                ?? ReadDictionary(usage, "input_tokens_details") ?? new Dictionary<string, object>();
             Dictionary<string, object> pricing = ReadDictionary(raw, "x_nanogpt_pricing") ?? new Dictionary<string, object>();
             bool promptReported = usage.ContainsKey("prompt_tokens") || usage.ContainsKey("input_tokens");
             bool completionReported = usage.ContainsKey("completion_tokens") || usage.ContainsKey("output_tokens");

@@ -239,13 +239,17 @@ namespace ReignServer
                     DialogueService.CapturePromptEvidence(campaignId, correlationId, requestType, model, requestBody, envelopeDiagnostics, apiKey);
                     responseText = PostLlmProviderJson(selectedAdapter, apiUrl, apiKey, outboundJson, requestBody, settings, cacheRouting, correlationId, requestType, model, codexContext);
                 }
-                catch (Exception cacheRouteException) when (!singleAttempt && DialogueService.ShouldRetryWithoutCache(cacheRouting, cacheRouteException.Message))
+                catch (Exception cacheRouteException) when (!singleAttempt
+                    && (!ReadBool(cacheRouting, "prefixKeyRequested", false)
+                        || cacheRouteException.InnerException is WebException { Response: HttpWebResponse { StatusCode: HttpStatusCode.BadRequest } })
+                    && DialogueService.ShouldRetryWithoutCache(cacheRouting, cacheRouteException.Message))
                 {
                     DialogueService.StartPromptCacheCooldown(settings, apiUrl, model);
                     cacheRouting["fallbackUsed"] = true;
                     cacheRouting["attemptCount"] = 2;
                     cacheRouting["cacheRouteError"] = DialogueService.LimitText(cacheRouteException.Message, 1200);
                     cacheRouting["cooldownUntilUtc"] = DialogueService.PromptCacheCooldownUntil(DialogueService.PromptCacheRouteKey(apiUrl, model)).ToString("o");
+                    if (ReadBool(cacheRouting, "prefixKeyRequested", false)) requestBody.Remove("prompt_cache_key");
                     requestBody.Remove("caching");
                     requestBody.Remove("stickyprovider");
                     outboundJson = Json.Serialize(requestBody);
