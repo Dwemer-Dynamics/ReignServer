@@ -3,7 +3,7 @@
 Character identity and construction: who knows whom (identity and acquaintances), the character editor, character
 narratives and the profile library, traits and political beliefs, NPC lives, town notables, encountered residents,
 wanderers and the tavern house. The basic character upsert/construct routes are handled in
-`CharacterConstruction.cs` and `CharacterProfiles.cs` in this folder (`CharactersService`).
+`Profiles/CharacterConstruction.cs` and `Profiles/CharacterProfiles.cs` in this folder (`CharactersService`).
 
 > Checked against the source on 2026-11-17. [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) describes the whole server
 > and the restructuring direction. Feature docs: [NpcLives](../../../docs/server/NpcLives.md),
@@ -12,15 +12,15 @@ wanderers and the tavern house. The basic character upsert/construct routes are 
 
 ## Main files
 
-- Identity: `IdentitySystem.cs`, `IdentitySynchronizationPerformance.cs`, `ContextualSelfIntroduction.cs`,
-  `CourtAudienceIdentity.cs`.
-- Editor and narratives: `CharacterEditor.cs`, `CharacterNarrative*.cs`, `CharacterProfileLibrary.cs`,
-  `CharacterTraits.cs`, `TraitPercentages.cs`, `FoundationTraitRangeVNext.cs`, `DynamicCharacteristics.cs`,
-  `SkillAwareness.cs`, `PoliticalBeliefs.cs`, `PoliticalEvidence.cs`, `CharacterLifeState.cs`.
-- NPC lives and approaches: `NpcLives*.cs`, `NpcApproachConversation.cs`, `NpcLifeInvitationOpening.cs`.
-- Populations: `TownNotableProfiles.cs`, `EncounteredResidents.cs`, `EncounteredResidentActions.cs`,
-  `WandererPopulation.cs`, `CommonerHousehold.cs`, `CommonerRolePrompt.cs`.
-- Tavern house: `TavernHouseConversation.cs`, `TavernHouseActions.cs`.
+- Identity: `Identity/IdentitySystem.cs`, `Identity/IdentitySynchronizationPerformance.cs`, `Identity/ContextualSelfIntroduction.cs`,
+  `Identity/CourtAudienceIdentity.cs`.
+- Editor and narratives: `Editor/CharacterEditor.cs`, `CharacterNarrative*.cs`, `Profiles/CharacterProfileLibrary.cs`,
+  `Traits/CharacterTraits.cs`, `Traits/TraitPercentages.cs`, `Traits/FoundationTraitRangeVNext.cs`, `Traits/DynamicCharacteristics.cs`,
+  `Traits/SkillAwareness.cs`, `Traits/PoliticalBeliefs.cs`, `Traits/PoliticalEvidence.cs`, `Traits/CharacterLifeState.cs`.
+- NPC lives and approaches: `NpcLives*.cs`, `NpcLives/NpcApproachConversation.cs`, `NpcLives/NpcLifeInvitationOpening.cs`.
+- Populations: `Population/TownNotableProfiles.cs`, `Population/EncounteredResidents.cs`, `Population/EncounteredResidentActions.cs`,
+  `Population/WandererPopulation.cs`, `Population/CommonerHousehold.cs`, `Population/CommonerRolePrompt.cs`.
+- Tavern house: `Tavern/TavernHouseConversation.cs`, `Tavern/TavernHouseActions.cs`.
 - `narrative-editor-ui-contract.mjs`: Control Center UI contract script.
 
 ## Service class
@@ -29,7 +29,7 @@ Every file is `internal static partial class CharactersService` except `Characte
 calls `Program` members with an explicit `Program.` qualifier, and `Program` and the other modules call it as
 `CharactersService.X`; the members used across that boundary are `internal`. `CharactersRoutes.cs` (the
 `CharactersRoutes` class, called from `Platform/RouteTable.cs`) registers the service handlers;
-`CharacterConstruction.cs` and `CharacterProfiles.cs` were `Program` partials split from `Platform/Program.cs`. Dialogue, Relationships, WorldSimulation, Reputation, Court and
+`Profiles/CharacterConstruction.cs` and `Profiles/CharacterProfiles.cs` were `Program` partials split from `Platform/Program.cs`. Dialogue, Relationships, WorldSimulation, Reputation, Court and
 Platform call into it for identity, traits, profiles and NPC lives. Its static state (narrative and political-profile
 locks, the character editor authority cache, the town profile queue) lives in `CharactersService`. The self-tests
 listed below are `CharactersService` members.
@@ -66,11 +66,11 @@ files.
 `RunTownNotableProfileSelfTests`, `RunTownNotableNarrativePublicationTests`, `RunEncounteredResidentTests`,
 `RunWandererPopulationTests`, `RunStartingChildrenTests`, `RunTavernHouseContractTests`, `RunTavernHouseRosterTests`.
 
-Test files compiled into the server: `CharacterLifeStateSelfTests.cs`, `CharacterNarrativePersistenceTests.cs`,
-`CharacterNarrativeProviderTests.cs`, `CharacterNarrativeSelfTests.cs`, `ContextualSelfIntroductionSelfTests.cs`,
-`EncounteredResidentsTests.cs`, `NpcApproachConversationSelfTests.cs`, `NpcLifeInvitationOpeningSelfTests.cs`,
-`NpcLivesSelfTests.cs`, `NpcLivesTestFixtures.cs`, `StartingChildrenTests.cs`, `TavernHouseContractTests.cs`,
-`TavernHouseRosterTests.cs`, `TownNotableProfileSelfTests.cs`, `WandererPopulationTests.cs`.
+Test files compiled into the server: `Verification/CharacterLifeStateSelfTests.cs`, `Verification/CharacterNarrativePersistenceTests.cs`,
+`Verification/CharacterNarrativeProviderTests.cs`, `Verification/CharacterNarrativeSelfTests.cs`, `Verification/ContextualSelfIntroductionSelfTests.cs`,
+`Verification/EncounteredResidentsTests.cs`, `Verification/NpcApproachConversationSelfTests.cs`, `Verification/NpcLifeInvitationOpeningSelfTests.cs`,
+`Verification/NpcLivesSelfTests.cs`, `Verification/NpcLivesTestFixtures.cs`, `Verification/StartingChildrenTests.cs`, `Verification/TavernHouseContractTests.cs`,
+`Verification/TavernHouseRosterTests.cs`, `Verification/TownNotableProfileSelfTests.cs`, `Verification/WandererPopulationTests.cs`.
 
 ## Dependencies
 

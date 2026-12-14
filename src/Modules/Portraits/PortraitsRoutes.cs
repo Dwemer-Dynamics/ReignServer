@@ -11,7 +11,7 @@ namespace ReignServer
         internal static void RegisterPortraitsRoutes(Program.ReignRouteTable routes)
         {
             routes.PostPrefix("/chat-view/", StringComparison.Ordinal, request => PortraitsService.ChatViewApi(request.JsonBody, request.Path.Substring("/chat-view/".Length)));
-            routes.Post("/tavern-house/scene", request => Program.RunInteractiveRequest(() => PortraitsService.TavernHouseGenerateScene(request.JsonBody)));
+            routes.Post("/tavern-house/scene", request => InteractiveRequests.RunInteractiveRequest(() => PortraitsService.TavernHouseGenerateScene(request.JsonBody)));
             routes.Get("/portraits/vision/models", request => PortraitsService.PortraitVisionModelCatalog(request.Query.TryGetValue("provider", out string visionProvider) ? visionProvider : "Codex"));
             routes.PostPrefix("/portraits/outfit/", StringComparison.Ordinal, request => PortraitsService.OutfitChangeApi(request.JsonBody, request.Path.Substring("/portraits/outfit/".Length)));
             routes.Post("/portraits/current-product", request => PortraitsService.CampaignPortraitProductApi(request.JsonBody));

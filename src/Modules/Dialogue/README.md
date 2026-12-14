@@ -54,9 +54,9 @@ The conversation pipeline and memory: conversation sessions and continuity, prom
 structured actions in dialogue, grounding and claim validation, categorized, semantic and specialist memory, group
 and party conversation, drinking and intoxication, personal gossip, communications, temporary guests, and the final
 conversation gauntlet qualification system. The main turn handlers (`/dialogue/respond`, `/party-chat/respond`,
-`/memory/build_context`, `/context/*`) are `DialogueService` files: `Conversation/DialogueTurns.cs`,
-`Conversation/EventConversations.cs`, `Memory/MemoryStore.cs`, `Memory/MemoryPacket.cs`, `Memory/MemoryRetrieval.cs`,
-`Memory/ContextPulls.cs` and `Prompts/PromptContext.cs` (formerly `Program.<Area>.cs` partials).
+`/memory/build_context`, `/context/*`) are `DialogueService` files: `Conversation/Turns/DialogueTurns.cs`,
+`Conversation/Turns/EventConversations.cs`, `Memory/Retrieval/MemoryStore.cs`, `Memory/Retrieval/MemoryPacket.cs`, `Memory/Retrieval/MemoryRetrieval.cs`,
+`Memory/Retrieval/ContextPulls.cs` and `Prompts/Composition/PromptContext.cs` (formerly `Program.<Area>.cs` partials).
 
 > Checked against the source on 2026-11-17. [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) describes the whole server
 > and the restructuring direction. Feature docs in [docs/server](../../../docs/server/README.md), for example
@@ -70,13 +70,13 @@ queues, capacity catalog and prompt caches. Other modules enter through that ser
 
 | Responsibility | Owner | Boundary |
 |---|---|---|
-| Scope and template selection | [ConversationPromptPolicy](Prompts/ConversationPromptPolicy.cs) | Chooses writing rules while preserving custom templates. |
+| Scope and template selection | [ConversationPromptPolicy](Prompts/Composition/ConversationPromptPolicy.cs) | Chooses writing rules while preserving custom templates. |
 | Recall queries | [ConversationRecallStore](Data/ConversationRecallStore.cs) | Loads active exchanges and bounded windows on the caller’s connection. Rows are unfiltered. |
-| Memory selection | [CompactConversationMemory](Memory/CompactConversationMemory.cs) | Checks visibility on linked turns and ranks eligible evidence for one observer. Never reuse a batch across observers or saves. |
-| Reply validation | [ConversationReply](Conversation/ConversationReply.cs) | Decodes one authored answer. Only the final delivery path may authorize an insertion or action. |
-| Schema and migrations | [DialogueSchema](Data/DialogueSchema.cs) and [categorized memory migrations](Memory/CategorizedMemory.Migrations.cs) | Keep schema changes in Data and ordered migration steps under Memory. |
+| Memory selection | [CompactConversationMemory](Memory/Selection/CompactConversationMemory.cs) | Checks visibility on linked turns and ranks eligible evidence for one observer. Never reuse a batch across observers or saves. |
+| Reply validation | [ConversationReply](Conversation/Delivery/ConversationReply.cs) | Decodes one authored answer. Only the final delivery path may authorize an insertion or action. |
+| Schema and migrations | [DialogueSchema](Data/DialogueSchema.cs) and [categorized memory migrations](Memory/Summaries/CategorizedMemory.Migrations.cs) | Keep schema changes in Data and ordered migration steps under Memory. |
 
-The Conversation, Memory and Prompts folders keep their extracted checks in Verification.
+Verification folders contain checks excluded from the runtime-only build. Keep split partial implementations next to their primary file.
 Provider transport and usage parsing belong to Platform. A streaming activity signal contains no dialogue.
 
 ## Folders
@@ -84,24 +84,24 @@ Provider transport and usage parsing belong to Platform. A streaming activity si
 The module's files are grouped into feature folders (namespaces are unchanged; `DialogueRoutes.cs` and
 the `Data/` stores sit beside them):
 
-- `Conversation/`: conversation state and continuity, `Conversation*.cs`, `LogicalConversation.cs`,
-  `SinglePassConversation.cs`, `RoleplayContinuity.cs`, `GroupConversation*.cs`, `TemporaryGuestDialogue.cs`,
-  `MotiveAwareConversation*.cs`, `CharacterCommitments.cs`, `PlayerInputAudience.cs`, `PlayerPerformanceContext.cs`,
-  `PoliticalDangerPosture.cs`.
-- `Drinking/`: `ConversationBeverages.cs`, `ConversationDrink*.cs`, `ConversationIntoxication*.cs`.
-- `Prompts/`: `Prompt*.cs`, `ProviderResponseRecovery.cs`, `RetiredPromptMigration.cs`, `Codex*.cs`, `CultureVoice.cs`.
-- `Actions/`: `StructuredActions.cs`, `PlayerActionIntents.cs`, `DialogueAction*.cs`, `DialogueAgencyEvidence.cs`,
-  `ConversationEffectAcceptance.cs`, `AcceptedItemGiftRouting.cs`.
-- `Grounding/`: `DialogueClaim*.cs`, `DialogueAccuracy.cs`, `DialogueAnswerSupport.cs`, `DialogueIntegrity.cs`,
-  `DialogueQuestionCoverage.cs`, `ConversationGrounding*.cs`, `ConversationInputGrounding.cs`, `ConversationEvidence.cs`.
+- `Conversation/`: conversation state and continuity, `Conversation*.cs`, `Conversation/Turns/LogicalConversation.cs`,
+  `Conversation/Delivery/SinglePassConversation.cs`, `Conversation/Continuity/RoleplayContinuity.cs`, `GroupConversation*.cs`, `Conversation/Turns/TemporaryGuestDialogue.cs`,
+  `MotiveAwareConversation*.cs`, `Conversation/Continuity/CharacterCommitments.cs`, `Conversation/Perception/PlayerInputAudience.cs`, `Conversation/Perception/PlayerPerformanceContext.cs`,
+  `Conversation/Agency/PoliticalDangerPosture.cs`.
+- `Drinking/`: `Drinking/ConversationBeverages.cs`, `ConversationDrink*.cs`, `ConversationIntoxication*.cs`.
+- `Prompts/`: `Prompt*.cs`, `Prompts/Composition/ProviderResponseRecovery.cs`, `Prompts/Composition/RetiredPromptMigration.cs`, `Codex*.cs`, `Prompts/Composition/CultureVoice.cs`.
+- `Actions/`: `Actions/StructuredActions.cs`, `Actions/PlayerActionIntents.cs`, `DialogueAction*.cs`, `Actions/DialogueAgencyEvidence.cs`,
+  `Actions/ConversationEffectAcceptance.cs`, `Actions/AcceptedItemGiftRouting.cs`.
+- `Grounding/`: `DialogueClaim*.cs`, `Grounding/DialogueAccuracy.cs`, `Grounding/DialogueAnswerSupport.cs`, `Grounding/DialogueIntegrity.cs`,
+  `Grounding/DialogueQuestionCoverage.cs`, `ConversationGrounding*.cs`, `Grounding/ConversationInputGrounding.cs`, `Grounding/ConversationEvidence.cs`.
 - `Memory/`: `CategorizedMemory*.cs`, `SemanticMemory*.cs` (also starts and supervises the vector worker),
-  `Memory*.cs`, `LateInteractionMemory.cs`, `TemporalKnowledgeGraph.cs`, `SharedActivityMemory.cs`,
-  `WorldHistoryDialogueMemory.cs`, `ConversationRouteMemory.cs`, `LieDetection.cs`.
+  `Memory*.cs`, `Memory/Retrieval/LateInteractionMemory.cs`, `Memory/Knowledge/TemporalKnowledgeGraph.cs`, `Memory/Knowledge/SharedActivityMemory.cs`,
+  `Memory/Knowledge/WorldHistoryDialogueMemory.cs`, `Memory/Retrieval/ConversationRouteMemory.cs`, `Memory/Knowledge/LieDetection.cs`.
 - `Gossip/`: `PersonalGossip*.cs`.
-- `Communications/`: `Communication*.cs`, `CorrespondenceMemory.cs`, `PartyBanter.cs`, `ChatViewSources.cs`.
-- `Qualification/`: `NpcDialogueAudit.cs`, `PartyDialogueAudit.cs`, `ConversationReadiness*.cs`,
-  `ConversationQualificationFixtures.cs`, `InteractionReplayCorpus.cs`, the `*Replay*.cs` files and
-  `SovereignDemeanorQualification.cs`.
+- `Communications/`: `Communication*.cs`, `Communications/CorrespondenceMemory.cs`, `Communications/PartyBanter.cs`, `Communications/ChatViewSources.cs`.
+- `Qualification/`: `Qualification/NpcDialogueAudit.cs`, `Qualification/PartyDialogueAudit.cs`, `ConversationReadiness*.cs`,
+  `Qualification/ConversationQualificationFixtures.cs`, `Qualification/InteractionReplayCorpus.cs`, the `*Replay*.cs` files and
+  `Qualification/SovereignDemeanorQualification.cs`.
 - `FinalGauntlet/`: `FinalConversationGauntlet*.cs` (the final conversation gauntlet controller, catalog and evaluation).
 
 Self-test files sit beside the code they test, and split partial files (`Name.*.cs`) stay in the same folder as `Name.cs`.
@@ -183,13 +183,13 @@ About 87 suites, for example `RunStructuredActionSelfTests`, `RunCategorizedMemo
 `RunSemanticMemorySelfTests`, `RunMemoryPrecisionSelfTests`, `RunPromptCachingSelfTests`,
 `RunConversationContinuitySelfTests`, `RunPersonalGossipSelfTests`, `RunCommunicationSelfTests`,
 `RunCodexConversationSelfTests` and the `RunFinalConversationGauntlet*SelfTests` family. Most are reached from
-`Platform/VerificationLab.cs` (suites `pipeline`, `memory_precision`, `contracts`) or from aggregate suites inside
-this module (for example `PromptCaching.cs`).
+`Platform/Verification/VerificationLab.cs` (suites `pipeline`, `memory_precision`, `contracts`) or from aggregate suites inside
+this module (for example `Prompts/Composition/PromptCaching.cs`).
 
 Test, fixture and replay files compiled into the server: every `*SelfTests.cs` and `*Tests.cs` file here (66 files),
-plus `ConversationQualificationFixtures.cs`, `FinalConversationGauntletFixtures.cs`, `DenseMemoryReplay.cs`,
-`DialogueAttributionReplay.cs`, `MemoryAccuracyReplay.cs`, `MemoryEvidenceReplay*.cs`, `NpcDialogueAudit.cs`,
-`PartyDialogueAudit.cs`, `InteractionReplayCorpus.cs` and the final gauntlet controller files.
+plus `Qualification/ConversationQualificationFixtures.cs`, `FinalGauntlet/FinalConversationGauntletFixtures.cs`, `Qualification/DenseMemoryReplay.cs`,
+`Qualification/DialogueAttributionReplay.cs`, `Qualification/MemoryAccuracyReplay.cs`, `MemoryEvidenceReplay*.cs`, `Qualification/NpcDialogueAudit.cs`,
+`Qualification/PartyDialogueAudit.cs`, `Qualification/InteractionReplayCorpus.cs` and the final gauntlet controller files.
 
 ## Dependencies
 

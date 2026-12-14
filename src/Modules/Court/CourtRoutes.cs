@@ -21,12 +21,12 @@ namespace ReignServer
             routes.Post("/court/matter/resolve", request => CourtService.CourtMatterResolveApi(request.JsonBody));
             routes.Post("/court/offices/assign", request => CourtService.CapitalCourtApi(request.JsonBody, CourtService.CourtOfficeAssignApi));
             routes.Post("/court/offices/dismiss", request => CourtService.CapitalCourtApi(request.JsonBody, CourtService.CourtOfficeDismissApi));
-            routes.Post("/court/royal-council/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => Program.RunInteractiveRequest(() => CourtService.RoyalCouncilRespond(body))));
-            routes.Post("/court/ruler-petition/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => Program.RunInteractiveRequest(() => CourtService.RulerPetitionRespond(body))));
-            routes.Post("/court/life/scene", request => CourtService.CapitalCourtApi(request.JsonBody, body => Program.RunInteractiveRequest(() => CourtService.CourtLifeScene(body))));
-            routes.Post("/court/life/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => Program.RunInteractiveRequest(() => CourtService.CourtLifeRespond(body))));
+            routes.Post("/court/royal-council/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => InteractiveRequests.RunInteractiveRequest(() => CourtService.RoyalCouncilRespond(body))));
+            routes.Post("/court/ruler-petition/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => InteractiveRequests.RunInteractiveRequest(() => CourtService.RulerPetitionRespond(body))));
+            routes.Post("/court/life/scene", request => CourtService.CapitalCourtApi(request.JsonBody, body => InteractiveRequests.RunInteractiveRequest(() => CourtService.CourtLifeScene(body))));
+            routes.Post("/court/life/respond", request => CourtService.CapitalCourtApi(request.JsonBody, body => InteractiveRequests.RunInteractiveRequest(() => CourtService.CourtLifeRespond(body))));
             routes.Get("/court/patronage/public-history", request => CourtService.PatronagePublicHistoryApi(request.Query));
-            routes.Post("/court/life/interpret", request => CourtService.CapitalCourtApi(request.JsonBody, body => Program.RunInteractiveRequest(() => CourtService.CourtLifeInterpret(body))));
+            routes.Post("/court/life/interpret", request => CourtService.CapitalCourtApi(request.JsonBody, body => InteractiveRequests.RunInteractiveRequest(() => CourtService.CourtLifeInterpret(body))));
             routes.Post("/court/life/family", request => CourtService.FamilyVisitDispatch(request.JsonBody));
             routes.Post("/court/life/international/pending", request => CourtService.CapitalCourtApi(request.JsonBody, CourtService.InternationalCourtPendingApi));
             routes.Post("/court/life/international/resolve", request => CourtService.CapitalCourtApi(request.JsonBody, CourtService.InternationalCourtResolutionApi));

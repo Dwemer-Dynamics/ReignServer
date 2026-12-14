@@ -4,7 +4,7 @@ AI portrait and scene images: portrait generation and refresh, image providers (
 face detection and physique, clothing and outfit changes, shared first-party portraits, portrait derivatives, the
 chat view (conversation scene images and wardrobe), encountered-resident portraits, adult portrait rules, tavern
 house scenes and native portrait source import. Portrait registration, status, request and diagnosis routes are
-in `Portraits/PortraitRequests.cs` (`PortraitsService`).
+in `Portraits/Generation/PortraitRequests.cs` (`PortraitsService`).
 
 > Checked against the source on 2026-11-17. [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) describes the whole server
 > and the restructuring direction. Feature docs:
@@ -13,28 +13,28 @@ in `Portraits/PortraitRequests.cs` (`PortraitsService`).
 
 ## Main files
 
-- Generation: `PortraitGeneration.cs`, `PortraitRefresh.cs`, `PortraitProviderFailure.cs`,
-  `OpenRouterImageProvider.cs`, `CodexImageProvider.cs`, `ImageProfileControlCenter.cs`, `AdultPortraitGeneration.cs`,
-  `EncounteredResidentPortraits.cs`, `NativePortraitSourceGeneration.cs`.
-- Image analysis and codecs: `PortraitVision.cs`, `PortraitFaceDetection.cs` (loads the
+- Generation: `Generation/PortraitGeneration.cs`, `Generation/PortraitRefresh.cs`, `Drivers/PortraitProviderFailure.cs`,
+  `Drivers/OpenRouterImageProvider.cs`, `Drivers/CodexImageProvider.cs`, `Generation/ImageProfileControlCenter.cs`, `Generation/AdultPortraitGeneration.cs`,
+  `Sources/EncounteredResidentPortraits.cs`, `Sources/NativePortraitSourceGeneration.cs`.
+- Image analysis and codecs: `Appearance/PortraitVision.cs`, `Appearance/PortraitFaceDetection.cs` (loads the
   `version-RFB-320.onnx` face model from `portrait_models/` beside the executable; the source copy is in
-  `resources/portrait-models`), `PortraitPhysique.cs`, `PortraitPhysicalConfidenceCatalog.cs`,
-  `LinuxImageCodec.cs`.
-- Clothing: `PortraitClothingCatalog.cs`, `OutfitChanges.cs`.
-- Shared portraits and derivatives: `SharedPortraitGeneration.cs`, `SharedPortraitRebuild.cs`,
-  `PortraitDerivativeJobs.cs`.
-- Chat view: `ChatView.cs`, `ChatViewAppearance.cs`, `ChatViewImageCapabilities.cs`, `ChatViewWardrobe*.cs`.
-- Tavern: `TavernHouseSceneGeneration.cs`, `PreparedTavernPortraitSources.cs` (the
+  `resources/portrait-models`), `Appearance/PortraitPhysique.cs`, `Appearance/PortraitPhysicalConfidenceCatalog.cs`,
+  `Drivers/LinuxImageCodec.cs`.
+- Clothing: `Wardrobe/PortraitClothingCatalog.cs`, `Wardrobe/OutfitChanges.cs`.
+- Shared portraits and derivatives: `Sources/SharedPortraitGeneration.cs`, `Sources/SharedPortraitRebuild.cs`,
+  `Generation/PortraitDerivativeJobs.cs`.
+- Chat view: `ChatView/ChatView.cs`, `ChatView/ChatViewAppearance.cs`, `ChatView/ChatViewImageCapabilities.cs`, `ChatViewWardrobe*.cs`.
+- Tavern: `Sources/TavernHouseSceneGeneration.cs`, `Sources/PreparedTavernPortraitSources.cs` (the
   `--import-tavern-native-sources` command, handled before normal startup).
 - `portrait-profile-ui-contract.mjs`: Control Center UI contract script.
 
 ## Service class
 
-Every file except `PortraitsRoutes.cs` and `LinuxImageCodec.cs` (its own `LinuxImageCodec` class) holds
+Every file except `PortraitsRoutes.cs` and `Drivers/LinuxImageCodec.cs` (its own `LinuxImageCodec` class) holds
 `internal static partial class PortraitsService` (not a `Program` partial). It calls `Program` members with an
 explicit `Program.` qualifier, and `Program` and the other modules call it as `PortraitsService.X`; the members used
 across that boundary are `internal`. `PortraitsRoutes.cs` (an `internal static` route class called from `Platform/RouteTable.cs`) registers the service
-handlers; the portrait registration, status, request and diagnosis handlers are in `PortraitRequests.cs` (also
+handlers; the portrait registration, status, request and diagnosis handlers are in `Generation/PortraitRequests.cs` (also
 `PortraitsService`, formerly a `Program` partial). The module's static state (generation and derivative job state, the chat view and Codex image gates,
 outfit change operations, the face-detection session and the vision model catalog) lives in `PortraitsService`.
 
@@ -61,11 +61,11 @@ and `chat_view_requests` are created in Dialogue (`ChatViewSources.cs`). Generat
 `RunCodexImageProviderContractTests`, `RunOpenRouterImageProviderContractTests`, `RunPreparedTavernPortraitSourceTests`,
 `RunChatViewContractTests` and the chat view checks, all `PortraitsService` members.
 
-Test files compiled into the server: `AdultPortraitContractTests.cs`, `BackgroundPortraitContracts.cs`,
-`ChatViewSelfTests.cs`, `ChatViewWardrobeCoverageSelfTests.cs`, `ChatViewWardrobeSelfTests.cs`,
-`CodexImageProviderContractTests.cs`, `OpenRouterImageProviderContractTests.cs`, `OutfitChangeContractTests.cs`,
-`PortraitPhysiqueContractTests.cs`, `PortraitRefreshContractTests.cs`, `PortraitVisionContractTests.cs`,
-`PreparedTavernPortraitSourceTests.cs`.
+Test files compiled into the server: `Verification/AdultPortraitContractTests.cs`, `Verification/BackgroundPortraitContracts.cs`,
+`Verification/ChatViewSelfTests.cs`, `Verification/ChatViewWardrobeCoverageSelfTests.cs`, `Verification/ChatViewWardrobeSelfTests.cs`,
+`Verification/CodexImageProviderContractTests.cs`, `Verification/OpenRouterImageProviderContractTests.cs`, `Verification/OutfitChangeContractTests.cs`,
+`Verification/PortraitPhysiqueContractTests.cs`, `Verification/PortraitRefreshContractTests.cs`, `Verification/PortraitVisionContractTests.cs`,
+`Verification/PreparedTavernPortraitSourceTests.cs`.
 
 ## Dependencies
 

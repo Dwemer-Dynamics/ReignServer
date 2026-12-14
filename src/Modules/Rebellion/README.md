@@ -1,9 +1,9 @@
 # Rebellion module (server)
 
 The rebellion director: rebellion movements, memberships, backing requests and recognition, and the negotiated
-action drafts and approvals used by rebellion negotiations. `RebellionDirector.cs` and its partial files
-`RebellionDirector.Negotiation.cs` (queries, negotiations and preparation-dialogue classifiers) and
-`RebellionDirector.Verification.cs` (self-tests) hold `internal static partial class RebellionService` (not a `Program` partial; it calls `Program` members with an explicit
+action drafts and approvals used by rebellion negotiations. `Director/RebellionDirector.cs` and its partial files
+`Director/RebellionDirector.Negotiation.cs` (queries, negotiations and preparation-dialogue classifiers) and
+`Director/RebellionDirector.Verification.cs` (self-tests) hold `internal static partial class RebellionService` (not a `Program` partial; it calls `Program` members with an explicit
 `Program.` qualifier). `RebellionRoutes.cs` (an `internal static` route class called from `Platform/RouteTable.cs`) registers the service handlers.
 `Program` calls `RebellionService.UpdateNegotiationFromActionReport` and `UpdateRebellionBackingFromActionReport` from
 action reports, and the dialogue pipeline uses its rebellion classifiers.
@@ -24,7 +24,7 @@ action reports, and the dialogue pipeline uses its rebellion classifiers.
 ## Self-tests
 
 `RebellionService.RunRebellionSelfTests` (CLI `--run-rebellion-tests`, route `/rebellions/tests`). The VerificationLab `rebellion`
-suite (`RunExtendedRebellionChecks`) lives in `Platform/VerificationLab.cs`.
+suite (`RunExtendedRebellionChecks`) lives in `Platform/Verification/VerificationLab.cs`.
 
 ## Dependencies
 

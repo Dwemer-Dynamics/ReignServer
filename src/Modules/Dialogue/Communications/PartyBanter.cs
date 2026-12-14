@@ -387,7 +387,7 @@ events|something amusing about the supplied shared encounter";
                 // Each streamed publication independently takes a short lease and a
                 // restore-generation fence; Save Sync never waits for the network.
                 var response = BanterTestProvider != null ? BanterTestProvider(request, Fragment, () => job.Cancellation.IsCancellationRequested)
-                    : Program.RunInteractiveRequest(() => LlmProviderService.ChatWithLlm(request, Fragment, () => job.Cancellation.IsCancellationRequested));
+                    : InteractiveRequests.RunInteractiveRequest(() => LlmProviderService.ChatWithLlm(request, Fragment, () => job.Cancellation.IsCancellationRequested));
                 if (!ReadBool(response, "ok", false)) throw new InvalidOperationException(ReadString(response, "error", "Banter generation failed."));
                 string content = ReadString(response, "content", "");
                 if (buffered.Length == 0) { buffered.Append(content); parsedLines = 0; }

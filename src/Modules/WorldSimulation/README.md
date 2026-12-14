@@ -11,16 +11,16 @@ arrests and dialogue marriage actions. It also hosts the live interaction test c
 
 ## Main files
 
-- World history: `WorldHistory.cs`, `WorldHistoryClaimEvidence.cs`, `WorldHistoryRetention.cs`,
-  `WorldHistoryCompactionWorker.cs`.
-- World Test: `WorldTest.cs` (with its `WorldTest.Domains.cs` and `WorldTest.Pipeline.cs` partials), `WorldTestReadiness.cs`, `WorldTestReports.cs`, `WorldTestTelemetry.cs`,
-  `WorldTestRollupWorker.cs` (started by `RunServer`).
-- Campaign commands and actions: `CampaignCommandSystem.cs`, `DialogueActionAuthority.cs`,
-  `DialogueMarriageActions.cs`, `ArrestSystem.cs` (its `/arrests/*` routes are registered in `WorldSimulationRoutes.cs`).
-- Social events: `SocialEventTurns.cs`, `SocialEventApproaches.cs`, `GeneratedWildernessVariety.cs`. The start,
-  respond, resolve and history routes for social events are in `Dialogue/Conversation/EventConversations.cs` (`DialogueService`).
-- `LiveInteractionTest.cs`: the server side of the live in-game test harness (`/tests/live/*`), driven by
-  `tests/ReignLiveTest`. Split verbatim into `LiveInteractionTest.Assertions.cs`, `.Evidence.cs`, `.Lifecycle.cs`,
+- World history: `History/WorldHistory.cs`, `History/WorldHistoryClaimEvidence.cs`, `History/WorldHistoryRetention.cs`,
+  `History/WorldHistoryCompactionWorker.cs`.
+- World Test: `WorldTesting/WorldTest.cs` (with its `WorldTesting/WorldTest.Domains.cs` and `WorldTesting/WorldTest.Pipeline.cs` partials), `WorldTesting/WorldTestReadiness.cs`, `WorldTesting/WorldTestReports.cs`, `WorldTesting/WorldTestTelemetry.cs`,
+  `WorldTesting/WorldTestRollupWorker.cs` (started by `RunServer`).
+- Campaign commands and actions: `Commands/CampaignCommandSystem.cs`, `Commands/DialogueActionAuthority.cs`,
+  `Commands/DialogueMarriageActions.cs`, `Commands/ArrestSystem.cs` (its `/arrests/*` routes are registered in `WorldSimulationRoutes.cs`).
+- Social events: `Events/SocialEventTurns.cs`, `Events/SocialEventApproaches.cs`, `Events/GeneratedWildernessVariety.cs`. The start,
+  respond, resolve and history routes for social events are in `Dialogue/Conversation/Turns/EventConversations.cs` (`DialogueService`).
+- `LiveTesting/LiveInteractionTest.cs`: the server side of the live in-game test harness (`/tests/live/*`), driven by
+  `tests/ReignLiveTest`. Split verbatim into `LiveTesting/LiveInteractionTest.Assertions.cs`, `.Evidence.cs`, `.Lifecycle.cs`,
   `.SelfChecks.cs` (`RunLiveInteractionTestSelfTests`) and `.State.cs` partial files.
 
 ## Service class
@@ -67,8 +67,8 @@ execution, readiness).
 `RunCampaignCommandOfflineSimulationChecks`, `RunCampaignCommandLlmMatrixChecks`, `RunArrestSystemSelfTests`,
 `RunSocialEventTurnProgressSelfTests`, `RunWildernessVarietySelfTests`, `RunLiveInteractionTestSelfTests`.
 VerificationLab suite `campaign_command`. Test and harness files compiled into the server:
-`DialogueMarriageActionTests.cs`, `GeneratedWildernessVarietySelfTests.cs`, `SocialEventTurnProgressSelfTests.cs`,
-`LiveInteractionTest.cs`.
+`Verification/DialogueMarriageActionTests.cs`, `Verification/GeneratedWildernessVarietySelfTests.cs`, `Verification/SocialEventTurnProgressSelfTests.cs`,
+`LiveTesting/LiveInteractionTest.cs`.
 
 ## Dependencies
 

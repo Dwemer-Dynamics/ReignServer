@@ -164,11 +164,11 @@ namespace ReignServer
             routes.Get("/characters/schema", request => CharactersService.CharacterSchemaApi());
             routes.Post("/characters/diagnose", request => CharactersService.CharacterStructureDiagnostics(request.JsonBody));
             routes.Post("/dialogue/history", request => DialogueService.DialogueHistory(request.JsonBody));
-            routes.Post("/dialogue/respond", request => RunInteractiveRequest(() => DialogueService.DialogueRespond(request.JsonBody)));
-            routes.Post("/party-chat/respond", request => RunInteractiveRequest(() => DialogueService.PartyChatRespond(request.JsonBody)));
+            routes.Post("/dialogue/respond", request => InteractiveRequests.RunInteractiveRequest(() => DialogueService.DialogueRespond(request.JsonBody)));
+            routes.Post("/party-chat/respond", request => InteractiveRequests.RunInteractiveRequest(() => DialogueService.PartyChatRespond(request.JsonBody)));
             routes.Post("/party-chat/history", request => DialogueService.PartyChatHistory(request.JsonBody));
             routes.Post("/events/social/start", request => DialogueService.SocialEventStart(request.JsonBody));
-            routes.Post("/events/social/respond", request => RunInteractiveRequest(() => DialogueService.SocialEventRespond(request.JsonBody)));
+            routes.Post("/events/social/respond", request => InteractiveRequests.RunInteractiveRequest(() => DialogueService.SocialEventRespond(request.JsonBody)));
             routes.Post("/events/social/resolve", request => DialogueService.SocialEventResolve(request.JsonBody));
             routes.Post("/events/social/history", request => DialogueService.SocialEventHistory(request.JsonBody));
             routes.Post("/events/generated-wilderness/plan", request => DialogueService.GeneratedWildernessPlan(request.JsonBody));
@@ -176,8 +176,8 @@ namespace ReignServer
             routes.Get("/portraits/status", request => PortraitsService.PortraitStatus(request.JsonBody, request.Query));
             routes.Post("/portraits/status", request => PortraitsService.PortraitStatus(request.JsonBody, request.Query));
             routes.Post("/portraits/request", request => PortraitsService.PortraitRequest(request.JsonBody));
-            routes.Post("/castle-chat/scene/generate", request => RunInteractiveRequest(() => CourtService.CastleSceneGenerate(request.JsonBody)));
-            routes.Post("/family-chambers/scene/generate", request => RunInteractiveRequest(() => CourtService.FamilyChambersSceneGenerate(request.JsonBody)));
+            routes.Post("/castle-chat/scene/generate", request => InteractiveRequests.RunInteractiveRequest(() => CourtService.CastleSceneGenerate(request.JsonBody)));
+            routes.Post("/family-chambers/scene/generate", request => InteractiveRequests.RunInteractiveRequest(() => CourtService.FamilyChambersSceneGenerate(request.JsonBody)));
             routes.Post("/family-chambers/childhood/mature", request => CourtService.FamilyChambersMatureChildhood(request.JsonBody));
             routes.Post("/portraits/diagnose", request => PortraitsService.PortraitDiagnose(request.JsonBody));
             routes.Get("/actions/catalog", request => ActionPipelineService.ActionCatalog());

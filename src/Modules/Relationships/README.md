@@ -12,16 +12,16 @@ parentage) and ruler judgment relations.
 
 ## Main files
 
-- Director and worker: `RelationshipDirector.cs`, `ContinuousRelationshipWorker.cs` (started by `RunServer`),
-  `RelationshipWorkScheduling.cs`, `RelationshipLifecycle.cs`, `RelationshipSimulation.cs`,
-  `WorldRelationshipModel.cs`, `AmbientRelationships.cs`, `MbtiRelationships.cs`, `NotableMbtiProfiles.cs`.
-- Pair features: `RelationshipFlings.cs`, `ArrangedMarriage.cs`, `SpouseSeparation.cs`, `RelationshipStorylines.cs`,
-  `SharedRelationshipHistory*.cs`, `RelationshipHeroObservations.cs`, `ConversationRelationships.cs`,
-  `RelationshipPrompts.cs`.
-- Native game sync: `NativeRelationProjection.cs`, `RelationshipNativeTargetApi.cs`.
-- Wider effects: `ClanConflictSystem.cs`, `RulerJudgmentRelations.cs`, `PlayerApproaches.cs`, `PregnancyContext.cs`.
-- Letters: `Relationships.cs`, `CorrespondenceDelivery.cs`, `AutonomousCorrespondence.cs`,
-  `CampaignCommandCorrespondence.cs`.
+- Director and worker: `Lifecycle/RelationshipDirector.cs`, `Scheduling/ContinuousRelationshipWorker.cs` (started by `RunServer`),
+  `Scheduling/RelationshipWorkScheduling.cs`, `Lifecycle/RelationshipLifecycle.cs`, `Simulation/RelationshipSimulation.cs`,
+  `Simulation/WorldRelationshipModel.cs`, `Simulation/AmbientRelationships.cs`, `Personality/MbtiRelationships.cs`, `Personality/NotableMbtiProfiles.cs`.
+- Pair features: `Family/RelationshipFlings.cs`, `Family/ArrangedMarriage.cs`, `Family/SpouseSeparation.cs`, `Lifecycle/RelationshipStorylines.cs`,
+  `SharedRelationshipHistory*.cs`, `State/RelationshipHeroObservations.cs`, `Conversation/ConversationRelationships.cs`,
+  `Conversation/RelationshipPrompts.cs`.
+- Native game sync: `Native/NativeRelationProjection.cs`, `Native/RelationshipNativeTargetApi.cs`.
+- Wider effects: `Simulation/ClanConflictSystem.cs`, `Politics/RulerJudgmentRelations.cs`, `Conversation/PlayerApproaches.cs`, `Family/PregnancyContext.cs`.
+- Letters: `State/Relationships.cs`, `Correspondence/CorrespondenceDelivery.cs`, `Correspondence/AutonomousCorrespondence.cs`,
+  `Correspondence/CampaignCommandCorrespondence.cs`.
 
 The deterministic policies `RelationshipCompatibilityPolicy` and `ArrangedMarriagePolicy` live in the shared
 relationship kernel `shared/Reign.Relationships`; wire types and policies such as `PlayerApproachPolicy`,
@@ -88,14 +88,14 @@ Created by the `Ensure*Schema` methods in this folder (for example `EnsureRelati
 it includes the `clan_conflicts` suite and its notice wire-contract checks),
 `RunPregnancyChoiceSelfTests` (`--run-pregnancy-choice-tests`), `RunNotableMbtiSelfTests`
 (`--run-notable-mbti-tests`); `--run-relationship-simulation-audit` is retired and only returns a message. About 30
-suites in total, many aggregated by `RelationshipLifecycle.cs`, for example `RunRelationshipLifecycleSelfTests`,
+suites in total, many aggregated by `Lifecycle/RelationshipLifecycle.cs`, for example `RunRelationshipLifecycleSelfTests`,
 `RunWorldRelationshipModelSelfTests`, `RunRelationshipThroughputSelfTests`, `RunRulerJudgmentSelfTests`,
 `RunPlayerApproachSelfTests`, `RunSharedRelationshipHistorySelfTests`.
 
-Test and replay files compiled into the server: `CorrespondenceDeliverySelfTests.cs`,
-`CorrespondenceTransitSelfTests.cs`, `NativeRelationEffectSelfTests.cs`, `PlayerApproachSelfTests.cs`,
-`PregnancyContextSelfTests.cs`, `RelationshipThroughputReplay.cs`, `RelationshipThroughputSelfTests.cs`,
-`RulerJudgmentSelfTests.cs`, `SharedRelationshipHistoryEvidenceSelfTests.cs`.
+Test and replay files compiled into the server: `Verification/CorrespondenceDeliverySelfTests.cs`,
+`Verification/CorrespondenceTransitSelfTests.cs`, `Verification/NativeRelationEffectSelfTests.cs`, `Verification/PlayerApproachSelfTests.cs`,
+`Verification/PregnancyContextSelfTests.cs`, `Scheduling/RelationshipThroughputReplay.cs`, `Verification/RelationshipThroughputSelfTests.cs`,
+`Verification/RulerJudgmentSelfTests.cs`, `Verification/SharedRelationshipHistoryEvidenceSelfTests.cs`.
 
 ## Dependencies
 

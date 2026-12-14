@@ -15,7 +15,7 @@ namespace ReignServer
             bool Rejects(Action action, string code)
             {
                 try { action(); return false; }
-                catch (PloofyException ex) { return ex.Code == code && !ex.Message.Contains("private-fixture"); }
+                catch (PloofyChatProvider.PloofyException ex) { return ex.Code == code && !ex.Message.Contains("private-fixture"); }
             }
 
             var settings = TestDict("llmProvider", OpenAiCompatibleProvider, "apiUrl", PloofyChatUrl,
@@ -68,21 +68,21 @@ namespace ReignServer
             var invalid = ChatWithLlm(TestDict("requestType", "diagnostics", "model", "Invalid model"), null, null, settings);
             Check("invalid_model_no_dispatch", ReadString(invalid, "errorCode", "") == "ploofy_model_invalid"
                 && ReadInt(invalid, "providerCallCount", -1) == 0);
-            Check("model_validation", !ValidPloofyModel("") && !ValidPloofyModel("Two Words") && ValidPloofyModel("future-id"));
+            Check("model_validation", !PloofyChatProvider.ValidPloofyModel("") && !PloofyChatProvider.ValidPloofyModel("Two Words") && PloofyChatProvider.ValidPloofyModel("future-id"));
             ReadDictionary(settings, "globalKeyBindings").Remove("ploofyApiKey");
             var missing = ChatWithLlm(payload, null, null, settings);
             Check("missing_key_no_fallback", !LlmProviderConfigured(settings) && LlmRequestApiKey(settings, payload) == ""
                 && ReadString(missing, "errorCode", "") == "api_key_missing" && ReadInt(missing, "providerCallCount", -1) == 0);
-            Check("access_and_limits", PloofyHttpFailure(401).Message.Contains("key") && PloofyHttpFailure(403).Message.Contains("access")
-                && PloofyHttpFailure(422).Message.Contains("context") && PloofyHttpFailure(429).Message.Contains("weekly")
-                && PloofyHttpFailure(503).Code == "ploofy_http_503");
+            Check("access_and_limits", PloofyChatProvider.PloofyHttpFailure(401).Message.Contains("key") && PloofyChatProvider.PloofyHttpFailure(403).Message.Contains("access")
+                && PloofyChatProvider.PloofyHttpFailure(422).Message.Contains("context") && PloofyChatProvider.PloofyHttpFailure(429).Message.Contains("weekly")
+                && PloofyChatProvider.PloofyHttpFailure(503).Code == "ploofy_http_503");
 
             const string fragment = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
             var chunks = new StringBuilder();
             string answer = ReadProviderStream(new StringReader("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
                 + fragment + "data: {\"choices\":[],\"usage\":{\"completion_tokens\":1}}\n\ndata: [DONE]\n\n" + fragment),
                 text => chunks.Append(text), null, true);
-            ValidatePloofyReply(answer);
+            PloofyChatProvider.ValidatePloofyReply(answer);
             var parsed = TryParseJsonObject(answer);
             Check("stream_text_and_usage", ExtractAssistantContent(parsed) == "hello" && chunks.ToString() == "hello"
                 && ReadInt(ReadDictionary(parsed, "usage"), "completion_tokens", 0) == 1);
@@ -90,10 +90,10 @@ namespace ReignServer
                 && Rejects(() => ReadProviderStream(new StringReader(fragment + "data: {\"error\":\"private-fixture\"}\n\n"), _ => { }, null, true), "ploofy_stream_error"));
             Check("reject_malformed_stream", Rejects(() => ReadProviderStream(new StringReader(
                 "data: {\"choices\":[{\"delta\":{\"content\":true}}]}\n\ndata: [DONE]\n\n"), _ => { }, null, true), "ploofy_stream_error"));
-            Check("reject_error_and_empty", Rejects(() => ValidatePloofyReply("{\"error\":\"private-fixture\"}"), "ploofy_response_error")
-                && Rejects(() => ValidatePloofyReply("invalid"), "ploofy_response_error")
-                && Rejects(() => ValidatePloofyReply("{\"choices\":[]}"), "ploofy_empty_reply")
-                && Rejects(() => ValidatePloofyReply("{\"choices\":[{\"finish_reason\":\"length\"}]}"), "ploofy_output_limit"));
+            Check("reject_error_and_empty", Rejects(() => PloofyChatProvider.ValidatePloofyReply("{\"error\":\"private-fixture\"}"), "ploofy_response_error")
+                && Rejects(() => PloofyChatProvider.ValidatePloofyReply("invalid"), "ploofy_response_error")
+                && Rejects(() => PloofyChatProvider.ValidatePloofyReply("{\"choices\":[]}"), "ploofy_empty_reply")
+                && Rejects(() => PloofyChatProvider.ValidatePloofyReply("{\"choices\":[{\"finish_reason\":\"length\"}]}"), "ploofy_output_limit"));
             return results;
         }
     }

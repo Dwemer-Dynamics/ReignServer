@@ -11,16 +11,16 @@ prompts and scene generation. `ExcludeCourt=true` compiles this folder (and Spym
 
 ## Main files
 
-- `CourtSystem.cs`: sessions, agenda, matters, offices, regents, ambassadors, intelligence, obligations, plots,
+- `Administration/CourtSystem.cs`: sessions, agenda, matters, offices, regents, ambassadors, intelligence, obligations, plots,
   `CapitalCourtApi` (the wrapper most court routes, including Spymaster's, go through) and `RunCourtSelfTests`.
-- Dialogue and scenes: `CourtLifeDialogue.cs`, `CourtLifeScenes.cs`, `CourtLifeResolutionContinuity.cs`,
-  `RoyalCouncil.cs`, `RulerDocketDialogue.cs`, `NobleVisitorDialogue.cs`, `CourtCharacter.cs`.
-- Family: `ReignFamilyVisits.cs`, `FamilyChambers.cs`.
-- Ambassadors and international: `ForeignAmbassadorSystem.cs`, `InternationalCourtLife.cs`,
-  `CapitalAmbassadorTestSystem.cs` (test harness).
-- Castle chat: `CastleChatPrompts.cs`, `CastleChatOpeningGuard.cs`, `CastleSceneGeneration.cs`; shared rules in
+- Dialogue and scenes: `Life/CourtLifeDialogue.cs`, `Life/CourtLifeScenes.cs`, `Life/CourtLifeResolutionContinuity.cs`,
+  `Council/RoyalCouncil.cs`, `Council/RulerDocketDialogue.cs`, `Diplomacy/NobleVisitorDialogue.cs`, `Administration/CourtCharacter.cs`.
+- Family: `Family/ReignFamilyVisits.cs`, `Family/FamilyChambers.cs`.
+- Ambassadors and international: `Diplomacy/ForeignAmbassadorSystem.cs`, `Diplomacy/InternationalCourtLife.cs`,
+  `Verification/CapitalAmbassadorTestSystem.cs` (test harness).
+- Castle chat: `Castle/CastleChatPrompts.cs`, `Castle/CastleChatOpeningGuard.cs`, `Castle/CastleSceneGeneration.cs`; shared rules in
   `shared/Reign.Shared.Source/Core/ReignCastleChatCore.cs`.
-- `PatronageHistory.cs`.
+- `Life/PatronageHistory.cs`.
 
 ## Service class
 
@@ -63,9 +63,9 @@ Test routes: `/court/foreign-ambassadors/test`, `GET /court/tests`.
 ## Self-tests
 
 `CourtService.RunCourtSelfTests` (CLI `--run-court-tests`, route `/court/tests`), `CourtService.RunCourtCharacterSelfTests`. Test files compiled
-into the server: `CastleChatSelfTests.cs`, `CastleSceneImageContractSelfTests.cs`,
-`CourtLifeCreatorProfileSelfTests.cs`, `FamilyChambersSelfTests.cs`, `FamilyVisitSelfTests.cs`,
-`WarCouncilScrollSelfTests.cs`, and the `CapitalAmbassadorTestSystem.cs` harness.
+into the server: `Verification/CastleChatSelfTests.cs`, `Verification/CastleSceneImageContractSelfTests.cs`,
+`Verification/CourtLifeCreatorProfileSelfTests.cs`, `Verification/FamilyChambersSelfTests.cs`, `Verification/FamilyVisitSelfTests.cs`,
+`Verification/WarCouncilScrollSelfTests.cs`, and the `Verification/CapitalAmbassadorTestSystem.cs` harness.
 
 ## Dependencies
 

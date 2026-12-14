@@ -81,8 +81,6 @@ namespace ReignServer
         internal static bool DeleteAllSchedulingClosed;
         internal static Dictionary<string, object> DeleteAllScheduledSettings;
         internal static readonly AsyncLocal<string> CampaignsRootOverride = new AsyncLocal<string>();
-        internal static int InteractiveRequestCount;
-        internal static long LastInteractiveRequestCompletedUtcTicks;
         internal static readonly object CharacterEnrichmentLock = new object();
         internal static readonly HashSet<string> PendingCharacterEnrichments =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1252,64 +1250,6 @@ namespace ReignServer
             if (access == CampaignRequestAccess.Write) CampaignDataGate.ExitWriteLock();
             else if (access == CampaignRequestAccess.Read) CampaignDataGate.ExitReadLock();
             PersistenceService.CurrentCampaignRequestLease = null;
-        }
-
-        internal static Dictionary<string, object> RunInteractiveRequest(Func<Dictionary<string, object>> request)
-        {
-            Interlocked.Increment(ref InteractiveRequestCount);
-            OperationsService.ReignTraceScope trace = OperationsService.BeginReignSpan("interaction.production", new Dictionary<string, object>
-            { ["activeRequests"] = Volatile.Read(ref InteractiveRequestCount) });
-            try
-            {
-                return request();
-            }
-            catch (Exception ex)
-            {
-                trace.Fail(ex);
-                throw;
-            }
-            finally
-            {
-                trace.Dispose();
-                Interlocked.Exchange(ref LastInteractiveRequestCompletedUtcTicks, DateTime.UtcNow.Ticks);
-                Interlocked.Decrement(ref InteractiveRequestCount);
-            }
-        }
-
-        internal static bool InteractiveRequestActiveOrRecent(int quietPeriodMilliseconds = 2000)
-        {
-            if (Volatile.Read(ref InteractiveRequestCount) > 0)
-            {
-                return true;
-            }
-
-            long completedTicks = Interlocked.Read(ref LastInteractiveRequestCompletedUtcTicks);
-            if (completedTicks <= 0)
-            {
-                return false;
-            }
-
-            long elapsedTicks = DateTime.UtcNow.Ticks - completedTicks;
-            return elapsedTicks >= 0 && elapsedTicks < TimeSpan.FromMilliseconds(Math.Max(0, quietPeriodMilliseconds)).Ticks;
-        }
-
-        internal static void WaitForInteractiveRequests()
-        {
-            bool announced = false;
-            while (Volatile.Read(ref InteractiveRequestCount) > 0)
-            {
-                if (!announced)
-                {
-                    announced = true;
-                    OperationsService.LogOperational("characters.construct_batch_paused", new Dictionary<string, object>
-                    {
-                        ["reason"] = "interactive_request_active",
-                        ["activeInteractiveRequests"] = Volatile.Read(ref InteractiveRequestCount)
-                    });
-                }
-
-                Thread.Sleep(250);
-            }
         }
 
         internal static string ControlCenterHtml()

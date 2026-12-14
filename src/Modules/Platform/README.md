@@ -2,7 +2,7 @@
 
 Process host and shared runtime. `Program` is only the host, bootstrap and routing: `Program.cs` (`Main`, startup,
 the `HandleClient` router, `CampaignDataGate`), `Program.HttpIngress.cs`, `RouteTable.cs`, `Program.PlatformRoutes.cs`,
-`ServerActivation.cs` and `InitializationReadiness.cs`. The rest is split into area services: `LlmProviderService`
+`Host/ServerActivation.cs` and `Host/InitializationReadiness.cs`. The rest is split into area services: `LlmProviderService`
 (`Providers/`: LLM transport, provider middleware, provider profiles, the Codex app-server runtime and the
 `ILlmProvider` chat providers), `SettingsService` (settings, secrets, option sets), `PromptService`,
 `ActionPipelineService`, `ConversationResponseService` (response repair, parsing, diagnostics),
@@ -14,41 +14,43 @@ scheduler) and `VerificationService` (VerificationLab, test runner and test case
 
 ## Prompt files
 
-PromptService owns file reads and invalidation through [PromptRuntimeCache](PromptRuntimeCache.cs).
+PromptService owns file reads and invalidation through [PromptRuntimeCache](Prompts/PromptRuntimeCache.cs).
 Template editors invalidate the cache after publishing changes. Missing files fall back to embedded defaults.
 
 ## Chat provider boundaries
 
 The registered adapters select the provider. ProviderMiddleware owns scheduling, cancellation and the
-request lifecycle. [ChatResponse](Providers/ChatResponse.cs) decodes stream events, extracts the assistant
+request lifecycle. [ChatResponse](Providers/Transport/ChatResponse.cs) decodes stream events, extracts the assistant
 message and finish reason, and normalizes reported token counts. Missing usage stays unknown.
 LlmTransport coordinates dispatch. Dialogue decides whether the returned answer can be delivered.
 Adapter contract checks live under Providers/Verification.
 
 ## Main files
 
+[InteractiveRequests](Host/InteractiveRequests.cs) tracks active requests and quiet periods for background workers. The Ploofy driver owns model validation, response validation and safe error mapping.
+
 - `Program.cs` (about 1.3k lines): core fields, `Main`, `RunServer`, `HandleClient`, `EnterCampaignRequestAccess`,
-  `RunInteractiveRequest`, `ControlCenterHtml` and `HttpRequest`.
+  `ControlCenterHtml` and `HttpRequest`.
 - `Program.HttpIngress.cs` (`ReadRequest` and the ingress constants). The former `Program.<Area>.cs` partials are
   area service files without the prefix: `CampaignFiles`, `Settings`, `PromptTemplates`, `DefaultPromptTemplates`,
   `ConversationResponses`, `LogsAndAudit`, `PipelineTestRunner`, `DefaultTestCases`, and the action pipeline
   (`DialogueActions`, `ActionGates`, `ActionPlanner`, `ActionRouter`, `DirectiveTerms`, `DirectivePackages`,
   `ActionReferences`, `ActionValidation`, `ActionQueue`). See
   [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#process-composition) for the service of each file.
-- Providers (`Providers/`, `LlmProviderService`): `ILlmProvider.cs`, `LlmProviders.cs` and `ChatProviders.cs` (the
-  Codex subscription, OpenRouter, Ollama Cloud and OpenAI-compatible chat providers), `LlmTransport.cs`,
-  `LlmProviderProfiles.cs`, `LlmProviderControlCenter.cs`, `ProviderMiddleware.cs`, `CodexAppServerProvider.cs`,
-  `CodexRuntime*.cs`, `CodexFailureRecovery.cs`, `CodexPerformance*.cs`. `NativeProviderTestGuard.cs` stays in
+- Providers (`Providers/`, `LlmProviderService`): `Providers/ILlmProvider.cs`, `Providers/LlmProviders.cs` and `Providers/Drivers/ChatProviders.cs` (the
+  Codex subscription, OpenRouter, Ollama Cloud and OpenAI-compatible chat providers), `Providers/Transport/LlmTransport.cs`,
+  `Providers/Configuration/LlmProviderProfiles.cs`, `Providers/Configuration/LlmProviderControlCenter.cs`, `Providers/Transport/ProviderMiddleware.cs`, `Providers/Subscription/CodexAppServerProvider.cs`,
+  `CodexRuntime*.cs`, `Providers/Subscription/CodexFailureRecovery.cs`, `CodexPerformance*.cs`. `Testing/NativeProviderTestGuard.cs` stays in
   Platform.
-- Settings and secrets: `LinuxSecretVault.cs`, `SettingsSecretVault.cs`, `GlobalKeyBridge.cs`, `RuntimeData.cs`,
-  `PromptEditorPersistence.cs`, `LinuxJsonSerializer.cs`, and the client option sets (`*Options.cs`).
-- Runtime services: `PriorityBackgroundScheduler.cs`, `ReignObservability.cs`, `ServerActivation.cs`,
-  `InitializationReadiness.cs`, `SupportBundle.cs`, `ConversationDiagnostics*.cs`, `ConversationResponseParsing.cs`.
+- Settings and secrets: `Settings/LinuxSecretVault.cs`, `Settings/SettingsSecretVault.cs`, `Settings/GlobalKeyBridge.cs`, `Storage/RuntimeData.cs`,
+  `Prompts/PromptEditorPersistence.cs`, `Storage/LinuxJsonSerializer.cs`, and the client option sets (`*Options.cs`).
+- Runtime services: `Host/PriorityBackgroundScheduler.cs`, `Diagnostics/ReignObservability.cs`, `Host/ServerActivation.cs`,
+  `Host/InitializationReadiness.cs`, `Diagnostics/SupportBundle.cs`, `ConversationDiagnostics*.cs`, `Responses/ConversationResponseParsing.cs`.
 - Data core: `Data/ReignDatabase.cs` (`ReignDatabase`: `OpenCampaignConnection`, campaign schema caches, `ExecuteSql`,
   `QuerySql`, `EnsureDatabaseColumn`). Each module keeps its SQL in `Modules/<Module>/Data` (`<Module>Store`,
   `<Module>Schema`); see [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
 - Routing: `RouteTable.cs` (route table, dispatcher, campaign-gate declarations), `Program.PlatformRoutes.cs` (this
-  module's registrations; every module has its own `<Module>Routes.cs`) and `RouteTableContractSelfTests.cs`.
+  module's registrations; every module has its own `<Module>Routes.cs`) and `Verification/RouteTableContractSelfTests.cs`.
 - `Testing/reign-xp-options.js` and the `*-contract.mjs` files are Control Center UI contract scripts.
 
 ## Routes
@@ -81,22 +83,22 @@ services here and by the Dialogue, Characters and Portraits handler files:
 
 ## Self-tests and verification
 
-- `VerificationLab.cs`: tiers, suites and the `--run-verification` / `--cancel-verification` CLI;
+- `Verification/VerificationLab.cs`: tiers, suites and the `--run-verification` / `--cancel-verification` CLI;
   `RunQuickVerificationChecks`, `RunOfflineVerificationChecks`, `RunProductionPipelineChecks`,
   `RunProviderFaultChecks`, `RunShadowWorldChecks`, `RunExtendedRebellionChecks`, `RunLongRunChecks`,
   `RunLiveLlmVerificationChecks`, `RunBuildAndContractChecks`. Split verbatim into partial files:
-  `VerificationLab.Contracts.cs` (`RunBuildAndContractChecks`), `VerificationLab.Suites.cs` (the other suites,
-  coverage, status and discovery helpers) and `VerificationLab.Support.cs` (UI/XML contract helpers, shadow world).
-- `ArchitectureSelfTests.cs` (`RunInteractionArchitectureSelfTests`): architecture and source-text contracts.
+  `Verification/VerificationLab.Contracts.cs` (`RunBuildAndContractChecks`), `Verification/VerificationLab.Suites.cs` (the other suites,
+  coverage, status and discovery helpers) and `Verification/VerificationLab.Support.cs` (UI/XML contract helpers, shadow world).
+- `Verification/ArchitectureSelfTests.cs` (`RunInteractionArchitectureSelfTests`): architecture and source-text contracts.
 - Other suites: `RunCodex*SelfTests`, `RunConversationDiagnosticsSelfTests`,
   `RunConversationResponseParsingSelfTests`, `RunGlobalKeyBridgeContractTests`, `RunInitializationReadinessSelfTests`,
   `RunOllamaCloudProviderContractTests`, `RunOpenRouterProviderContractTests`, `RunPromptEditorPersistenceTests`,
   `RunReignXpOptionsSelfTests`, `RunWarEconomyOptionsSelfTests`.
 - `--run-tests` runs the saved prompt test cases (`RunTestsCli`).
-- Test and test-support files compiled into the server: `ArchitectureSelfTests.cs`, `ConversationDiagnosticsSelfTests.cs`,
-  `ConversationResponseParsingSelfTests.cs`, `GlobalKeyBridgeContractTests.cs`, `OllamaCloudProviderContractTests.cs`,
-  `OpenRouterProviderContractTests.cs`, `ReignXpSelfTests.cs`, `VerificationLab.cs`, `VerificationSourceLocator.cs`,
-  `WarEconomyOptionsSelfTests.cs`, `NativeProviderTestGuard.cs`.
+- Test and test-support files compiled into the server: `Verification/ArchitectureSelfTests.cs`, `Verification/ConversationDiagnosticsSelfTests.cs`,
+  `Verification/ConversationResponseParsingSelfTests.cs`, `Verification/GlobalKeyBridgeContractTests.cs`, `Providers/Verification/OllamaCloudProviderContractTests.cs`,
+  `Providers/Verification/OpenRouterProviderContractTests.cs`, `Verification/ReignXpSelfTests.cs`, `Verification/VerificationLab.cs`, `Verification/VerificationSourceLocator.cs`,
+  `Verification/WarEconomyOptionsSelfTests.cs`, `Testing/NativeProviderTestGuard.cs`.
 
 ## Dependencies
 
