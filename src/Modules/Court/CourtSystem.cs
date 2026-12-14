@@ -15,6 +15,8 @@ namespace ReignServer
 
         internal static void EnsureCourtSchema(ReignDbConnection connection)
         {
+            const string marker = "court_base_schema";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             CourtSchema.CreateCourtSessions(connection);
             CourtSchema.CreateIndexCourtSessionsScope(connection);
             CourtSchema.EnsureColumnCourtSessionsScope(connection);
@@ -48,6 +50,7 @@ namespace ReignServer
             CourtSchema.EnsureColumnObligationsTimelineId(connection);
             CourtSchema.EnsureColumnObligationsRevision(connection);
             EnsureForeignAmbassadorSchema(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         private sealed class CourtApiContext

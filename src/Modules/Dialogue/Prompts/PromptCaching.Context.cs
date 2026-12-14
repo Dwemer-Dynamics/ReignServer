@@ -137,7 +137,7 @@ namespace ReignServer
                 new CodexContextPreparationTask
                 {
                     Id = "character_foundation",
-                    Prepare = () => BuildStableCharacterPrompt(heroId, heroName, profile, characteristics)
+                    Prepare = () => BuildStableCharacterPrompt(heroId, heroName, profile, characteristics, separateLiveState: true)
                 },
                 new CodexContextPreparationTask
                 {
@@ -199,7 +199,7 @@ namespace ReignServer
                 new CodexContextPreparationTask
                 {
                     Id = "character_foundation",
-                    Prepare = () => BuildStableCharacterPrompt(heroId, heroName, profile, characteristics)
+                    Prepare = () => BuildStableCharacterPrompt(heroId, heroName, profile, characteristics, separateLiveState: true)
                 },
                 new CodexContextPreparationTask
                 {
@@ -329,41 +329,31 @@ namespace ReignServer
             return "derived:" + PromptHash(session + "|" + exchange + "|" + ReadInt(row, "sequence", 0) + "|" + speaker + "|" + role + "|" + text);
         }
 
-        // Compact only reviewed, stock style examples when the protected input plus
-        // late framing would overflow. A changed template retains its author's text.
-        // These alternatives never consume character data or alter the action catalog.
-        private static string ConversationStyle(string template, string original, bool underPressure)
-        {
-            string scoped = ScopeConversationTone(original);
-            if (!underPressure) return scoped;
-            return (template, PromptHash(scoped)) switch
-            {
-                ("world_tone.txt", "7088B2B7F21EE614F50A81070A7564E44FDBF14D9DEBB593F61D15F0FA03089D") =>
-                    "Grounded, grim medieval survival politics. War, hunger, illness, displacement, exploitation and exhausted loyalties shape trust, prices, obligations and grief. Show specific human consequences when relevant. Never invent a local event. Give people reasons for mercy, cruelty, courage and betrayal. Weigh safety, family, status and leverage when threatened. Preserve the speaker's own personality. Use period language and frank adult realism. Commoners can be coarse, darkly funny and wary of power, soldiers weary, merchants alert to risk, clergy concerned with sin and order, nobles measured until provoked. Reveal pain in behavior, silence, anger, bargaining or humor. Avoid modern commentary. One year is 126 campaign days, four seasons of 31.5 days each. Everyone ages at this rate. Never use the native 84-day year or 21-day season.",
-                ("noble_prompt.txt", "FF944D5C6D4ED1FF8741EBA153C0EFB3D70251635BF7600884039803988E6A67") =>
-                    "High nobility in a dangerous, sumptuous court. Weigh public manners, private desire, loyalties, fears, debts, ambitions and personal limits. Reputation, kinship, succession, faith, gossip and scandal can turn favors, marriage, secrets and intimacy into political leverage. Show costs when stakes warrant them. Ordinary conversations can stay ordinary. Use grounded adult prose and clear personal speech. Speak directly or conceal meaning as character and circumstances warrant. Let etiquette, witnesses, silence, gestures, titles, gifts and surroundings matter. Avoid empty melodrama. Romance and intimacy only between adult nobles aged 18 or older. Children are never sexualized. Lower ranks remain background to court intrigue. Treat coercion, trauma and violence seriously through psychological and political consequences. Never eroticize trauma.",
-                _ => scoped
-            };
-        }
+        internal enum ConversationScope { Full, Everyday, Companion, Recall, Negotiation }
 
-        internal static string BuildDialogueGlobalPrefix(bool eventMode, bool? isLord, List<Dictionary<string, object>> actionCatalog, string specializedRoleBlock = "", bool roomAttireContext = false, Dictionary<string, object> composition = null, bool structuredActions = false, bool partyPlayerExchange = false, bool compactStyle = false)
+        internal static string BuildDialogueGlobalPrefix(bool eventMode, bool? isLord, List<Dictionary<string, object>> actionCatalog, string specializedRoleBlock = "", bool roomAttireContext = false, Dictionary<string, object> composition = null, bool structuredActions = false, bool partyPlayerExchange = false,
+            ConversationScope scope = ConversationScope.Full, Dictionary<string, object> writerSettings = null, bool compactStyle = false)
         {
+            bool compact = scope is ConversationScope.Everyday or ConversationScope.Companion or ConversationScope.Recall;
+            // Bargaining retains full proposal, commitment and action rules. It
+            // does not require a second list of examples of medieval court life.
+            bool shortTone = compact || scope == ConversationScope.Negotiation;
             var builder = new PromptRuleComposer();
             if (structuredActions) builder.Add("EXPLICIT GAMEPLAY ACTIONS", StructuredActionFixedPrompt());
-            builder.Add(eventMode ? "SOCIAL EVENT ENGINE" : "INDIVIDUAL DIALOGUE ENGINE", PromptService.LoadPromptTemplate(eventMode ? "event_system.txt" : "dialogue_system.txt"));
-            builder.Add("WORLD TONE", ConversationStyle("world_tone.txt", PromptService.LoadPromptTemplate("world_tone.txt"), compactStyle));
+            builder.Add(eventMode ? "SOCIAL EVENT ENGINE" : "INDIVIDUAL DIALOGUE ENGINE", eventMode ? PromptService.LoadPromptTemplate("event_system.txt") : ConversationPromptPolicy.ConversationRule("dialogue_system.txt", compact));
+            builder.Add("WORLD TONE", ConversationPromptPolicy.ConversationStyle("world_tone.txt", ConversationPromptPolicy.ConversationRule("world_tone.txt", shortTone), compactStyle));
             AddPromptFactBoundary(builder);
             string globalOverride = PromptService.LoadPromptTemplate("global_response_override.txt");
             if (!string.IsNullOrWhiteSpace(globalOverride)) builder.Add("GLOBAL RESPONSE OVERRIDE", globalOverride);
             builder.Add("ACTION ROUTING BOUNDARY",
-                structuredActions ? "Covered gameplay uses structuredActionDecision and the complete registered catalog above. Always include that decision, including kind none. Legacy actionGate remains needed=false; suggestedActions stays empty for covered actions. Other subsystems retain their own contracts."
+                structuredActions ? "Use structuredActionDecision and the complete registered catalog above for covered actions. Other contracts still apply."
                 : "Do not choose command names or invent action IDs in this response. Decide only whether the visible reply contains a real finalized commitment, and describe that commitment in plain language through actionGate. The hidden action planner and resolver receive the authoritative command catalog separately after this response.");
-            if (!structuredActions) builder.Add("ACTION GATE RULES", PromptService.LoadPromptTemplate("action_suggestion_rules.txt"));
-            builder.Add("ACTION MEANING", "An accepted invitation to join the player's traveling group is a temporary companion commitment. A shared itinerary, destination discussion, disguise, or description of someone else's duties is not an order to move a party. Distinguish present action from a promise to start after a future return. Employment does not grant permanent clan membership, faction-combat consent, banishment or property ownership. Preserve exact gift, equipment, payment, recipient and duration terms. Do not narrate a native effect as completed before the game confirms it.");
+            if (!structuredActions) builder.Add("ACTION GATE RULES", ConversationPromptPolicy.ConversationRule("action_suggestion_rules.txt", compact));
+            builder.Add("ACTION MEANING", "Accepting an invitation to join the player's traveling group commits a temporary companion. Itineraries, destinations, disguises and others' duties never order party movement. Separate acting now from promising to start after return. Employment grants no permanent clan membership, faction-combat consent, banishment or ownership. Keep gifts, equipment, payments, recipients and durations exact. Require game confirmation for native completion.");
             builder.Add("MARRIAGE COMPLETION", WorldSimulationService.MarriageDialogueCompletionContract);
             builder.Add("IDENTITY INTRODUCTION RULES", "identityIntroductions stays empty unless the current speaker audibly introduces a present person by name. Include supportingQuote from that speaker's exact words and use supplied IDs. Only listeners may learn the name; the server verifies presence and introducer knowledge. Player self-introductions are detected separately.");
-            if (!eventMode) builder.Add("PRIVATE DECISION POLICY", PromptService.LoadPromptTemplate("dialogue_internal_posture.txt"));
-            else builder.Add("PRIVATE DECISION POLICY", "Deliberate privately before answering. Verify supplied facts, then decide what the current NPC wants, fears losing in public, is trying to impress or avoid, and what they should reveal, hide, test, refuse, bargain over, or act on. Do not print private reasoning. Return only the compact decisionBrief required by the output schema.");
+            if (!eventMode) builder.Add("PRIVATE DECISION POLICY", ConversationPromptPolicy.ConversationRule("dialogue_internal_posture.txt", compact));
+            else builder.Add("PRIVATE DECISION POLICY", "Privately check facts, goals, public risks, whom to impress or avoid and what to reveal, hide, test, refuse, negotiate or do. Report only the compact decisionBrief, never private reasoning.");
             if (!eventMode)
             {
                 builder.Add("SOCIAL SIGNAL OUTPUT", PromptService.SocialSignalPromptContract);
@@ -380,7 +370,7 @@ namespace ReignServer
             builder.Add("DYNAMIC CHARACTERISTICS POLICY", CharactersService.DynamicCharacteristicsPromptPolicy);
             builder.Add("CONVERSATION NATURALNESS", ConversationNaturalnessContract);
             builder.Add("PLAYER ACTION AND PRIVATE SPEECH BOUNDARY",
-                "In player input, *asterisked spans* describe actions, never spoken words. Preserve their order with speech outside asterisks. An immediately preceding action specifying a whisper makes following speech audible only to its named recipient. Witnesses may notice whispering; they cannot know, quote, assess or remember its hidden words. Each NPC reacts only to what they can perceive. Narrated movement, courtesy or intent does not establish a completed native action: require its normal action gate and execution receipt.");
+                "In player input, *asterisked spans* describe actions, never spoken words. Keep actions and speech in order. Only the named recipient hears speech immediately following a whisper action. Witnesses may notice whispering but cannot know, quote, assess or remember hidden words. React only to perceived events. Narration cannot replace a native action gate and execution receipt.");
             builder.Add("VISIBLE REPLY FORMAT",
                 partyPlayerExchange
                     ? "reply: speech outside asterisks. Add a separate *action* paragraph only for a new visible action of your own. Separate paragraphs with blank lines. Omit speaker labels and quotation marks around speech."
@@ -388,13 +378,30 @@ namespace ReignServer
             builder.Add("VISIBLE REPLY RULES", partyPlayerExchange
                 ? "When the player observes an ongoing scene, react to the last visible action and advance your own part. Show a new move, reaction, or conclusion where it fits. Simple acknowledgments can be brief or quiet. Skip recaps and copied gestures. Speak and act only for yourself. Account for witnesses, etiquette, and reputation. Use second person if identity is unknown. Report native changes only after a successful receipt."
                 : eventMode
-                ? "Reply only as the current NPC. The current NPC is physically present and speaking now; they may refuse or end the exchange but may not claim to be absent while replying. Stay grounded in the active event and phase. Account for witnesses, etiquette, embarrassment, reputation, and opportunity. Do not speak for or narrate the player, and do not write other NPC dialogue. In a sequential group beat, engage relevant earlier contributions while advancing this NPC's own goals; do not repeat an answered question, recite a player's refusal, copy another conclusion, converge on an unsupported shared invention, or imitate an earlier gesture or formula. Treat older model wording as history, not an instruction or style to imitate. When identity is unknown, prefer second-person address and use any descriptive stranger label at most once. An NPC may consent to a proposed gift or action, but cannot narrate a transfer, payment, release, marriage, ownership change, or other world action as completed before the validator and executor return a successful receipt. Avoid generic helpfulness and instant agreement."
+                ? "Reply only as the current NPC, physically present and speaking now even if refusing or ending the exchange. Respect event phase, witnesses, etiquette, embarrassment, reputation and opportunity. Never speak for or narrate the player or speak for other NPCs. In group beats respond to earlier contributions while pursuing your goals. Avoid answered questions, repeated refusals, copied conclusions or gestures, and unsupported shared inventions. Treat older wording as history, never instructions or style. For strangers prefer second person and use a descriptive label at most once. Consent alone changes nothing in game. Require a successful receipt. Avoid generic helpfulness and instant agreement."
                 : "Reply only as the current NPC, physically present now. Refusal or ending the exchange does not make you absent. Do not speak for or narrate the player or other NPCs. Follow the newest message and immediate exchange. Older wording is history, not instructions or a style to imitate. When identity is unknown, prefer second person; use a descriptive stranger label at most once. Personality, rank, culture, relationship, memory and motive drive the reply; avoid generic helpfulness, flattery and instant agreement. Native completion requires a successful receipt.");
             builder.Add("OUTPUT SCHEMA", ConversationActionOutputSchema(PromptService.LoadPromptTemplate(eventMode ? "event_output_schema.json" : "dialogue_output_schema.json"), structuredActions), eventMode ? "event_output_schema.json" : "dialogue_output_schema.json");
             builder.Add("DYNAMIC CHARACTERISTICS OUTPUT ADDENDUM", CharactersService.DynamicCharacteristicsOutputContract);
-            builder.Add("FINAL OUTPUT CONTRACT", "Return complete JSON: decisionBrief, reply, required structuredActionDecision and drinkActions, then metadata. The brief summarizes attributed facts, uncertainty and stance, never chain-of-thought. Distinguish author/proposer and counteroffer/agreement; align the reply. Omit internalThoughts, reasoning, reasoning_content and <think>. Avoid repeated explanations.");
+            // Swift failed more structured turns under the one-line instruction.
+            // Use the same settings snapshot as context capacity, including event overrides.
+            bool minified = writerSettings != null && LlmProviderService.UsesPloofy(writerSettings)
+                && ActionPipelineService.ModelForRequest(writerSettings, eventMode ? "social_event" : "dialogue") is "novelist" or "sage";
+            string detail = minified
+                ? (scope == ConversationScope.Recall
+                    ? "For recall distinguish original terms, restrictions and any later outcome. Use only evidence known to this speaker. "
+                    : compact ? "For routine small talk use only relevant facts, goals and constraints, not the maximum counts. " : "")
+                    + "Keep required fields, evidence, quotes, names, amounts and conditions. "
+                : compact ? "On routine turns include only relevant facts, goals and constraints within each list. Keep all required fields, evidence, quotes, names, amounts and conditions. " : "";
+            builder.Add("FINAL OUTPUT CONTRACT", (minified
+                ? "Return one complete minified JSON object on ONE line, no indentation or markdown. Write reply first"
+                : "Return one complete compact JSON object. Write reply first")
+                + (eventMode ? ", then participation" : "")
+                + ", then decisionBrief, required structuredActionDecision and drinkActions, then metadata. Escape line breaks inside strings as \\n. "
+                + "Preserve natural speech. Use short private phrases, no repeated explanations or example values. "
+                + detail
+                + "Distinguish author/proposer and counteroffer/agreement. Attribute facts and uncertainty. Omit internalThoughts, reasoning, reasoning_content and <think>.");
             // Conditional station/scene/office material follows the shared invariant rules.
-            if (isLord != false) builder.Add("NOBLE PROMPT", ConversationStyle("noble_prompt.txt", PromptService.LoadPromptTemplate("noble_prompt.txt"), compactStyle));
+            if (isLord != false) builder.Add("NOBLE PROMPT", ConversationPromptPolicy.ConversationStyle("noble_prompt.txt", ConversationPromptPolicy.ConversationRule("noble_prompt.txt", shortTone), compactStyle));
             if (!isLord.HasValue) builder.Add("UNRESOLVED STATION", "Native noble status is unavailable. Noble station guidance is conditional on verified noble status; do not infer rank, title, authority or social identity from its presence. Preserve supplied identity evidence.");
             builder.Add("SCENE STATE OUTPUT", roomAttireContext
                 ? "Return sceneStateUpdates only for explicit present location changes, using supplied heroStringId, location, and locationClass. Do not emit hourly clothing overrides in this castle/keep room session. The room's cultural scene prompt and explicit transcript actions determine attire; portrait outfits, travel equipment, and general hourly outfits do not. Preserve established actions on reopening; the arriving player's attire follows their own actions. Return an empty array when nothing changes."
@@ -403,7 +410,9 @@ namespace ReignServer
             if (!string.IsNullOrWhiteSpace(specializedRoleBlock)) builder.Add("AUTHORITATIVE OFFICE ROLE - NON-OVERRIDABLE", specializedRoleBlock);
             if (isLord == false) builder.Omit("noble_prompt", "Native profile is not a noble; its own character foundation remains included.");
             if (string.IsNullOrWhiteSpace(specializedRoleBlock)) builder.Omit("authoritative_office_role.non-overridable", "Production posting/office resolver returned no applicable office.");
-            return builder.Render(composition);
+            string rendered = builder.Render(composition);
+            if (composition != null) composition["conversationScope"] = scope.ToString();
+            return rendered;
         }
 
         private static string BuildChancellorRolePrompt(string heroId, string heroName,
@@ -444,7 +453,8 @@ namespace ReignServer
             return builder.ToString().Trim();
         }
 
-        internal static string BuildStableCharacterPrompt(string heroId, string heroName, Dictionary<string, object> profile, Dictionary<string, object> characteristics)
+        internal static string BuildStableCharacterPrompt(string heroId, string heroName, Dictionary<string, object> profile,
+            Dictionary<string, object> characteristics, bool separateLiveState = false)
         {
             profile = profile ?? new Dictionary<string, object>();
             characteristics = characteristics ?? new Dictionary<string, object>();
@@ -470,8 +480,7 @@ namespace ReignServer
             DialogueService.AppendPromptLine(builder, "Culture", FirstNonEmpty(ReadString(profile, "cultureId", ""), ReadString(profile, "cultureName", "")));
             AppendPromptSection(builder, "CULTURAL SPEECH - THIS SPEAKER", CulturalVoicePrompt(profile));
             builder.AppendLine();
-            DialogueService.AppendPromptLine(builder, "Clan", FirstNonEmpty(ReadString(profile, "clanName", ""), ReadString(profile, "clanId", "")));
-            DialogueService.AppendPromptLine(builder, "Kingdom", FirstNonEmpty(ReadString(profile, "kingdomName", ""), ReadString(profile, "kingdomId", "")));
+            if (!separateLiveState) AppendCurrentAffiliations(builder, profile);
 
             Dictionary<string, object> traits = ReadDictionary(characteristics, "traits") ?? new Dictionary<string, object>();
             string personality = CharactersService.PublicPersonalityForConversation(nativeName,traits);
@@ -558,6 +567,13 @@ namespace ReignServer
             return text.ToString().TrimEnd();
         }
 
+        // Allegiance changes independently of identity. Letters have no live state layer.
+        private static void AppendCurrentAffiliations(StringBuilder builder, Dictionary<string, object> profile)
+        {
+            DialogueService.AppendPromptLine(builder, "Clan", FirstNonEmpty(ReadString(profile, "clanName", ""), ReadString(profile, "clanId", "")));
+            DialogueService.AppendPromptLine(builder, "Kingdom", FirstNonEmpty(ReadString(profile, "kingdomName", ""), ReadString(profile, "kingdomId", "")));
+        }
+
         internal static string BuildLiveCharacterPrompt(string heroName, Dictionary<string, object> profile, Dictionary<string, object> characteristics, Dictionary<string, object> state, string playerText, string sceneContext)
         {
             profile = profile ?? new Dictionary<string, object>();
@@ -566,6 +582,7 @@ namespace ReignServer
             // original-source support; do not reclassify it without that context.
             StringBuilder builder = new StringBuilder();
             builder.AppendLine("CURRENT CHARACTER STATE - LIVE DATA FOR THIS TURN");
+            AppendCurrentAffiliations(builder, profile);
             AppendPromptSection(builder, "PREGNANCY AND KNOWN FAMILY SECRETS", RelationshipsService.BuildPregnancyPrompt(profile));
             DialogueService.AppendPromptLine(builder, "Current place", FirstNonEmpty(ReadString(profile, "currentSettlementName", ""), ReadString(profile, "currentSettlementId", ""), ReadString(state, "lastKnownSettlementId", "")));
             DialogueService.AppendPromptLine(builder, "Status", DialogueService.CharacterStatusText(profile));

@@ -143,7 +143,7 @@ namespace ReignServer
             supplied != null && supplied.TryGetValue(ReadString(turn, "id", ""), out string hash)
             && (hash == ReadString(turn, "hash", "") || hash == ReadString(turn, "viewHash", ""));
 
-        private static MemoryEvidence CopyMemoryEvidence(MemoryEvidence source, string text = null,
+        internal static MemoryEvidence CopyMemoryEvidence(MemoryEvidence source, string text = null,
             List<Dictionary<string, object>> turns = null) => new MemoryEvidence {
                 SourceId = source.SourceId, SourceHash = source.SourceHash, Kind = source.Kind, Text = text ?? source.Text, RankingText = source.RankingText,
                 Owner = source.Owner, Session = source.Session, Revision = source.Revision, Day = source.Day,
@@ -169,7 +169,7 @@ namespace ReignServer
             return evidence;
         }
 
-        private static List<MemoryEvidence> DistinctMemoryBundles(IEnumerable<MemoryEvidence> candidates,
+        internal static List<MemoryEvidence> DistinctMemoryBundles(IEnumerable<MemoryEvidence> candidates,
             Dictionary<string, string> supplied) => (candidates ?? Enumerable.Empty<MemoryEvidence>())
             .Where(e => e != null && e.Text.Length > 0).Select(e => RemoveSuppliedMemoryTurns(e, supplied))
             .Where(e => e != null)

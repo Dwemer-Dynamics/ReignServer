@@ -83,6 +83,17 @@ namespace ReignServer
             }), null);
             add("required_template_empty_fails_closed", rejects(() => new PromptRuleComposer().Add("WORLD TONE", " ")), null);
 
+            add("compact_scope_preserves_uncertain_and_sensitive_turns",
+                new[] { "Yes.", "How was the siege?", "Who was your lover?", "Was tun wir jetzt?", "What will you do?" }
+                    .All(line => ConversationPromptPolicy.SelectConversationScope(TestDict(), line, "", "", false) == ConversationScope.Full)
+                && ConversationPromptPolicy.SelectConversationScope(TestDict(), "Hello!", "", "Chancellor", false) == ConversationScope.Full
+                && ConversationPromptPolicy.SelectConversationScope(TestDict("structuredActionContext", TestDict("proposal", TestDict("revision", 1))),
+                    "Hello!", "", "", false) == ConversationScope.Negotiation, null);
+            var everyday = BuildDialogueGlobalPrefix(false, true, new(), structuredActions: true, scope: ConversationScope.Everyday);
+            add("compact_scope_preserves_structured_actions_and_privacy", everyday.Contains(StructuredActionCatalogPrompt())
+                && everyday.Contains("structuredActionDecision") && everyday.Contains("PLAYER ACTION AND PRIVATE SPEECH BOUNDARY")
+                && everyday.Contains("MEMORY PROVENANCE") && everyday.Contains("AUTHORITATIVE FACT BOUNDARY"), null);
+
             var matrix = new List<Dictionary<string, object>>();
             foreach (bool eventMode in new[] { false, true })
             foreach (bool? noble in new bool?[] { false, true, null })

@@ -785,6 +785,9 @@ namespace ReignServer
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
+        private static extern int LinkImmutableSnapshotFile(string source, string target);
+
         private static void CopySaveSyncTreeForOptimization(string sourceRoot, string destinationRoot)
         {
             foreach (string source in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
@@ -792,6 +795,12 @@ namespace ReignServer
                 string relative = RelativeBackupPath(sourceRoot, source);
                 string target = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
+                // Only the immutable raw snapshot and its own staging tree may share files.
+                // The manifest is rewritten below. Live campaign files and restores always use copies.
+                if (OperatingSystem.IsLinux() && relative.StartsWith("campaign/", StringComparison.Ordinal)
+                    && (File.GetAttributes(source) & FileAttributes.ReparsePoint) == 0
+                    && LinkImmutableSnapshotFile(source, target) == 0)
+                    continue;
                 File.Copy(source, target, false);
             }
         }

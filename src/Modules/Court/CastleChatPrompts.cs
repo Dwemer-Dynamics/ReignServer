@@ -64,7 +64,7 @@ namespace ReignServer
                 Dictionary<string, string> defaults = CastleChatPromptDefaults();
                 File.WriteAllText(PromptService.PromptPath(imageName), defaults[imageName], Encoding.UTF8);
                 File.WriteAllText(PromptService.PromptPath(dialogueName), defaults[dialogueName], Encoding.UTF8);
-                DialogueService.InvalidatePromptRuntimeCache();
+                PromptService.InvalidatePromptRuntimeCache();
             }
             else if (payload.ContainsKey("imagePrompt") || payload.ContainsKey("dialoguePrompt"))
             {
@@ -74,7 +74,7 @@ namespace ReignServer
                     return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Both Castle Chat prompts are required." };
                 File.WriteAllText(PromptService.PromptPath(imageName), image, Encoding.UTF8);
                 File.WriteAllText(PromptService.PromptPath(dialogueName), dialogue, Encoding.UTF8);
-                DialogueService.InvalidatePromptRuntimeCache();
+                PromptService.InvalidatePromptRuntimeCache();
             }
 
             PromptService.EnsurePromptTemplates();

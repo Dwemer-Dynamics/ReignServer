@@ -12,6 +12,19 @@ scheduler) and `VerificationService` (VerificationLab, test runner and test case
 > Checked against the source on 2026-11-17. [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) describes the whole server
 > and the restructuring direction.
 
+## Prompt files
+
+PromptService owns file reads and invalidation through [PromptRuntimeCache](PromptRuntimeCache.cs).
+Template editors invalidate the cache after publishing changes. Missing files fall back to embedded defaults.
+
+## Chat provider boundaries
+
+The registered adapters select the provider. ProviderMiddleware owns scheduling, cancellation and the
+request lifecycle. [ChatResponse](Providers/ChatResponse.cs) decodes stream events, extracts the assistant
+message and finish reason, and normalizes reported token counts. Missing usage stays unknown.
+LlmTransport coordinates dispatch. Dialogue decides whether the returned answer can be delivered.
+Adapter contract checks live under Providers/Verification.
+
 ## Main files
 
 - `Program.cs` (about 1.3k lines): core fields, `Main`, `RunServer`, `HandleClient`, `EnterCampaignRequestAccess`,

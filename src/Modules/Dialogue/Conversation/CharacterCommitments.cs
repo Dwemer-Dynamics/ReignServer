@@ -398,7 +398,7 @@ AND COALESCE({PromptObligationPayloadSql}->'sourceEvidence'->>'evidenceType','')
                     string key = session + "|" + exchange;
                     if (!seen.Add(key)) continue;
                     var rows = exchange.Length == 0 ? new List<Dictionary<string, object>> { anchor }
-                        : DialogueStore.SelectConversationTurns12(connection, TestDict("session", session, "exchange", exchange));
+                        : ConversationRecallStore.ActiveExchange(connection, session, exchange);
                     rows = ExpandPrecisionQuestionContext(connection, rows, audience[0])
                         .Where(row => audience.All(a => CommitmentSourceTurnVisible(connection, row, a)))
                         .OrderBy(row => ReadLong(row, "turn_order", 0)).ToList();

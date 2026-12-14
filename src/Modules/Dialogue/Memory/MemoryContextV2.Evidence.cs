@@ -40,13 +40,21 @@ namespace ReignServer
                 "asOfSequence", knowledge.AsOfAcceptedSequence, "asOfTimestamp", knowledge.AsOfTimestamp,
                 "timeline", knowledge.TimelineId, "batch", 128, "offset", 0);
             var turns = new List<Dictionary<string, object>>();
-            for (int offset = 0; turns.Count < rawLimit; offset += 128)
+            // Most windows fill in one small read. Grow only when visibility
+            // filters discard rows. Offset counts scanned rows, never accepted rows.
+            int turnBatch = Math.Min(128, rawLimit + 4);
+            int turnRows = 0, summaryRows = 0;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (turns.Count < rawLimit)
             {
-                parameters["offset"] = offset;
+                parameters["batch"] = turnBatch;
+                parameters["offset"] = turnRows;
                 var page = DialogueStore.SelectConversationTurns59(connection, MemorySessionObserverSql("s", "t"), MemorySourceTimelineSql("conversation_turns", "t"),parameters);
                 turns.AddRange(page.Where(t => PrecisionTurnVisible(t, plan.Observer, knowledge, connection))
                     .Take(rawLimit - turns.Count));
-                if (page.Count < 128) break;
+                turnRows += page.Count;
+                if (page.Count < turnBatch) break;
+                turnBatch = Math.Min(128, turnBatch * 2);
             }
             // Only a server-built hash map can link a summary to an original already
             // in this observer's protected raw window. Keep source text and hashes exact.
@@ -76,9 +84,11 @@ namespace ReignServer
             parameters["observer"] = plan.Observer;
             parameters["compactLimit"] = compactLimit;
             int withheld = 0, duplicates = 0;
-            for (int offset = 0; summaries.Count < summaryLimit; offset += 128)
+            int summaryBatch = summaryLimit + 4;
+            while (summaries.Count < summaryLimit)
             {
-                parameters["offset"] = offset;
+                parameters["batch"] = summaryBatch;
+                parameters["offset"] = summaryRows;
                 var page = DialogueStore.SelectSummaries5(connection, MemoryEligibilitySql("summaries"), MemorySourceTimelineSql("summaries"),parameters);
                 foreach (var original in page)
                 {
@@ -113,8 +123,13 @@ namespace ReignServer
                     summaries.Add(evidence);
                     if (summaries.Count == summaryLimit) break;
                 }
-                if (page.Count < 128) break;
+                summaryRows += page.Count;
+                if (page.Count < summaryBatch) break;
+                summaryBatch = Math.Min(128, summaryBatch * 2);
             }
+            audit["rawRowsFetched"] = turnRows;
+            audit["summaryRowsFetched"] = summaryRows;
+            audit["windowMs"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             // Bind the common policy to one protected summary, so whole-record
             // allocation and final evidence checks cannot drop it independently.
             if (summaries.Count > 0) summaries.Last().Text = RecentSummaryPromptPolicy + "\n" + summaries.Last().Text;
@@ -269,23 +284,25 @@ namespace ReignServer
 
         private static MemoryEvidence PrecisionExchangeEvidence(ReignDbConnection connection, Dictionary<string, object> anchor,
             DialogueService.KnowledgeAccessContext knowledge, bool required, double score, bool compactAdjacentContext = false, bool preserveRecallContext = false,
-            bool followSceneCue = false)
+            bool followSceneCue = false, ILookup<(string, string), Dictionary<string, object>> exchanges = null,
+            IEnumerable<Dictionary<string, object>> neighbors = null)
         {
             string exchange = ReadString(anchor, "exchange_id", ""), session = ReadString(anchor, "session_id", "");
             var rows = exchange.Length == 0 ? new List<Dictionary<string, object>> { anchor }
-                : DialogueStore.SelectConversationTurns12(connection, new Dictionary<string, object> { ["session"] = session, ["exchange"] = exchange });
+                : exchanges != null ? exchanges[(session, exchange)].ToList()
+                : ConversationRecallStore.ActiveExchange(connection, session, exchange);
             rows = rows.Where(r => MemoryTimeVisible(r, knowledge, connection) && (ReadString(r, "speaker_id", "") == knowledge.NpcId
                 || DialogueService.TextListFromJson(ReadString(r, "participants_json", "[]")).Contains(knowledge.NpcId, StringComparer.OrdinalIgnoreCase))).ToList();
             if (rows.Count == 0) return null;
-            var recallContext = preserveRecallContext ? ExpandMemoryRecallPrecedingTurn(connection, rows, knowledge) : new List<Dictionary<string, object>>();
-            rows = compactAdjacentContext ? ExpandPrecisionQuestionContext(connection, rows, knowledge)
+            var recallContext = preserveRecallContext ? ExpandMemoryRecallPrecedingTurn(connection, rows, knowledge, neighbors) : new List<Dictionary<string, object>>();
+            rows = compactAdjacentContext ? ExpandPrecisionQuestionContext(connection, rows, knowledge, neighbors)
                 : ExpandConversationSequence(connection, rows, knowledge);
             if (followSceneCue && rows.All(r => ReadString(r, "exchange_id", "") == exchange))
-                AppendRecallContinuation(connection, rows, knowledge);
+                CompactConversationMemory.AppendRecallContinuation(connection, rows, knowledge);
             rows = rows.Concat(recallContext).DistinctBy(row => ReadString(row, "turn_id", ""))
                 .OrderBy(row => ReadLong(row, "turn_order", 0)).ToList();
             if (preserveRecallContext || compactAdjacentContext || required && score == 93)
-                rows = CompleteRecallExchanges(connection, rows, knowledge);
+                rows = CompactConversationMemory.CompleteRecallExchanges(connection, rows, knowledge, exchanges);
             // Source classification is attached to each speaker. Failed visible
             // repairs remain speech, never evidence of a validated commitment.
             var sourceTurns = rows.Select(r => new Dictionary<string, object> {
@@ -329,13 +346,16 @@ namespace ReignServer
             var recent = includeRecentFloor ? QuerySourceBearingPrecisionTurns(connection, DialogueStore.SelectConversationTurnsSql4(eligible), parameters, knowledge, 1, plan.SuppliedSources, maximumCandidatePages, requirePlayerSource).FirstOrDefault() : null;
             var sourceBearing = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             var result = new List<MemoryEvidence>();
-            foreach (var row in rows.Concat(recent == null ? Enumerable.Empty<Dictionary<string, object>>() : new[] { recent }))
+            var anchors = rows.Concat(recent == null ? Enumerable.Empty<Dictionary<string, object>>() : new[] { recent }).ToList();
+            var batch = ConversationRecallStore.Load(connection, anchors, compactAdjacentContext);
+            foreach (var row in anchors)
             {
                 if (requirePlayerSource && !ConversationSessionContainsSourceBearingPlayerTurn(connection, ReadString(row, "session_id", ""), sourceBearing)) continue;
                 bool isRecent = recent != null && ReadString(row, "turn_id", "") == ReadString(recent, "turn_id", "");
                 var evidence = PrecisionExchangeEvidence(connection, row, knowledge, isRecent || (plan.ExactWording && result.Count==0),
                     isRecent ? 75 : 80 + ReadDouble(row, "relevance", 0d), compactAdjacentContext: compactAdjacentContext,
-                    preserveRecallContext: !isRecent,
+                    preserveRecallContext: !isRecent, exchanges: batch.Exchanges,
+                    neighbors: batch.NeighborsFor(row),
                     followSceneCue: !isRecent && compactAdjacentContext && requirePlayerSource && result.Count < 2
                         && !knowledge.PlayerIdentityUnknown && (plan.ExactWording || Regex.IsMatch(plan.Query,
                             @"\b(remember|recall|what did|which|whose|what was|who said)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)));

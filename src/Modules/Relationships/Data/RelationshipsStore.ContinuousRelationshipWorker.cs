@@ -8,7 +8,8 @@ namespace ReignServer
         internal static List<Dictionary<string, object>> SelectRelationshipDailyInputs(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, @"
-SELECT *,COUNT(*) OVER () AS pending_count FROM relationship_daily_inputs
+SELECT timeline_id,day_key,world_day,received_ts,COUNT(*) OVER () AS pending_count
+FROM relationship_daily_inputs
 WHERE status='pending'
 ORDER BY CASE WHEN timeline_id=$preferredTimeline THEN 0 ELSE 1 END,day_key,timeline_id LIMIT 1;", parameters, transaction);
         }

@@ -32,7 +32,7 @@ namespace ReignServer
               "When a situation threatens their survival or security, NPCs consider the actual pressure. In those situations they may ask themselves:" }
         };
 
-        private static string ScopeConversationTone(string text)
+        internal static string ScopeConversationTone(string text)
         {
             string result = text ?? "";
             for (int index = 0; index < ConversationToneReplacements.GetLength(0); index++)

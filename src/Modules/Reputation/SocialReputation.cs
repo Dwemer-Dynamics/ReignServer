@@ -26,29 +26,37 @@ namespace ReignServer
         {
             CharactersService.EnsureIdentitySchema(connection);
             RelationshipsService.EnsureMbtiRelationshipSchema(connection);
-            MigrateLegacySocialStorage(connection);
-            EnsureExpandedSocialReputationSchema(connection);
-            EnsurePublicStandingSchema(connection);
-            ReputationSchema.CreateSocialCatalogRevisions(connection);
-            ReputationSchema.CreateRumorOccurrences(connection);
-            ReputationSchema.CreateIndexRumorOccurrenceActive(connection);
-            ReputationSchema.CreateRumorSubjectTags(connection);
-            ReputationSchema.CreateIndexRumorSubjectActive(connection);
-            ReputationSchema.CreateRumorExposureStreaks(connection);
-            ReputationSchema.CreateSharedTagExposureStreaks(connection);
-            ReputationSchema.CreateRumorPromotionResults(connection);
-            ReputationSchema.CreateCharacterReputations(connection);
-            ReputationSchema.CreateIndexCharacterReputationsSubject(connection);
-            // Court migrations update these base tables. A fresh installation
-            // must create them before applying migrations from older campaigns.
-            EnsureCourtSocialReputationSchema(connection);
-            EnsureCharacterSocialProfileSchema(connection);
-            EnsureWhoremongerSchema(connection);
-            ReputationSchema.CreateDirectionalSocialProjections(connection);
-            ReputationSchema.EnsureColumnRelationshipPairChemistrySocialModifierAToB(connection);
-            ReputationSchema.EnsureColumnRelationshipPairChemistrySocialModifierBToA(connection);
-            ReputationSchema.EnsureColumnRelationshipPairChemistryEffectiveAffinityAToB(connection);
-            ReputationSchema.EnsureColumnRelationshipPairChemistryEffectiveAffinityBToA(connection);
+            // Catalog revisions can change while a campaign remains open.
+            // Cache only schema work, never the publication decision or data.
+            const string marker = "social_reputation_components";
+            if (!ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, SocialReputationSchemaVersion))
+            {
+                MigrateLegacySocialStorage(connection);
+                EnsureExpandedSocialReputationSchema(connection);
+                EnsurePublicStandingSchema(connection);
+                ReputationSchema.CreateSocialCatalogRevisions(connection);
+                ReputationSchema.CreateRumorOccurrences(connection);
+                ReputationSchema.CreateIndexRumorOccurrenceActive(connection);
+                ReputationSchema.CreateRumorSubjectTags(connection);
+                ReputationSchema.CreateIndexRumorSubjectActive(connection);
+                ReputationSchema.CreateRumorExposureStreaks(connection);
+                ReputationSchema.CreateSharedTagExposureStreaks(connection);
+                ReputationSchema.CreateRumorPromotionResults(connection);
+                ReputationSchema.CreateCharacterReputations(connection);
+                ReputationSchema.CreateIndexCharacterReputationsSubject(connection);
+                // Court migrations update these base tables. A fresh installation
+                // must create them before applying migrations from older campaigns.
+                EnsureCourtSocialReputationSchema(connection);
+                EnsureCharacterSocialProfileSchema(connection);
+                EnsureWhoremongerSchema(connection);
+                ReputationSchema.CreateDirectionalSocialProjections(connection);
+                ReputationSchema.EnsureColumnRelationshipPairChemistrySocialModifierAToB(connection);
+                ReputationSchema.EnsureColumnRelationshipPairChemistrySocialModifierBToA(connection);
+                ReputationSchema.EnsureColumnRelationshipPairChemistryEffectiveAffinityAToB(connection);
+                ReputationSchema.EnsureColumnRelationshipPairChemistryEffectiveAffinityBToA(connection);
+                ReputationStore.UpsertSchemaMeta6(connection, new Dictionary<string, object> { ["version"] = SocialReputationSchemaVersion.ToString(CultureInfo.InvariantCulture) });
+                ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, SocialReputationSchemaVersion);
+            }
 
             if (publishCatalog)
             {
@@ -60,7 +68,6 @@ namespace ReignServer
                     ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                 });
             }
-            ReputationStore.UpsertSchemaMeta6(connection, new Dictionary<string, object> { ["version"] = SocialReputationSchemaVersion.ToString(CultureInfo.InvariantCulture) });
         }
 
         private static void MigrateLegacySocialStorage(ReignDbConnection connection)

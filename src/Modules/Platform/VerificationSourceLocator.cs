@@ -120,6 +120,9 @@ namespace ReignServer
                 "Modules/Platform/VerificationLab.cs", "Modules/Platform/VerificationLab.Contracts.cs",
                 "Modules/Platform/VerificationLab.Suites.cs", "Modules/Platform/VerificationLab.Support.cs",
                 "Modules/Platform/VerificationSourceLocator.cs",
+                "Modules/Relationships/ConversationRelationships.Verification.cs",
+                "Modules/Relationships/MbtiRelationships.Verification.cs",
+                "Modules/Relationships/RelationshipDirector.Verification.cs",
                 "Modules/Platform/Providers/CodexPerformanceVerification.cs", "Modules/Court/CapitalAmbassadorTestSystem.cs",
                 "Modules/Portraits/BackgroundPortraitContracts.cs", "Modules/Dialogue/Gossip/PersonalGossipCompositionProbe.cs"
             };

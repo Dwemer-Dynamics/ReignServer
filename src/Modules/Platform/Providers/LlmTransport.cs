@@ -26,6 +26,9 @@ namespace ReignServer
         internal static Dictionary<string, object> ChatWithLlm(Dictionary<string, object> payload, Action<string> contentDelta, Func<bool> canceled, Dictionary<string, object> frozenSettings = null) =>
             ChatWithLlm(payload, contentDelta, canceled, frozenSettings, null);
 
+        internal static Dictionary<string, object> ChatWithDialoguePreview(Dictionary<string, object> payload, Action<string> preview) =>
+            ChatWithLlm(payload, null, null, null, null, preview);
+
         internal static Dictionary<string, object> ChatWithPartyAgencyServingAttempt(Dictionary<string, object> payload,
             out ServingProviderAttempt attempt)
         {
@@ -37,7 +40,7 @@ namespace ReignServer
 
         private static Dictionary<string, object> ChatWithLlm(Dictionary<string, object> payload,
             Action<string> contentDelta, Func<bool> canceled, Dictionary<string, object> frozenSettings,
-            Action<ServingProviderAttempt> captureServingAttempt)
+            Action<ServingProviderAttempt> captureServingAttempt, Action<string> ploofyPreview = null)
         {
             PersistenceService.ThrowIfCampaignRequestReplaced();
             payload = payload ?? new Dictionary<string, object>();
@@ -45,6 +48,14 @@ namespace ReignServer
                 return TestDict("ok", false, "errorCode", "memory_llm_stage_retired", "providerCallCount", 0);
             Dictionary<string, object> settings = SettingsService.BanterProviderSettings(payload, frozenSettings ?? SettingsService.LoadSettings());
             bool ploofy = UsesPloofy(settings);
+            long? firstContentMs = null;
+            Stopwatch llmTimer = new Stopwatch();
+            if (ploofy && ploofyPreview != null)
+                contentDelta = fragment =>
+                {
+                    if (!string.IsNullOrEmpty(fragment)) firstContentMs ??= llmTimer.ElapsedMilliseconds;
+                    ploofyPreview(fragment);
+                };
             // Ploofy has shared usage windows. Do not replay rate-limited requests or a partial response.
             bool singleAttempt = ploofy || ReadBool(payload, "singleProviderAttempt", false);
             if (singleAttempt)
@@ -194,7 +205,6 @@ namespace ReignServer
                     ["requestType"] = requestType, ["model"] = model, ["promptPreflight"] = promptPreflight
                 };
             }
-            Stopwatch llmTimer = new Stopwatch();
             try
             {
                 OperationsService.WriteAudit(campaignId, correlationId, "server", requestType, "llm.request", heroId, actionId, eventId, "started", 0, "LLM request started.", new Dictionary<string, object>
@@ -264,15 +274,16 @@ namespace ReignServer
                 Dictionary<string, object> raw = Json.Deserialize<Dictionary<string, object>>(responseText);
                 if (continuityPreflight != null)
                 {
-                    int actual = ReadInt(ReadDictionary(raw, "usage"), "prompt_tokens", ReadInt(ReadDictionary(raw, "usage"), "input_tokens", 0));
+                    int actual = ChatResponse.InputTokens(raw);
                     continuityPreflight["actualInputTokens"] = actual > 0 ? (object)actual : null;
                     continuityPreflight["estimateErrorTokens"] = actual > 0 ? (object)(ReadInt(continuityPreflight, "inputTokenEstimate", 0) - actual) : null;
                     OperationsService.LogOperational("conversation.continuity_preflight", continuityPreflight);
                 }
-                string content = DialogueService.SanitizeReasoningContent(ExtractAssistantContent(raw));
+                string assistantText = ChatResponse.ExtractAssistantContent(raw);
+                string content = DialogueService.SanitizeReasoningContent(assistantText);
                 diagnosticCall.Trace?.Record("cleanup", "Extract and clean provider content", "completed",
-                    content == ExtractAssistantContent(raw) ? "Assistant content was preserved." : "Reign changed the extracted content. Compare the original and cleaned values below.", 0,
-                    new Dictionary<string, object> { ["extracted"] = ExtractAssistantContent(raw), ["cleaned"] = content }, diagnosticCall.Id);
+                    content == assistantText ? "Assistant content was preserved." : "Reign changed the extracted content. Compare the original and cleaned values below.", 0,
+                    new Dictionary<string, object> { ["extracted"] = assistantText, ["cleaned"] = content }, diagnosticCall.Id);
                 if (codexSubscription && ReadBool(ReadDictionary(ReadDictionary(raw, "codexDiagnostics"), "request"), "schemaApplied", false))
                 {
                     var structuredContent = TryParseJsonObject(content);
@@ -289,6 +300,11 @@ namespace ReignServer
                 Dictionary<string, object> safeRaw = DialogueService.SanitizeLlmResponseForStorage(raw);
                 Dictionary<string, object> cacheDiagnostics = DialogueService.BuildPromptCacheDiagnostics(raw, cacheRouting, llmTimer.ElapsedMilliseconds, requestType, model, "");
                 cacheDiagnostics["reasoningPolicy"] = reasoningRouting;
+                if (ploofy && ploofyPreview != null)
+                {
+                    cacheDiagnostics["firstContentMs"] = firstContentMs;
+                    cacheDiagnostics["providerContentChars"] = content?.Length ?? 0;
+                }
                 Dictionary<string, object> result = new Dictionary<string, object>
                 {
                     ["ok"] = true,
@@ -299,7 +315,7 @@ namespace ReignServer
                     ["requestChars"] = totalRequestChars,
                     ["responseChars"] = responseText.Length,
                     ["content"] = content,
-                    ["providerAssistantContentSha256"] = DialogueService.ConversationExactTextHash(ExtractAssistantContent(raw)),
+                    ["providerAssistantContentSha256"] = DialogueService.ConversationExactTextHash(assistantText),
                     ["finishReason"] = ExtractFinishReason(raw),
                     ["cache"] = cacheDiagnostics,
                     ["reasoning"] = reasoningRouting,
@@ -308,7 +324,7 @@ namespace ReignServer
                 result = CheckConversationProviderResult(result, requestType, ollamaConversation);
                 if (captureServingAttempt != null && ReadBool(result, "ok", false))
                     captureServingAttempt(ObserveServingProviderAttempt(selectedAdapter.Id, campaignId, correlationId,
-                        heroId, requestType, requestBody, outboundJson, raw, responseText, ExtractAssistantContent(raw),
+                        heroId, requestType, requestBody, outboundJson, raw, responseText, assistantText,
                         cacheRouting, reasoningRouting, contentDelta != null,
                         codexSubscription && CodexRpcTransportOverride != null, apiKey));
                 providerTrace.Set("ok", true);
@@ -609,35 +625,8 @@ namespace ReignServer
             }
         }
 
-        // Windows and Linux JSON adapters expose different IList implementations.
-        internal static string ExtractAssistantContent(Dictionary<string, object> raw)
-        {
-            if (raw == null || !raw.TryGetValue("choices", out object choicesValue) || !(choicesValue is IList choices) || choices.Count == 0)
-            {
-                return "";
-            }
-
-            Dictionary<string, object> first = choices[0] as Dictionary<string, object>;
-            if (first == null)
-            {
-                return "";
-            }
-
-            Dictionary<string, object> message = first.ContainsKey("message") ? first["message"] as Dictionary<string, object> : null;
-            string content = ReadString(message, "content", "");
-            return string.IsNullOrWhiteSpace(content) ? ReadString(first, "text", "") : content;
-        }
-
-        internal static string ExtractFinishReason(Dictionary<string, object> raw)
-        {
-            if (raw == null || !raw.TryGetValue("choices", out object choicesValue) || !(choicesValue is IList choices) || choices.Count == 0)
-            {
-                return "";
-            }
-
-            Dictionary<string, object> first = choices[0] as Dictionary<string, object>;
-            return ReadString(first, "finish_reason", "");
-        }
+        internal static string ExtractAssistantContent(Dictionary<string, object> raw) => ChatResponse.ExtractAssistantContent(raw);
+        internal static string ExtractFinishReason(Dictionary<string, object> raw) => ChatResponse.ExtractFinishReason(raw);
 
         private static void LogLlm(string requestType, string model, Dictionary<string, object> requestBody, Dictionary<string, object> responseBody, Dictionary<string, object> cacheDiagnostics, bool ok, string error, long durationMs, int requestChars, int responseChars)
         {
@@ -665,9 +654,12 @@ namespace ReignServer
                 row["error"] = error;
             }
 
+            // The request owns this snapshot. Serialize it before taking the
+            // shared file lock, keeping rotation and append atomic with Save Sync.
+            string line = Json.Serialize(row);
             lock (Program.FileLock)
             {
-                CampaignFileService.AppendBoundedJsonLineToPathLocked(Path.Combine(Program.LogsDir, "llm-log.jsonl"), row,
+                CampaignFileService.AppendSerializedJsonLineToPathLocked(Path.Combine(Program.LogsDir, "llm-log.jsonl"), line,
                     16L * 1024L * 1024L, 8L * 1024L * 1024L);
             }
         }

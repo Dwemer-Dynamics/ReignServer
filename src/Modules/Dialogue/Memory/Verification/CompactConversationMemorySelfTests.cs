@@ -141,7 +141,7 @@ namespace ReignServer
             string Prefix(bool compact) => BuildDialogueGlobalPrefix(false, true, new(), structuredActions: true, compactStyle: compact);
             string global = Prefix(false), reduced = Prefix(true);
             string custom = PromptService.LoadPromptTemplate("world_tone.txt") + "\nPreserve the local festival.";
-            check("writer_preserve_custom_rules_and_actions", ConversationStyle("world_tone.txt", custom, true) == ScopeConversationTone(custom)
+            check("writer_preserve_custom_rules_and_actions", ConversationPromptPolicy.ConversationStyle("world_tone.txt", custom, true) == ScopeConversationTone(custom)
                 && global.Length - reduced.Length > 12500 && reduced.Contains(NormalizePromptSegment(StructuredActionFixedPrompt())) && reduced.Contains("126 campaign days")
                 && reduced.Contains("relationshipAssessments") && reduced.Contains("structuredActionDecision")
                 && reduced.Contains("PRIVATE DECISION POLICY"), null);
@@ -303,6 +303,37 @@ namespace ReignServer
             check("compact_sender_cannot_certify_recipient", ReadString(claim, "status", "") == "audit_only"
                 && !ReadBool(ReadDictionary(claim, "semanticAdmission"), "nativeFactVerified", true), null);
 
+            var splitModels = TestDict("llmProvider", LlmProviderService.PloofyProvider,
+                "dialogueModel", "swift", "eventsModel", "novelist");
+            string Prefix(bool group) => BuildDialogueGlobalPrefix(group, false, new(), writerSettings: splitModels);
+            check("compact_ploofy_per_route_output", !Prefix(false).Contains("minified JSON")
+                && Prefix(true).Contains("minified JSON"), null);
+            splitModels["dialogueModel"] = "sage";
+            check("compact_ploofy_sage_output", Prefix(false).Contains("minified JSON"), null);
+            splitModels["llmProvider"] = "openai_compatible";
+            check("compact_other_provider_output", !Prefix(false).Contains("minified JSON"), null);
+
+            // A valid opening field can still be followed by a rejected action payload.
+            var pendingTurn = TestDict();
+            var signals = new List<string>();
+            ConversationPreviews.Add(pendingTurn, signals.Add);
+            var preview = CreateSpeechPreview(pendingTurn);
+            const string opening = "{\"reply\":\"A promise that must stay private\",";
+            const string invalid = "\"drinkActions\":[],\"drinkActions\":[]}";
+            preview(opening);
+            preview(invalid);
+            ConversationPreviews.Remove(pendingTurn);
+            var rejected = PrepareSinglePassConversationResponse(TestDict("ok", true, "content", opening + invalid), "dialogue", false);
+            check("rejected_reply_only_signals_activity", signals.Count == 1 && signals[0] == "…"
+                && !ReadBool(rejected, "ok", false) && CreateSpeechPreview(pendingTurn) == null, null);
+
+            var mixed = PrepareSinglePassConversationResponse(TestDict("ok", true, "content", Json.Serialize(
+                TestDict("reply", "Agreed.", "suggestedActions", new[] { TestDict("command", LegacyActionExample),
+                    TestDict("command", "keep_this_command") }))), "dialogue", false);
+            var commands = ReadDictionaryList(TryParseJsonObject(ReadString(mixed, "content", "")), "suggestedActions");
+            check("compact_reject_only_literal_action_example", commands.Count == 1
+                && ReadString(commands[0], "command", "") == "keep_this_command", null);
+
             string campaign = "compact_writer_" + Guid.NewGuid().ToString("N");
             var previous = LlmProviderService.CodexPerformanceSettings.Value;
             try
@@ -346,9 +377,23 @@ namespace ReignServer
                     (Route: "scene", Question: "What did I tell you by the alabaster fountain?", Expected: new[] { condition, "I shall wait until then." }),
                     (Route: "party_chat", Question: "Who owns the amber tile with the kiln mark?", Expected: new[] { other }),
                     (Route: "social_event", Question: "Which crossing was closed when you accepted the ivory spindle?", Expected: new[] { terms, answer }),
-                    (Route: "correspondence", Question: "When did you return the spindle to the glassworks?", Expected: new[] { later }) })
+                    (Route: "correspondence", Question: "When did you return the spindle to the glassworks?", Expected: new[] { later }),
+                    (Route: "first_meeting", Question: "Hello!", Expected: new[] { "ACTION ROUTING BOUNDARY", "CHARACTER FOUNDATION" }),
+                    (Route: "everyday", Question: "Good morning!", Expected: new[] { "ACTION ROUTING BOUNDARY", "CHARACTER FOUNDATION", "gossipSignals" }),
+                    (Route: "companion", Question: "How are you?", Expected: new[] { "CURRENT CHARACTER STATE", "privacy", "proposalDecisions" }),
+                    (Route: "negotiation", Question: "I offer you 500 denars. Will you join my party?", Expected: new[] { "NPC RESOLVE AND NEGOTIATION", "actionGate" }),
+                    (Route: "council", Question: "Will you support my council vote for peace?", Expected: new[] { "NOBLE PROMPT", "ACTION GATE RULES" }) })
+                foreach (bool usePloofy in new[] { false, true })
                 {
-                    string mode = scenario.Route == "scene" ? "in_person" : scenario.Route, question = scenario.Question;
+                    var writerSettings = usePloofy ? CloneDictionary(settings) : settings;
+                    if (usePloofy)
+                    {
+                        writerSettings["llmProvider"] = LlmProviderService.PloofyProvider;
+                        writerSettings["dialogueModel"] = writerSettings["eventsModel"] = "swift";
+                    }
+                    LlmProviderService.CodexPerformanceSettings.Value = writerSettings;
+                    string mode = scenario.Route is "party_chat" or "social_event" or "correspondence" ? scenario.Route : "in_person";
+                    string question = scenario.Question;
                     bool group = mode is "party_chat" or "social_event";
                     Dictionary<string, object> Prepare(bool unranked)
                     {
@@ -364,7 +409,7 @@ namespace ReignServer
                         var p = PromptParityPayload(mode, false);
                         p["officialMemoryFirewall"] = false;
                         p["timelineId"] = "recall_main";
-                        p["worldDay"] = 30d;
+                        p["worldDay"] = scenario.Route == "first_meeting" ? 1d : 30d;
                         p["playerHeroStringId"] = "player";
                         p["heroStringId"] = "npc";
                         p["conversationSessionId"] = "today";
@@ -372,6 +417,8 @@ namespace ReignServer
                         p["playerText"] = question;
                         var profile = PromptParityProfile();
                         profile["heroStringId"] = "npc";
+                        if (scenario.Route == "companion") profile["currentPartyId"] = "player_party";
+                        if (scenario.Route == "council") profile["isLord"] = true;
                         var lines = new List<Dictionary<string, object>>();
                         if (group) lines.Add(TestDict("turnId", "today_other", "speakerHeroStringId", "visitor", "speaker", "Visitor",
                             "role", "npc", "text", "The shutters are open."));
@@ -380,7 +427,7 @@ namespace ReignServer
                         {
                             p["interactionMode"] = "correspondence";
                             p["deferContinuityAllocation"] = true;
-                            var packet = BuildNpcMemoryPacket(campaign, "npc", "player", "", question, 1200, p, settings);
+                            var packet = BuildNpcMemoryPacket(campaign, "npc", "player", "", question, 1200, p, writerSettings);
                             p["memoryPrecisionEvidence"] = ReadDictionary(packet, "precisionEvidence");
                             envelope = BuildCorrespondencePromptEnvelope(campaign, "npc", "Sera", "player", "Traveler", 30, question,
                                 profile, PromptParityCharacteristics(), TestDict(), ReadString(packet, "memoryPacket", ""), p);
@@ -392,12 +439,12 @@ namespace ReignServer
                                 PromptParityCharacteristics(), TestDict(), TestDict(), TestDict(), lines, new(), new(), new(), PromptParityIdentity(), p);
                         var request = mode == "correspondence" ? TestDict("requestType", mode, "maxTokens", 2400, "messages", envelope.Messages,
                             "promptEnvelope", envelope.Diagnostics, "temperature", 0.65d, "promptCacheEligible", true,
-                            "response_format", TestDict("type", "json_object")) : BuildConversationGenerationRequest(settings, envelope, campaign, "", "npc", question, group, "market");
-                        request["model"] = model;
+                            "response_format", TestDict("type", "json_object")) : BuildConversationGenerationRequest(writerSettings, envelope, campaign, "", "npc", question, group, "market");
+                        request["model"] = usePloofy ? "swift" : model;
                         request["hero"] = profile;
                         request["campaignId"] = campaign;
                         request["heroStringId"] = "npc";
-                        return CaptureMemoryReplayProviderRequest(request, settings);
+                        return CaptureMemoryReplayProviderRequest(request, writerSettings);
                     }
                     Dictionary<string, object> Selection(Dictionary<string, object> prepared) =>
                         ReadDictionary(ReadDictionary(ReadDictionary(ReadDictionary(prepared, "promptEnvelope"), "continuityPreflight"),
@@ -409,13 +456,16 @@ namespace ReignServer
                     long controlMs = timer.ElapsedMilliseconds;
                     timer.Restart();
                     var controlWire = ReadDictionary(control, "providerWireCapture");
+                    var sampleStart = DateTimeOffset.UtcNow;
                     var compact = Prepare(false);
                     timer.Stop();
+                    var sampleEnd = DateTimeOffset.UtcNow;
                     var capture = ReadDictionary(compact, "providerWireCapture");
                     var policy = Policy(capture);
                     var history = Selection(compact);
                     var wire = ReadString(capture, "requestJson", "");
-                    string delivered = string.Join("\n", ReadDictionaryList(TryParseJsonObject(wire), "messages").Select(m => ReadString(m, "content", "")));
+                    var outbound = TryParseJsonObject(wire);
+                    string delivered = string.Join("\n", ReadDictionaryList(outbound, "messages").Select(m => ReadString(m, "content", "")));
                     var missing = scenario.Expected.Where(t => !delivered.Contains(t, StringComparison.Ordinal)).ToArray();
                     int before = ReadInt(Selection(control), "packetEstimatedTokens", 0), after = ReadInt(history, "packetEstimatedTokens", 0);
                     int priorInput = ReadInt(Policy(controlWire), "inputTokenEstimate", 0), finalInput = ReadInt(policy, "inputTokenEstimate", 0);
@@ -427,8 +477,33 @@ namespace ReignServer
                         "priorPacketEstimate", before, "packetEstimate", after, "selected", ReadInt(history, "retainedCandidates", ReadInt(history, "eligibleRecords", 0)),
                         "eligible", ReadInt(history, "eligibleRecords", 0), "status", ReadString(capture, "status", ""),
                         "missingSourceCount", ReadStringList(policy, "missingSourceIds").Count);
-                    Console.Error.WriteLine("Isolated writer comparison " + Json.Serialize(metrics));
-                    check("compact_production_" + scenario.Route, missing.Length == 0 && delivered.Contains(question)
+                    var budget = ReadDictionary(ReadDictionary(compact, "promptEnvelope"), "promptBudgetCompaction");
+                    string scope = ReadString(budget, "conversationScope", "");
+                    metrics["scope"] = scope;
+                    metrics["preferred"] = ReadInt(budget, "preferredWriterTokens", 0);
+                    metrics["startUtc"] = sampleStart.ToString("O");
+                    metrics["endUtc"] = sampleEnd.ToString("O");
+                    metrics["sectionSizes"] = ReadDictionary(ReadDictionary(compact, "promptEnvelope"), "sectionSizes");
+                    metrics["provider"] = ReadString(capture, "provider", "");
+                    metrics["model"] = ReadString(outbound, "model", "");
+                    Console.Error.WriteLine((usePloofy ? "Isolated Ploofy comparison " : "Isolated writer comparison ") + Json.Serialize(metrics));
+                    string expectedScope = scenario.Route switch
+                    {
+                        "first_meeting" or "everyday" => "Everyday", "companion" => "Companion", "negotiation" => "Negotiation",
+                        "council" => "Full", "correspondence" => "", _ => "Recall"
+                    };
+                    bool providerContract = !usePloofy || (ReadString(capture, "provider", "") == LlmProviderService.PloofyProvider
+                        && ReadString(capture, "apiUrl", "") == LlmProviderService.PloofyChatUrl
+                        && outbound?.Count == 4 && ReadString(outbound, "model", "") == "swift"
+                        && !ReadBool(outbound, "stream", true) && ReadInt(outbound, "max_tokens", 0) > 0
+                        && finalInput > 0 && finalInput <= 32000
+                        && (scenario.Route == "correspondence" || delivered.Contains("Write reply first")
+                            && !delivered.Contains(LegacyActionExample))
+                        && ReadBool(ReadDictionary(capture, "providerPreflight"), "dispatchAllowed", false));
+                    check((usePloofy ? "compact_ploofy_" : "compact_production_") + scenario.Route,
+                        providerContract && missing.Length == 0 && delivered.Contains(question)
+                        && scope == expectedScope && ReadStringList(policy, "missingSourceIds").Count == 0
+                        && (scenario.Route != "first_meeting" || !delivered.Contains("The workshop bell rings"))
                         && (scenario.Route != "in_person" || before > after && after > 0 && priorInput > finalInput && ReadBool(history, "compacted", false))
                         && (!group || delivered.Contains("The shutters are open."))
                         && !new[] { "SECRET-WHISPER", "FUTURE-WORD", "OTHER-BRANCH" }.Any(delivered.Contains)

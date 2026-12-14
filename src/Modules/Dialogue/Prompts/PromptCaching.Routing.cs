@@ -419,40 +419,7 @@ namespace ReignServer
 
         internal static Dictionary<string, object> BuildPromptCacheDiagnostics(Dictionary<string, object> raw, Dictionary<string, object> routing, long durationMs, string requestType, string model, string error, bool recordAggregate = true)
         {
-            Dictionary<string, object> usage = ReadDictionary(raw, "usage") ?? new Dictionary<string, object>();
-            Dictionary<string, object> details = ReadDictionary(usage, "prompt_tokens_details") ?? new Dictionary<string, object>();
-            Dictionary<string, object> pricing = ReadDictionary(raw, "x_nanogpt_pricing") ?? new Dictionary<string, object>();
-            bool promptReported = usage.ContainsKey("prompt_tokens") || usage.ContainsKey("input_tokens");
-            bool completionReported = usage.ContainsKey("completion_tokens") || usage.ContainsKey("output_tokens");
-            bool totalReported = usage.ContainsKey("total_tokens");
-            bool cacheReadReported = usage.ContainsKey("cache_read_input_tokens") || pricing.ContainsKey("cacheReadInputTokens");
-            bool cacheWriteReported = usage.ContainsKey("cache_creation_input_tokens") || pricing.ContainsKey("cacheCreationInputTokens");
-            bool cachedReported = details.ContainsKey("cached_tokens") || cacheReadReported;
-            long promptTokens = ReadLong(usage, "prompt_tokens", ReadLong(usage, "input_tokens", 0));
-            long completionTokens = ReadLong(usage, "completion_tokens", ReadLong(usage, "output_tokens", 0));
-            long totalTokens = ReadLong(usage, "total_tokens", promptTokens + completionTokens);
-            long nestedCached = ReadLong(details, "cached_tokens", 0);
-            long cacheRead = Math.Max(ReadLong(usage, "cache_read_input_tokens", 0), ReadLong(pricing, "cacheReadInputTokens", 0));
-            long cacheWrite = Math.Max(ReadLong(usage, "cache_creation_input_tokens", 0), ReadLong(pricing, "cacheCreationInputTokens", 0));
-            long cached = Math.Max(nestedCached, cacheRead);
-            bool reported = promptReported || completionReported || totalReported || cachedReported || cacheWriteReported;
-            Dictionary<string, object> diagnostics = new Dictionary<string, object>(routing ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase)
-            {
-                ["usageReported"] = reported,
-                ["promptTokens"] = promptReported ? (object)promptTokens : null,
-                ["completionTokens"] = completionReported ? (object)completionTokens : null,
-                ["totalTokens"] = totalReported || (promptReported && completionReported) ? (object)totalTokens : null,
-                ["cachedTokens"] = cachedReported ? (object)cached : null,
-                ["cacheReadTokens"] = cacheReadReported ? (object)cacheRead : null,
-                ["cacheWriteTokens"] = cacheWriteReported ? (object)cacheWrite : null,
-                ["cacheHit"] = cachedReported ? (object)(cached > 0) : null,
-                ["cachedTokenRatio"] = promptReported && cachedReported && promptTokens > 0 ? (object)Math.Round((double)cached / promptTokens, 4) : null,
-                ["tokenSavings"] = cachedReported ? (object)cached : null,
-                ["pricingReported"] = pricing.Count > 0,
-                ["pricingMetadata"] = pricing.Count > 0 ? (object)pricing : null,
-                ["durationMs"] = durationMs,
-                ["lastError"] = error ?? ""
-            };
+            var diagnostics = ChatResponse.UsageDiagnostics(raw, routing, durationMs, error);
             if (recordAggregate) UpdatePromptCacheAggregate(requestType, model, diagnostics, error);
             return diagnostics;
         }

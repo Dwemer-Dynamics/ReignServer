@@ -58,7 +58,7 @@ namespace ReignServer
                     ReadDictionary(payload, "expectedFiles"));
                 if (!ReadBool(result, "ok", false)) return result;
                 OperationsService.LogOperational("prompts.save", new Dictionary<string, object> { ["saved"] = result["saved"], ["promptsDir"] = Program.PromptsDir });
-                DialogueService.InvalidatePromptRuntimeCache();
+                InvalidatePromptRuntimeCache();
                 // Return the exact persisted bytes, without another migration pass after the write.
                 return result;
             }
@@ -98,7 +98,7 @@ namespace ReignServer
                 {
                     File.WriteAllText(PromptPath(name), DefaultPromptText(name, defaults), Encoding.UTF8);
                 }
-                DialogueService.InvalidatePromptRuntimeCache();
+                InvalidatePromptRuntimeCache();
             }
         }
 
@@ -178,7 +178,7 @@ Treat the name, age, gender, and culture as private generation guidance. They de
 
         internal static string LoadPromptTemplate(string name)
         {
-            return DialogueService.LoadPromptTemplateFromRuntimeCache(name);
+            return LoadPromptTemplateFromRuntimeCache(name);
         }
 
         internal static string PromptPath(string name)

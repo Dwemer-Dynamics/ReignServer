@@ -14,6 +14,8 @@ namespace ReignServer
     {
         internal static void EnsureIdentitySchema(ReignDbConnection connection)
         {
+            const string marker = "identity_roster_schema";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             CharactersSchema.CreateAcquaintances(connection);
             CharactersSchema.CreateIndexAcquaintancesSubject(connection);
             CharactersSchema.CreateIndexAcquaintancesObserver(connection);
@@ -40,6 +42,7 @@ namespace ReignServer
             CharactersSchema.CreateIndexIdentityRosterClan(connection);
             CharactersSchema.CreateIndexIdentityRosterKingdom(connection);
             EnsureCompactIdentityEvidencePayloads(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         private static void EnsureCompactIdentityEvidencePayloads(ReignDbConnection connection)

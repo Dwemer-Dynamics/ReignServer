@@ -426,7 +426,8 @@ namespace ReignServer
                 conversationSceneState, null, contextBundles, eventLines, promptTurnText);
             if (!waitForNpcs) DialogueService.AttachStructuredActionResponseContract(eventLlmRequest, payload);
             Dictionary<string, object> llm = DialogueService.GenerateSinglePassConversation(eventLlmRequest, payload, auditMode, sendOrigin,
-                out bool delimitedSpeechOnly, out var servingAttempt, allowQuiet: true);
+                out bool delimitedSpeechOnly, out var servingAttempt, allowQuiet: true,
+                allowPreview: partyChatRequest && !approachOpening && !tavernInvitation && !waitForNpcs);
             if (ReadBool(ReadDictionary(llm, "conversationAgency"), "replayed", false)) return DialogueService.ConversationAgencyReplayResponse(llm, heroId);
             DialogueService.PreserveConversationVerification(payload, llm);
             LlmProviderService.RecordCodexFinalRepairEvidence(llm);
@@ -544,15 +545,8 @@ namespace ReignServer
             List<Dictionary<string, object>> comprehensionWrites = parsed == null ? new List<Dictionary<string, object>>() : ReadDictionaryList(parsed, "comprehensionWrites").Concat(ReadDictionaryList(parsed, "comprehension_writes")).ToList();
             List<Dictionary<string, object>> dynamicCharacteristicWrites = CharactersService.NormalizeDynamicCharacteristicWrites(parsed, heroId, profile, payload, reply);
             if (agencyVisibleFailure || approachOpening || participation == "quiet") dynamicCharacteristicWrites.Clear();
-            List<Dictionary<string, object>> roleWriteRejections = new List<Dictionary<string, object>>();
-            memoryWrites = ActionPipelineService.FilterConversationRoleMisattributions(memoryWrites, payload, playerText, "memory", roleWriteRejections);
-            beliefWrites = ActionPipelineService.FilterConversationRoleMisattributions(beliefWrites, payload, playerText, "belief", roleWriteRejections);
-            obligationWrites = ActionPipelineService.FilterConversationRoleMisattributions(obligationWrites, payload, playerText, "obligation", roleWriteRejections);
-            comprehensionWrites = ActionPipelineService.FilterConversationRoleMisattributions(comprehensionWrites, payload, playerText, "comprehension", roleWriteRejections);
-            memoryWrites = DialogueService.FilterRoleplayFeedbackWrites(memoryWrites, "memory", roleWriteRejections, payload, heroId, campaignId);
-            beliefWrites = DialogueService.FilterRoleplayFeedbackWrites(beliefWrites, "belief", roleWriteRejections, payload, heroId, campaignId);
-            obligationWrites = DialogueService.FilterRoleplayFeedbackWrites(obligationWrites, "obligation", roleWriteRejections, payload, heroId, campaignId);
-            comprehensionWrites = DialogueService.FilterRoleplayFeedbackWrites(comprehensionWrites, "comprehension", roleWriteRejections, payload, heroId, campaignId);
+            var roleWriteRejections = ConversationReply.FilterWrites(payload, playerText, heroId, campaignId,
+                ref memoryWrites, ref beliefWrites, ref obligationWrites, ref comprehensionWrites);
             Dictionary<string, object> stateUpdates = parsed == null
                 ? new Dictionary<string, object>()
                 : DialogueService.NormalizeSafeConversationStateUpdates(

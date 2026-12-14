@@ -677,10 +677,15 @@ namespace ReignServer
             long maximumBytes,
             long retainedBytes)
         {
+            AppendSerializedJsonLineToPathLocked(path, Json.Serialize(row ?? new Dictionary<string, object>()), maximumBytes, retainedBytes);
+        }
+
+        internal static void AppendSerializedJsonLineToPathLocked(string path, string line, long maximumBytes, long retainedBytes)
+        {
             PersistenceService.RequireSaveSyncPathAvailable(path);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             CompactTextLogTail(path, maximumBytes, retainedBytes);
-            File.AppendAllText(path, Json.Serialize(row ?? new Dictionary<string, object>()) + Environment.NewLine, Encoding.UTF8);
+            File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
         }
 
         private static void CompactTextLogTail(string path, long maximumBytes, long retainedBytes)

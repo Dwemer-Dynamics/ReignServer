@@ -1073,6 +1073,18 @@ namespace ReignServer
             using (NetworkStream stream = client.GetStream())
             {
                 HttpRequest request = null;
+                bool previewStarted = false;
+                // The first line is provisional. Only the final JSON document is a response
+                // to the campaign request. Older clients and non-streamed turns keep ordinary JSON.
+                void WritePreview(string text)
+                {
+                    if (previewStarted) return;
+                    byte[] frame = Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/x-reign-preview; charset=utf-8\r\n"
+                        + "Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
+                        + Json.Serialize(new Dictionary<string, object> { ["preview"] = text }) + "\n");
+                    previewStarted = true;
+                    stream.Write(frame, 0, frame.Length);
+                }
                 ConversationResponseService.ConversationDiagnosticRequest diagnosticRequest = null;
                 try
                 {
@@ -1093,6 +1105,9 @@ namespace ReignServer
                     object response;
                     int status = 200;
 
+                    if (request.PreviewRequested && request.Method == "POST" && request.JsonBody != null
+                        && request.Path is "/dialogue/respond" or "/party-chat/respond")
+                        DialogueService.ConversationPreviews.Add(request.JsonBody, WritePreview);
                     routeContext.Stream = stream;
                     if (TryDispatchRegisteredRoute(request, routeContext, out response))
                     {
@@ -1104,7 +1119,13 @@ namespace ReignServer
                         response = new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown route." };
                     }
 
-                    WriteJson(stream, status, response, request.Method, request.Path);
+                    if (previewStarted)
+                    {
+                        byte[] final = Encoding.UTF8.GetBytes(Json.Serialize(
+                            DialogueService.ConversationReferenceTransportPayload(response, request.Method, request.Path)));
+                        stream.Write(final, 0, final.Length);
+                    }
+                    else WriteJson(stream, status, response, request.Method, request.Path);
                     diagnosticRequest?.Delivered(status);
                     OperationsService.LogRequest(request, status);
                     if (routeContext.DeleteAllResponsePending) DeleteAllCampaignResponseSent.Set();
@@ -1117,7 +1138,7 @@ namespace ReignServer
                         ["path"] = DialogueService.LimitText(ex.RequestPath, 200),
                         ["reason"] = ex.Reason
                     });
-                    WriteIngressRejection(client, stream, ex.Status, ex.Message);
+                    if (!previewStarted) WriteIngressRejection(client, stream, ex.Status, ex.Message);
                 }
                 catch (DirectoryNotFoundException ex)
                 {
@@ -1135,7 +1156,7 @@ namespace ReignServer
                     });
                     try
                     {
-                        WriteJson(stream, 500, new Dictionary<string, object>
+                        if (!previewStarted) WriteJson(stream, 500, new Dictionary<string, object>
                         {
                             ["ok"] = false,
                             ["error"] = ex.Message
@@ -1178,7 +1199,7 @@ namespace ReignServer
                     OperationsService.LogOperational("server.error", new Dictionary<string, object> { ["error"] = ex.ToString() });
                     try
                     {
-                        WriteJson(stream, 500, new Dictionary<string, object> { ["ok"] = false, ["error"] = ex.Message });
+                        if (!previewStarted) WriteJson(stream, 500, new Dictionary<string, object> { ["ok"] = false, ["error"] = ex.Message });
                     }
                     catch (IOException writeException)
                     {
@@ -1194,6 +1215,8 @@ namespace ReignServer
                 }
                 finally
                 {
+                    if (request?.PreviewRequested == true && request.JsonBody != null)
+                        DialogueService.ConversationPreviews.Remove(request.JsonBody);
                     diagnosticRequest?.Dispose();
                     ExitCampaignRequestAccess(campaignAccess);
                     // The import route consumes its upload; any upload left by a refused or failed request is removed here,
@@ -1310,6 +1333,7 @@ namespace ReignServer
         internal sealed class HttpRequest
         {
             public string ReignProtocol;
+            public bool PreviewRequested;
             public string Method;
             public string Path;
             public Dictionary<string, string> Query;

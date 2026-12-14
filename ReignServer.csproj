@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Runtime assets are explicit. Avoid scanning the entire checkout for unused None items. -->
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>ReignServer</AssemblyName>
@@ -55,6 +57,10 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(ReignExcludeVerification)' == 'true'">
+    <Compile Remove="src\Modules\**\Verification\**\*.cs" />
+    <Compile Remove="src\Modules\Relationships\ConversationRelationships.Verification.cs" />
+    <Compile Remove="src\Modules\Relationships\MbtiRelationships.Verification.cs" />
+    <Compile Remove="src\Modules\Relationships\RelationshipDirector.Verification.cs" />
     <Compile Remove="src\**\*SelfTests*.cs" />
     <Compile Remove="src\**\*Tests.cs" />
     <Compile Remove="src\**\*Fixtures.cs" />
@@ -112,6 +118,12 @@
   </ItemGroup>
 
   <!-- Private integration evidence is opt-in and is never a release payload. -->
+  <!-- Verification sources are build evidence, never a distributable runtime asset. -->
+  <Target Name="CheckPublicServerPackage" BeforeTargets="CopyFilesToPublishDirectory">
+    <Error Condition="Exists('$(PublishDir)\verification_contracts\workspace')"
+           Text="Choose a clean publish directory outside the private verification workspace." />
+  </Target>
+
   <Target Name="CopyVerificationContracts" AfterTargets="Build"
           Condition="'$(ReignIncludePrivateVerificationContracts)' == 'true'">
     <Error Condition="!Exists('$(ReignClientRoot)\Reign\Reign.csproj')"

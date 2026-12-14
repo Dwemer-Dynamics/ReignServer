@@ -27,7 +27,7 @@ namespace ReignServer
             !string.IsNullOrWhiteSpace(model) && model.Length <= 200
             && !model.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || char.IsUpper(c));
 
-        private sealed class PloofyException(string code, string message) : InvalidOperationException(message)
+        internal sealed class PloofyException(string code, string message) : InvalidOperationException(message)
         {
             internal string Code { get; } = code;
         }

@@ -28,6 +28,8 @@ namespace ReignServer
 
         private static void EnsureForeignAmbassadorSchema(ReignDbConnection connection)
         {
+            const string marker = "foreign_ambassador_schema";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             CourtSchema.CreateForeignAmbassadorPostings(connection);
             CourtSchema.CreateIndexForeignAmbassadorActive(connection);
             CourtSchema.CreateAmbassadorOfficialArchive(connection);
@@ -37,6 +39,7 @@ namespace ReignServer
             CourtSchema.CreateAmbassadorDecisions(connection);
             CourtSchema.CreateAmbassadorPressureDaily(connection);
             CourtSchema.CreateAmbassadorPressureAudit(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         internal static Dictionary<string, object> ForeignAmbassadorEstablishApi(Dictionary<string, object> payload)

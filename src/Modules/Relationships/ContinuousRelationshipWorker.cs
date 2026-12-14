@@ -104,6 +104,14 @@ namespace ReignServer
             {
                 try
                 {
+                    // Yield only between durable units and outside all campaign
+                    // locks. Cap the delay so continuous dialogue cannot starve a day.
+                    for (int i = 0; i < 8 && Program.InteractiveRequestActiveOrRecent(250); i++)
+                    {
+                        if (Program.ShutdownRequested) return;
+                        Thread.Sleep(125);
+                    }
+                    if (Program.ShutdownRequested) return;
                     bool invalidated = TryProcessNextPublicStandingInvalidation();
                     bool processedDay = TryProcessNextRelationshipDayUnderCampaignGate();
                     if (!invalidated && !processedDay)
@@ -212,6 +220,13 @@ namespace ReignServer
             int windowStartDay = day - RelationshipCadenceDays + 1;
             double worldDay = ReadDouble(selected, "world_day", day);
             long startedTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            // Claim and hydrate the selected window on one connection. The claim
+            // remains durable before processing and the worker releases the
+            // connection before simulation or throttling.
+            List<object> cadenceInputs;
+            Stopwatch timer;
+            TimeSpan cpuStarted;
+            Stopwatch inputLoadTimer;
             using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(selectedCampaign))
             {
                 EnsureMbtiRelationshipSchema(connection);
@@ -220,20 +235,15 @@ namespace ReignServer
                         ["ts"] = startedTs, ["campaign"] = selectedCampaign,
                         ["timeline"] = timelineId, ["day"] = day
                     });
-            }
 
-            ContinuousRelationshipActiveCampaign = selectedCampaign;
-            ContinuousRelationshipActiveTimeline = timelineId;
-            ContinuousRelationshipActiveDay = day;
-            ContinuousRelationshipActiveShard = cadenceShard;
-            ContinuousRelationshipActiveWindowStartDay = windowStartDay;
-            Stopwatch timer = Stopwatch.StartNew();
-            TimeSpan cpuStarted = Process.GetCurrentProcess().TotalProcessorTime;
-            List<object> cadenceInputs;
-            Stopwatch inputLoadTimer = Stopwatch.StartNew();
-            using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(selectedCampaign))
-            {
-                EnsureMbtiRelationshipSchema(connection);
+                ContinuousRelationshipActiveCampaign = selectedCampaign;
+                ContinuousRelationshipActiveTimeline = timelineId;
+                ContinuousRelationshipActiveDay = day;
+                ContinuousRelationshipActiveShard = cadenceShard;
+                ContinuousRelationshipActiveWindowStartDay = windowStartDay;
+                timer = Stopwatch.StartNew();
+                cpuStarted = Process.GetCurrentProcess().TotalProcessorTime;
+                inputLoadTimer = Stopwatch.StartNew();
                 cadenceInputs = RelationshipsStore.SelectRelationshipDailyInputs2(connection, new Dictionary<string, object>
                     {
                         ["campaign"] = selectedCampaign,

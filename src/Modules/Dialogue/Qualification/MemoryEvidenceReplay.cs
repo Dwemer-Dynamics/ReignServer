@@ -214,9 +214,11 @@ namespace ReignServer
             string error = "";
             if (LlmProviderService.IsRetiredMemoryRequest(purpose)) error = "memory_llm_stage_retired";
             if (model.Length == 0 && error.Length == 0) error = "missing_fixture_model";
+            bool ploofy = LlmProviderService.UsesPloofy(settings);
+            string endpoint = ploofy ? LlmProviderService.PloofyChatUrl : PortraitsService.NanoGptChatCompletionsUrl;
             var wire = TestDict("schema", "reign-memory-provider-wire-capture-v1", "status", error.Length == 0 ? "captured" : "blocked",
-                "requestType", purpose, "model", model, "provider", LlmProviderService.NanoGptProvider, "apiUrl", PortraitsService.NanoGptChatCompletionsUrl,
-                "providerCalls", 0, "certificateEligible", false, "scope", "initial_json_shared_builders_nano_fixture",
+                "requestType", purpose, "model", model, "provider", ploofy ? LlmProviderService.PloofyProvider : LlmProviderService.NanoGptProvider, "apiUrl", endpoint,
+                "providerCalls", 0, "certificateEligible", false, "scope", ploofy ? "initial_json_shared_builders_ploofy_fixture" : "initial_json_shared_builders_nano_fixture",
                 "excluded", new[] { "credentials_and_http_headers", "http_dispatch", "runtime_queue_and_cooldowns", "retries", "other_providers", "native_and_semantic_acceptance" });
             captured["providerWireCapture"] = wire;
             if (error.Length > 0) { wire["errorCode"] = error; return captured; }
@@ -229,13 +231,15 @@ namespace ReignServer
             }
             if (EffectiveReasoningEffort(settings, payload, purpose) != "none") ApplyPrivateReasoningPolicyToMessages(messages);
             var body = LlmProviderService.BuildChatRequestBody(settings, payload, messages, model);
-            ConfigurePromptCacheRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
-            wire["reasoningRouting"] = ConfigureReasoningRouting(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, model, purpose);
+            ConfigurePromptCacheRouting(settings, payload, body, endpoint, model, purpose);
+            var reasoning = ConfigureReasoningRouting(settings, payload, body, endpoint, model, purpose);
+            if (ploofy) reasoning["adapter"] = LlmProviderService.PloofyProvider;
+            wire["reasoningRouting"] = reasoning;
             string json = Json.Serialize(body);
             wire["requestJson"] = json;
             wire["requestSha256"] = PromptHash(json);
             var continuityPreflight = NeedsContinuityProviderPreflight(settings, payload, purpose, false)
-                ? BuildContinuityProviderPreflight(settings, payload, body, PortraitsService.NanoGptChatCompletionsUrl, ReadString(body, "model", model), requestType: purpose) : null;
+                ? BuildContinuityProviderPreflight(settings, payload, body, endpoint, ReadString(body, "model", model), requestType: purpose) : null;
             int hardCharacterLimit = ConversationPromptHardCharacterLimit(settings, continuityPreflight);
             bool fits = json.Length <= hardCharacterLimit && (continuityPreflight == null || ReadBool(continuityPreflight, "fits", false));
             wire["providerPreflight"] = TestDict("fits", fits, "requestCharacters", json.Length,

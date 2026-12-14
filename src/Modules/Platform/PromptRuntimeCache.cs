@@ -5,7 +5,7 @@ using System.Text;
 
 namespace ReignServer
 {
-    internal static partial class DialogueService
+    internal static partial class PromptService
     {
         private sealed class CachedPromptText
         {
@@ -20,31 +20,30 @@ namespace ReignServer
 
         internal static string LoadPromptTemplateFromRuntimeCache(string name)
         {
-            string path = PromptService.PromptPath(name);
-            if (!File.Exists(path))
-            {
-                Dictionary<string, string> defaults = PromptService.DefaultPromptTemplates();
-                return PromptService.DefaultPromptText(name, defaults);
-            }
-
-            FileInfo info = new FileInfo(path);
+            string path = PromptPath(name);
             lock (PromptRuntimeCacheLock)
             {
-                if (PromptRuntimeCache.TryGetValue(path, out CachedPromptText cached)
-                    && cached.LastWriteUtc == info.LastWriteTimeUtc && cached.Length == info.Length)
+                // Read existence, timestamp and size from one snapshot after any pending invalidation.
+                var info = new FileInfo(path);
+                if (info.Exists)
                 {
-                    return cached.Text;
-                }
+                    if (PromptRuntimeCache.TryGetValue(path, out CachedPromptText cached)
+                        && cached.LastWriteUtc == info.LastWriteTimeUtc && cached.Length == info.Length)
+                    {
+                        return cached.Text;
+                    }
 
-                string text = File.ReadAllText(path, Encoding.UTF8);
-                PromptRuntimeCache[path] = new CachedPromptText
-                {
-                    LastWriteUtc = info.LastWriteTimeUtc,
-                    Length = info.Length,
-                    Text = text
-                };
-                return text;
+                    string text = File.ReadAllText(path, Encoding.UTF8);
+                    PromptRuntimeCache[path] = new CachedPromptText
+                    {
+                        LastWriteUtc = info.LastWriteTimeUtc,
+                        Length = info.Length,
+                        Text = text
+                    };
+                    return text;
+                }
             }
+            return DefaultPromptText(name, DefaultPromptTemplates());
         }
 
         internal static void InvalidatePromptRuntimeCache(string name = "")
@@ -56,7 +55,7 @@ namespace ReignServer
                     PromptRuntimeCache.Clear();
                     return;
                 }
-                PromptRuntimeCache.Remove(PromptService.PromptPath(name));
+                PromptRuntimeCache.Remove(PromptPath(name));
             }
         }
     }

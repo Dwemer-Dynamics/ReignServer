@@ -447,7 +447,8 @@ namespace ReignServer
         }
 
         private static List<Dictionary<string, object>> ExpandMemoryRecallPrecedingTurn(ReignDbConnection connection,
-            List<Dictionary<string, object>> exchange, DialogueService.KnowledgeAccessContext knowledge)
+            List<Dictionary<string, object>> exchange, DialogueService.KnowledgeAccessContext knowledge,
+            IEnumerable<Dictionary<string, object>> neighbors = null)
         {
             if (knowledge == null || exchange.Count == 0) return exchange;
             var first = exchange.OrderBy(row => ReadLong(row, "turn_order", 0)).First();
@@ -456,14 +457,16 @@ namespace ReignServer
             // even when that observation was not phrased as a question. Inspect
             // the actual neighbor before filtering: never jump over an unheard,
             // future or other-branch turn to manufacture a conversation link.
-            var previous = DialogueStore.SelectConversationTurns69(connection, TestDict("session", ReadString(first, "session_id", ""), "order", ReadLong(first, "turn_order", 0))).FirstOrDefault();
+            var previous = neighbors != null
+                ? neighbors.LastOrDefault(turn => ReadLong(turn, "turn_order", 0) < ReadLong(first, "turn_order", 0))
+                : DialogueStore.SelectConversationTurns69(connection, TestDict("session", ReadString(first, "session_id", ""), "order", ReadLong(first, "turn_order", 0))).FirstOrDefault();
             if (previous == null || ReadString(previous, "role", "") != "npc"
                 || !PrecisionTurnVisible(previous, knowledge.NpcId, knowledge, connection)) return exchange;
             return exchange.Append(previous).DistinctBy(row => ReadString(row, "turn_id", ""))
                 .OrderBy(row => ReadLong(row, "turn_order", 0)).ToList();
         }
 
-        private static List<string> MemoryRecallTerms(string text)
+        internal static List<string> MemoryRecallTerms(string text)
         {
             var terms = DialogueService.MemoryQueryTerms(text).Where(t => !ExactRecallStopWords.Contains(t, StringComparer.OrdinalIgnoreCase)
                 && !new[] { "can", "did", "does", "still", "please" }.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();

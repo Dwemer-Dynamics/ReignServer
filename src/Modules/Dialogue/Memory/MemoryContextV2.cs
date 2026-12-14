@@ -27,6 +27,8 @@ namespace ReignServer
             internal string Observer = "", Peer = "", Timeline = "main", Generation = "", Query = "", Session = "";
             internal double WorldDay;
             internal bool ExactWording;
+            internal int CurrentTermCount;
+            internal readonly List<string> Entities = new List<string>();
             internal readonly List<string> ExplicitEntities = new List<string>();
             internal readonly List<string> Terms = new List<string>();
             internal readonly List<string> Needs = new List<string>();
@@ -98,6 +100,18 @@ namespace ReignServer
 
         internal static Dictionary<string, object> ReadMemoryPrecisionState(ReignDbConnection connection) =>
             DialogueStore.SelectMemoryPrecisionState4(connection).Single();
+
+        private static bool UseUnrankedHistory
+        {
+            get
+            {
+#if REIGN_EXCLUDE_VERIFICATION
+                return false;
+#else
+                return IsIsolatedMemoryValidation && CompareUnrankedHistory.Value;
+#endif
+            }
+        }
 
         private static bool IsIsolatedMemoryValidation => ReignPostgreSqlStorage.Options.IsValidation
             && !string.IsNullOrWhiteSpace(Program.CampaignsRootOverride.Value);
@@ -658,6 +672,7 @@ namespace ReignServer
                     plan.ExplicitEntities.Add(id);
             }
             plan.Terms.AddRange(DialogueService.MemoryQueryTerms(plan.Query).Where(t => !ExactRecallStopWords.Contains(t, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
+            plan.CurrentTermCount = plan.Terms.Count;
             // The current answer may be short ("yes", "you named it"). Include
             // the recent NPC question as secondary retrieval terms, never as truth.
             plan.Terms.AddRange(DialogueService.MemoryQueryTerms(ReadString(context, "memoryActiveTopic", ""))
@@ -742,7 +757,7 @@ namespace ReignServer
                 recentWindow = LoadRecentConversationWindow(connection, plan, context, knowledge, settings, diagnostics);
                 candidates.AddRange(LoadPrecisionFoundationProjection(connection, campaign, plan, context, knowledge, shadow, diagnostics));
                 candidates.AddRange(LoadCorrespondenceMemory(connection, npc, peer, query, context, knowledge));
-                foreach (var row in LoadTemporalKnowledgeForPrompt(connection, campaign, knowledge, plan.Terms, 16))
+                foreach (var row in LoadTemporalKnowledgeForPrompt(connection, campaign, knowledge, plan.Terms, 16, plan.CurrentTermCount))
                 {
                     var assertion = new MemoryAssertion { Id = ReadString(row, "assertion_id", ""), FactKey = ReadString(row, "fact_key", ""),
                         Kind = ReadString(row, "assertion_kind", "reported"), Owner = ReadString(row, "perspective_owner_id", ""),
@@ -854,7 +869,7 @@ namespace ReignServer
             // The guaranteed recent window is independent of relevance ranking and source discovery limits.
             if (durableRead == null) candidates.AddRange(recentWindow);
             if (durableRead == null)
-                candidates = SelectCompactHistory(candidates, plan, diagnostics);
+                candidates = CompactConversationMemory.SelectCompactHistory(candidates, plan, diagnostics, UseUnrankedHistory);
             candidates = ApplyLocalMemorySelection(candidates, plan, context, settings, diagnostics, shadow);
             var packet = SelectPrecisionEvidence(candidates, Math.Clamp(ReadInt(settings, "memoryPrecisionOrdinaryTokens", 4000), 2000, 8000), plan.SuppliedSources);
             FinalizeMemorySelectionAudit(diagnostics, packet, shadow);
@@ -890,7 +905,7 @@ namespace ReignServer
                 ["timingPhases"] = new Dictionary<string, object> { ["precisionRetrievalMs"] = timer.ElapsedMilliseconds } };
         }
 
-        private const string RecentSummaryPromptPolicy = "RECENT SUMMARY RULES: Summaries are derived recollections, not independent proof. Original speaker-labeled dialogue and later acknowledged corrections take precedence. Beliefs, plans and metaphors do not establish completed events. COMPACT SOURCE VIEW marks an incomplete or oversized summary's whole-record extract; coverage may be partial. Retrieve linked originals for exact recall. Missing text does not prove an unanswered question or an event's absence.";
+        internal const string RecentSummaryPromptPolicy = "RECENT SUMMARY RULES: Summaries are derived recollections, not independent proof. Original speaker-labeled dialogue and later acknowledged corrections take precedence. Beliefs, plans and metaphors do not establish completed events. COMPACT SOURCE VIEW marks an incomplete or oversized summary's whole-record extract; coverage may be partial. Retrieve linked originals for exact recall. Missing text does not prove an unanswered question or an event's absence.";
 
         private static Dictionary<string, object> ConversationSourceEvidenceExample() => TestDict(
             "turnId", "", "speakerId", "", "actorIds", new string[0], "evidenceType", "spoken_statement", "quote", "");
@@ -902,6 +917,8 @@ namespace ReignServer
                 "addresseeIds", new string[0], "answerState", "answered",
                 "answers", new[] { TestDict("turnId", "", "speakerId", "", "quote", "") },
                 "evaluation", "unassessed", "followUpTo", ""));
+
+        internal const string LegacyActionExample = "legacy compatibility only; prefer actionGate for normal gameplay";
 
         private static string ConversationMemoryOutputSchema(string source)
         {
@@ -936,6 +953,11 @@ namespace ReignServer
                         foreach (object item in items) ShortenPlaceholders(item);
                 }
                 ShortenPlaceholders(example);
+                // This legacy documentation string has been returned as a literal
+                // command. Keep the array and the real action gate, never model a fake action.
+                if (ReadDictionaryList(example, "suggestedActions") is { Count: 1 } legacy
+                    && ReadString(legacy[0], "command", "") == LegacyActionExample)
+                    example["suggestedActions"] = Array.Empty<object>();
             }
             foreach (string field in new[] { "memoryWrites", "beliefWrites", "obligationWrites", "comprehensionWrites", "dynamicCharacteristicWrites" })
                 foreach (var write in ReadDictionaryList(example, field))

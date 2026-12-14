@@ -319,7 +319,9 @@ namespace ReignServer
             List<Dictionary<string, object>> rows, DialogueService.KnowledgeAccessContext knowledge)
         {
             var result = new List<Dictionary<string, object>>();
-            foreach (var row in rows ?? new List<Dictionary<string, object>>())
+            if (rows == null || rows.Count == 0) return result;
+            var pending = new List<(int Index, string Event)>();
+            foreach (var row in rows)
             {
                 string owner = ReadString(row, "owner_id", "");
                 if (RequiresSharedSceneSourceProjection(row, knowledge.NpcId))
@@ -331,16 +333,27 @@ namespace ReignServer
                 if (owner == knowledge.NpcId || !HasPrivateNarrativeMeaning(ReadString(row, "summary", "")))
                 { result.Add(row); continue; }
                 string eventId = ReadString(row, "event_id", "");
-                var originals = eventId.Length == 0 ? new List<Dictionary<string, object>>() : DialogueStore.SelectConversationTurns25(connection, TestDict("event", eventId))
-                    .Where(r => PrecisionTurnVisible(r, knowledge.NpcId, knowledge, connection)).ToList();
-                // A mixed-scope legacy paraphrase without an eligible original is
-                // not a license to reveal another character's mental state.
-                if (originals.Count == 0) continue;
-                var copy = new Dictionary<string, object>(row);
-                copy["summary"] = string.Join("\n", originals.Select(r => RenderExactHistoryTurn(r, knowledge)));
-                copy["observerProjection"] = "original_observable_sources";
-                result.Add(copy);
+                if (eventId.Length == 0) continue;
+                pending.Add((result.Count, eventId));
+                result.Add(row);
             }
+            // Never publish the mixed-scope paraphrase. Missing or invisible
+            // originals remove its slot, preserving the order of all other rows.
+            foreach (var batch in pending.Chunk(64))
+            {
+                var ids = batch.Select(item => item.Event).Distinct(StringComparer.Ordinal).ToArray();
+                var turns = ids.Length == 1 ? DialogueStore.SelectConversationTurns25(connection, TestDict("event", ids[0]))
+                    : DialogueStore.SelectProjectionTurns(connection, Json.Serialize(ids));
+                var visible = turns.Where(r => PrecisionTurnVisible(r, knowledge.NpcId, knowledge, connection))
+                    .GroupBy(r => ReadString(r, "event_id", ""), StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => string.Join("\n", g.Select(r => RenderExactHistoryTurn(r, knowledge))), StringComparer.Ordinal);
+                foreach (var item in batch)
+                    result[item.Index] = visible.TryGetValue(item.Event, out string text)
+                        ? new Dictionary<string, object>(result[item.Index])
+                            { ["summary"] = text, ["observerProjection"] = "original_observable_sources" }
+                        : null;
+            }
+            if (pending.Count != 0) result.RemoveAll(row => row == null);
             return result;
         }
     }

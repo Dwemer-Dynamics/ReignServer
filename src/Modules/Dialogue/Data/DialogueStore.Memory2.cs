@@ -489,7 +489,24 @@ VALUES($id,$from,$to,$type,$assertion,$ts,NULL,'{}');", parameters, transaction)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM temporal_knowledge_assertions " + eligible + @"
 AND ($query='' OR to_tsvector('simple',claim || ' ' || subject_id || ' ' || predicate || ' ' || object_id) @@ websearch_to_tsquery('simple',$query))
-ORDER BY ts_rank(to_tsvector('simple',claim),websearch_to_tsquery('simple',$query)) DESC,learned_day DESC,revision DESC,assertion_id LIMIT $batch OFFSET $offset;", parameters, transaction);
+ORDER BY CASE WHEN $currentQuery<>'' AND to_tsvector('simple',claim || ' ' || subject_id || ' ' || predicate || ' ' || object_id)
+    @@ websearch_to_tsquery('simple',$currentQuery) THEN 1 ELSE 0 END DESC,
+ts_rank(to_tsvector('simple',claim),websearch_to_tsquery('simple',$query)) DESC,learned_day DESC,revision DESC,assertion_id LIMIT $batch OFFSET $offset;", parameters, transaction);
+        }
+
+        // Resolve visible search hits against their newest revision, even when
+        // a correction no longer contains any of the original search terms.
+        internal static List<Dictionary<string, object>> LatestKnowledgeRevisions(ReignDbConnection connection,
+            string eligible, Dictionary<string, object> parameters)
+        {
+            return ReignDatabase.QuerySql(connection, @"SELECT latest.*
+FROM jsonb_to_recordset(CAST($pairs AS jsonb)) AS requested(owner_id text, requested_fact text)
+CROSS JOIN LATERAL (
+ SELECT * FROM temporal_knowledge_assertions " + eligible + @"
+ AND fact_key=requested.requested_fact AND perspective_owner_id=requested.owner_id
+ ORDER BY learned_day DESC,COALESCE(NULLIF(recorded_ts,0),observed_ts) DESC,
+ CASE WHEN timeline_id=$timeline THEN 1 ELSE 0 END DESC,revision DESC,assertion_id LIMIT 1
+) latest;", parameters);
         }
 
         internal static List<Dictionary<string, object>> SelectTemporalKnowledgeAssertions3(ReignDbConnection connection, object eligible, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

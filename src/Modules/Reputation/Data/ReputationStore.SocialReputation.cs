@@ -334,7 +334,9 @@ reputation_value,status,updated_ts) VALUES($id,'bulk_subject',$tag,'Bulk perform
         {
             ReignDatabase.ExecuteSql(connection, @"INSERT INTO social_catalog_revisions(revision,catalog_json,created_ts)
 VALUES($revision,$catalog,$ts)
-ON CONFLICT(revision) DO UPDATE SET catalog_json=excluded.catalog_json;", parameters, transaction);
+ON CONFLICT(revision) DO UPDATE SET catalog_json=excluded.catalog_json
+WHERE social_catalog_revisions.catalog_json IS DISTINCT FROM excluded.catalog_json;", parameters, transaction,
+                skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static void UpsertSchemaMeta6(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

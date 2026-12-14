@@ -616,7 +616,7 @@ namespace ReignServer
                         ?? EditorRecoveryError(fence));
                 if (committed.Value)
                 {
-                    DialogueService.InvalidatePromptRuntimeCache();
+                    PromptService.InvalidatePromptRuntimeCache();
                     return response;
                 }
                 if (commitAttempted && failure == null)

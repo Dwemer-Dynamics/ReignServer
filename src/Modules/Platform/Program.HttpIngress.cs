@@ -281,6 +281,7 @@ namespace ReignServer
             {
                 Method = requestLine[0].ToUpperInvariant(),
                 ReignProtocol = headers.TryGetValue(Reign.Core.Contracts.Platform.ReignProtocolHandler.HeaderName, out string reignProtocol) ? reignProtocol : "",
+                PreviewRequested = headers.TryGetValue("X-Reign-Dialogue-Preview", out string preview) && preview == "1",
                 Path = requestPath,
                 Query = ParseQuery(rawTarget),
                 JsonBody = new Dictionary<string, object>(),

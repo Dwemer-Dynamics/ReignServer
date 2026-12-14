@@ -267,7 +267,7 @@ namespace ReignServer
             string templateName, string transcriptValueKey, Dictionary<string, string> values,
             string conversationScenePrompt, string roleAttribution, string npcRelationshipBlock,
             string globalPrefix, string characterPrefix, int targetOverride = 0, Dictionary<string, object> capacity = null,
-            bool partyPlayerExchange = false)
+            bool partyPlayerExchange = false, ConversationScope scope = ConversationScope.Full)
         {
             values = values ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string context = values.TryGetValue("contextPullText", out string c) ? c ?? "" : "";
@@ -305,14 +305,35 @@ namespace ReignServer
             values[transcriptValueKey] = "";
             int mandatory = total(assemble());
             // Expand for the protected floor before selecting optional records.
-            // With verified capacity, grow for all supplied context as well;
-            // an arbitrary working step must not discard fitting evidence.
-            values["contextPullText"] = string.Join("\n\n", ContinuityPromptRecords(context, false).Where(r => r.Required).Select(r => r.Text));
+            // Writers spend spare room on ranked whole records. Other callers
+            // retain the existing capacity-based expansion policy.
+            var contextFloor = ContinuityPromptRecords(context, false);
+            values["contextPullText"] = string.Join("\n\n", contextFloor.Where(r => r.Required).Select(r => r.Text));
             values[transcriptValueKey] = string.Join("\n\n", ContinuityPromptRecords(transcript, true).Where(r => r.Required).Select(r => r.Text));
             int protectedEstimate = SerializedEstimate(assemble());
             values["contextPullText"] = "";
             values[transcriptValueKey] = "";
-            if (targetOverride <= 0)
+            // Use the 32k writer target while the protected floor fits. Preserve
+            // the ranked summary window beside long transcripts, even when the
+            // transcript alone would consume the entire working allowance.
+            bool preserveWindow = compactWriter && transcript.Length > 0
+                && contextFloor.Any(r => r.Kind == "recent_summary");
+            int preferred = scope switch
+            {
+                ConversationScope.Everyday => 14000,
+                ConversationScope.Companion => 18000,
+                ConversationScope.Recall or ConversationScope.Negotiation => 24000,
+                _ => 32000
+            };
+            if (targetOverride <= 0 && compactWriter && !preserveWindow)
+            {
+                // Keep room for every structured source, including unranked recollections.
+                // A new record kind must not silently fall back to the smaller social target.
+                bool selectedEvidence = contextFloor.Any(r => !r.Required && r.Kind != "legacy_complete_block");
+                int desired = Math.Max(selectedEvidence ? 32000 : preferred, protectedEstimate + finalRequestReserve);
+                target = Math.Min(inputAllowance, desired) * 3;
+            }
+            else if (targetOverride <= 0)
             {
                 // Select the working step using the same metadata reserve as the
                 // serialized allocator. Otherwise a 30-32k prompt fits this check
@@ -418,6 +439,7 @@ namespace ReignServer
                     ["contentReduced"] = total(liveTurn) < initialChars,
                     ["targetMet"] = (compactWriter || total(liveTurn) <= target) && finalEstimate <= messageAllowance, ["mandatoryCharacters"] = mandatory,
                     ["inputTokenEstimate"] = finalEstimate, ["targetInputTokens"] = tokenTarget,
+                    ["preferredWriterTokens"] = preferred, ["conversationScope"] = scope.ToString(),
                     ["protectedInputTokenEstimate"] = protectedEstimate, ["inputAllowance"] = inputAllowance,
                     ["capacityRouteKey"] = ReadString(capacity, "routeKey", ""),
                     ["capacityVerified"] = ReadBool(capacity, "capacityVerified", false),
@@ -616,7 +638,7 @@ namespace ReignServer
             promptPhaseTiming["contextTotalMs"] = promptPhaseTimer.ElapsedMilliseconds;
             promptPhaseTimer.Restart();
             string characterPrefix = parallelPieces == null
-                ? BuildStableCharacterPrompt(heroId, heroName, profile, characteristics)
+                ? BuildStableCharacterPrompt(heroId, heroName, profile, characteristics, separateLiveState: true)
                 : parallelPieces.CharacterPrefix;
             string liveState = (parallelPieces == null
                 ? BuildLiveCharacterPrompt(heroName, profile, characteristics, promptState, playerText, sceneContext)
@@ -690,18 +712,21 @@ namespace ReignServer
             string specializedRoleBlock = string.Join("\n\n", new[] { ambassadorRoleBlock, chancellorRoleBlock }
                 .Where(x => !string.IsNullOrWhiteSpace(x)));
             var composition = new Dictionary<string, object>();
-            string Prefix(bool compact) => BuildDialogueGlobalPrefix(false, nobleStatus, actionCatalog, specializedRoleBlock,
-                UsesCastleRoomAttireContext(turnPayload), composition, UsesStructuredActions(turnPayload), false, compact);
-            string globalPrefix = Prefix(false);
+            var scope = !string.IsNullOrWhiteSpace(guestPromptBlock) || !string.IsNullOrWhiteSpace(arrestPromptBlock) || !string.IsNullOrWhiteSpace(npcApproachInstructions)
+                ? ConversationScope.Full : ConversationPromptPolicy.SelectConversationScope(turnPayload, playerText, canonicalTranscript,
+                    specializedRoleBlock, SpeakerInPlayerParty(turnPayload, profile));
             var writerSettings = SettingsService.LoadSettings();
             if (CharactersService.IsNpcLifeApproach(turnPayload))
                 writerSettings = SettingsService.BanterProviderSettings(TestDict("requestType", "npc_approach"), writerSettings);
+            string Prefix(bool compact) => BuildDialogueGlobalPrefix(false, nobleStatus, actionCatalog, specializedRoleBlock,
+                UsesCastleRoomAttireContext(turnPayload), composition, UsesStructuredActions(turnPayload), false, scope, writerSettings, compact);
+            string globalPrefix = Prefix(false);
             var capacity = ResolveConversationPromptCapacity(turnPayload, "dialogue", writerSettings);
             CaptureRequiredPromptEvidence(turnPayload, "canonicalTranscript", canonicalTranscript);
             bool compact = false;
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, turnPayload, state, contextPullText,
                 priorLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView),
-                structuredMessages: true, nobleInquiry: whereabout, framingPressure: text => compact = WriterFramingPressure(
+                structuredMessages: true, nobleInquiry: whereabout, scope: scope, framingPressure: text => compact = WriterFramingPressure(
                     "dialogue_live_turn_template.txt", "priorDialogueText", values, conversationScenePrompt, roleAttribution,
                     text, npcRelationshipBlock, globalPrefix, characterPrefix, capacity));
             if (compact) globalPrefix = Prefix(true);
@@ -709,7 +734,7 @@ namespace ReignServer
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "dialogue_live_turn_template.txt", "priorDialogueText", values,
                 conversationScenePrompt, roleAttribution,
-                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity);
+                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity, scope: scope);
             promptPhaseTiming["budgetCompactionMs"] = promptPhaseTimer.ElapsedMilliseconds;
             contextPullText = budgeted.ContextPullText;
             canonicalTranscript = budgeted.CanonicalTranscript;
@@ -860,7 +885,7 @@ namespace ReignServer
             promptPhaseTiming["contextTotalMs"] = promptPhaseTimer.ElapsedMilliseconds;
             promptPhaseTimer.Restart();
             string characterPrefix = parallelPieces == null
-                ? BuildStableCharacterPrompt(heroId, heroName, profile, characteristics)
+                ? BuildStableCharacterPrompt(heroId, heroName, profile, characteristics, separateLiveState: true)
                 : parallelPieces.CharacterPrefix;
             string liveState = (parallelPieces == null
                 ? BuildLiveCharacterPrompt(heroName, profile, characteristics, promptState, playerText, sceneContext)
@@ -926,16 +951,17 @@ namespace ReignServer
             string ambassadorRoleBlock = CourtService.BuildAmbassadorRolePrompt(campaignId, heroId, heroName, eventPayload);
             var composition = new Dictionary<string, object>();
             bool partyPlayerExchange = IsPartyChatPlayerExchange(eventPayload);
-            string Prefix(bool compact) => BuildDialogueGlobalPrefix(true, nobleStatus, actionCatalog, ambassadorRoleBlock,
-                UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange, compact);
-            string globalPrefix = Prefix(false);
+            var scope = ConversationPromptPolicy.SelectConversationScope(eventPayload, playerText, canonicalTranscript, ambassadorRoleBlock, partyPlayerExchange);
             var writerSettings = SettingsService.LoadSettings();
+            string Prefix(bool compact) => BuildDialogueGlobalPrefix(true, nobleStatus, actionCatalog, ambassadorRoleBlock,
+                UsesCastleRoomAttireContext(eventPayload), composition, UsesStructuredActions(eventPayload), partyPlayerExchange, scope, writerSettings, compact);
+            string globalPrefix = Prefix(false);
             var capacity = ResolveConversationPromptCapacity(eventPayload, "social_event", writerSettings);
             CaptureRequiredPromptEvidence(eventPayload, "canonicalTranscript", canonicalTranscript);
             bool compact = false;
             roleAttribution += "\n\n" + BuildProtectedConversationContinuity(campaignId, heroId, eventPayload, state, contextPullText,
                 eventLines, () => CharactersService.SanitizePromptForIdentity(canonicalTranscript, playerText, canonicalPlayerName, identityView),
-                structuredMessages: true, nobleInquiry: whereabout, framingPressure: text => compact = WriterFramingPressure(
+                structuredMessages: true, nobleInquiry: whereabout, scope: scope, framingPressure: text => compact = WriterFramingPressure(
                     "event_live_turn_template.txt", "eventHistoryText", values, conversationScenePrompt, roleAttribution,
                     text, npcRelationshipBlock, globalPrefix, characterPrefix, capacity));
             if (compact) globalPrefix = Prefix(true);
@@ -943,7 +969,7 @@ namespace ReignServer
             PromptLiveTurnBudgetResult budgeted = BuildBudgetedConversationLiveTurn(
                 "event_live_turn_template.txt", "eventHistoryText", values,
                 conversationScenePrompt, roleAttribution,
-                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity, partyPlayerExchange: partyPlayerExchange);
+                npcRelationshipBlock, globalPrefix, characterPrefix, capacity: capacity, partyPlayerExchange: partyPlayerExchange, scope: scope);
             promptPhaseTiming["budgetCompactionMs"] = promptPhaseTimer.ElapsedMilliseconds;
             contextPullText = budgeted.ContextPullText;
             canonicalTranscript = budgeted.CanonicalTranscript;

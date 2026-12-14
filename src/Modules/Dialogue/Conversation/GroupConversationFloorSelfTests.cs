@@ -115,7 +115,7 @@ namespace ReignServer
                     "Lysa, let us go to the river.", "wait-reply", 12);
                 using (var waitConnection = ReignDatabase.OpenCampaignConnection(campaign))
                 {
-                    var saved = DialogueStore.SelectConversationTurns12(waitConnection, TestDict("session", "floor-session", "exchange", waitId));
+                    var saved = ConversationRecallStore.ActiveExchange(waitConnection, "floor-session", waitId);
                     Check("wait_publication_has_only_the_npc_row", saved.Count == 1 && ReadString(saved[0], "role", "") == "npc"
                         && ReadStringList(storedWait, "turnIds").SequenceEqual(new[] { ReadString(saved[0], "turn_id", "") }));
                 }

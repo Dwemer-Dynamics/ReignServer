@@ -165,7 +165,7 @@ namespace ReignServer
             {
                 if (!reported)
                     CharactersStore.UpdateDynamicCharacteristics3(connection, TestDict("hero", heroId, "topic", topic, "id", id));
-                DialogueService.InvalidatePromptRuntimeCache();
+                PromptService.InvalidatePromptRuntimeCache();
             }
             EnsureCharacterEditorSchema(connection);
             CharactersStore.UpdateCharacterEditorHeads(connection, new Dictionary<string, object> { ["token"] = DialogueService.PromptHash(id + "|" + ts), ["ts"] = ts, ["hero"] = heroId });

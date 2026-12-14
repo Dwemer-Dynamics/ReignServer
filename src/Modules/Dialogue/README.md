@@ -2,7 +2,10 @@
 
 ## Conversation budget and memory selection
 
-Writers aim for 64,000 estimated **input** tokens. The configured reply allowance remains separate.
+The general writer allocation goal is 64,000 estimated **input** tokens. Compact turns prefer
+14,000 for everyday talk, 18,000 for companions, 24,000 for recall or negotiation and 32,000
+for full context. Protected evidence, recent history and explicit overrides can change the allocation.
+These are targets. The configured reply allowance remains separate.
 An explicit operator input limit is binding, even when set above the goal. For verified shared contexts,
 subtract the actual output allowance, a 2,048-token safety reserve and any runtime reserve from the
 verified context and honor the lower applicable limit. A verified output maximum is enforced independently.
@@ -60,16 +63,21 @@ conversation gauntlet qualification system. The main turn handlers (`/dialogue/r
 > StructuredActions, ConversationGrounding, DialogueClaimValidation, MemoryPrecision, SpecialistMemory,
 > FinalConversationGauntlet.
 
-## Service class
+## Ownership of a dialogue turn
 
-Every file except `DialogueRoutes.cs` is `internal static partial class DialogueService`, including the turn
-handler files that used to be `Program` partials. Types that were already separate
-(`CodexConversationContracts`, the `FinalConversationGauntlet*` classes and others) are unchanged apart from
-qualifiers. `DialogueService` calls `Program` members with an explicit `Program.` qualifier, and `Program` and the
-other modules call it as `DialogueService.X`; the members used across that boundary are `internal`.
-`DialogueRoutes.cs` (an `internal static` route class called from `Platform/RouteTable.cs`) registers the service handlers. The module's static state (memory and semantic queues, prompt
-caches, the conversation turn dispatch gate, the capacity catalog and late-interaction recovery) lives in
-`DialogueService`.
+DialogueRoutes registers handlers. DialogueService coordinates the turn and owns the dispatch gate,
+queues, capacity catalog and prompt caches. Other modules enter through that service.
+
+| Responsibility | Owner | Boundary |
+|---|---|---|
+| Scope and template selection | [ConversationPromptPolicy](Prompts/ConversationPromptPolicy.cs) | Chooses writing rules while preserving custom templates. |
+| Recall queries | [ConversationRecallStore](Data/ConversationRecallStore.cs) | Loads active exchanges and bounded windows on the caller’s connection. Rows are unfiltered. |
+| Memory selection | [CompactConversationMemory](Memory/CompactConversationMemory.cs) | Checks visibility on linked turns and ranks eligible evidence for one observer. Never reuse a batch across observers or saves. |
+| Reply validation | [ConversationReply](Conversation/ConversationReply.cs) | Decodes one authored answer. Only the final delivery path may authorize an insertion or action. |
+| Schema and migrations | [DialogueSchema](Data/DialogueSchema.cs) and [categorized memory migrations](Memory/CategorizedMemory.Migrations.cs) | Keep schema changes in Data and ordered migration steps under Memory. |
+
+The Conversation, Memory and Prompts folders keep their extracted checks in Verification.
+Provider transport and usage parsing belong to Platform. A streaming activity signal contains no dialogue.
 
 ## Folders
 

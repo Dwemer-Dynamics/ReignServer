@@ -11,8 +11,11 @@ namespace ReignServer
     {
         internal static void EnsureConversationMotiveSchema(ReignDbConnection connection)
         {
+            const string marker = "conversation_motive_schema";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             DialogueSchema.CreateConversationMotiveCooldowns(connection);
             DialogueSchema.CreateIndexMotiveCooldownPair(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         internal static Dictionary<string, object> ApplyConversationMotiveOutcome(string campaignId, Dictionary<string, object> context, Dictionary<string, object> payload, string visibleReply, string privateIntent, string decisionId, Dictionary<string, object> decisionBrief)

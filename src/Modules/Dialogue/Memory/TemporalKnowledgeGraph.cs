@@ -118,7 +118,7 @@ namespace ReignServer
         }
 
         internal static List<Dictionary<string, object>> LoadTemporalKnowledgeForPrompt(ReignDbConnection connection, string campaignId,
-            DialogueService.KnowledgeAccessContext knowledge, List<string> queryTerms, int limit)
+            DialogueService.KnowledgeAccessContext knowledge, List<string> queryTerms, int limit, int currentTermCount = 0)
         {
             knowledge ??= new DialogueService.KnowledgeAccessContext();
             var result = new List<Dictionary<string, object>>();
@@ -140,7 +140,12 @@ AND ((NOT (" + PromptObligationPayloadSql + @" ?| ARRAY['owed_by','owedBy','owed
     OR (" + PromptObligationEvidenceSql + @"))
 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(hidden_from_json::jsonb) h(value) WHERE lower(h.value)=lower($observer))
 AND (perspective_owner_id=$observer OR lower(visibility) IN ('world','global','common','public','local','nearby','kingdom','clan','settlement','party','army') OR lower(visibility) LIKE 'public_%' OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(known_by_json::jsonb) k(value) WHERE lower(k.value)=lower($observer)))";
+            // A previous topic can disambiguate a short follow-up. When the player
+            // supplies a new subject, prefer direct hits before filling from that topic.
+            string currentQuery = currentTermCount > 0 && currentTermCount < queryTerms?.Count
+                ? BuildFtsQuery(queryTerms.Take(currentTermCount).ToList()) : "";
             var parameters = TestDict("campaign", campaignId ?? "", "observer", knowledge.NpcId,
+                "currentQuery", currentQuery,
                 "timeline", knowledge.TimelineId, "day", knowledge.WorldDay, "asOfTimestamp", knowledge.AsOfTimestamp,
                 "query", DialogueService.BuildFtsQuery(queryTerms ?? new()), "batch", batch);
             bool Visible(Dictionary<string, object> row) => MemoryTimeVisible(row, knowledge, connection)
@@ -154,23 +159,44 @@ AND (perspective_owner_id=$observer OR lower(visibility) IN ('world','global','c
             {
                 parameters["offset"] = offset;
                 var rows = DialogueStore.SelectTemporalKnowledgeAssertions2(connection, eligible,parameters);
-                foreach (var hit in rows)
+                // Keep database ranking and the exact observer filter. Only fetch
+                // another batch if the previous hits did not fill the requested window.
+                var hits = rows.Where(Visible).Where(hit =>
                 {
-                    if (!Visible(hit)) continue;
-                    string fact = ReadString(hit, "fact_key", ""), owner = ReadString(hit, "perspective_owner_id", "");
-                    string key = CanonicalJson(new[] { owner, fact.Length > 0 ? fact : ReadString(hit, "assertion_id", "") });
-                    if (!resolved.Add(key)) continue;
-                    Dictionary<string, object> latest = fact.Length == 0 ? hit : null;
-                    var revisionParameters = new Dictionary<string, object>(parameters) { ["fact"] = fact, ["owner"] = owner };
-                    for (int revisionOffset = 0; latest == null; revisionOffset += batch)
+                    string fact = ReadString(hit, "fact_key", "");
+                    string key = CanonicalJson(new[] { ReadString(hit, "perspective_owner_id", ""),
+                        fact.Length > 0 ? fact : ReadString(hit, "assertion_id", "") });
+                    return resolved.Add(key);
+                });
+                foreach (var group in hits.Chunk(Math.Clamp(limit, 1, batch)))
+                {
+                    var pairs = group.Where(hit => ReadString(hit, "fact_key", "").Length > 0)
+                        .Select(hit => TestDict("owner_id", ReadString(hit, "perspective_owner_id", ""),
+                            "requested_fact", ReadString(hit, "fact_key", ""))).ToList();
+                    var revisionsByKey = pairs.Count == 0 ? null : DialogueStore.LatestKnowledgeRevisions(connection,
+                        eligible, new Dictionary<string, object>(parameters) { ["pairs"] = Json.Serialize(pairs) })
+                        .ToDictionary(row => (ReadString(row, "perspective_owner_id", ""), ReadString(row, "fact_key", "")));
+                    foreach (var hit in group)
                     {
-                        revisionParameters["offset"] = revisionOffset;
-                        var revisions = DialogueStore.SelectTemporalKnowledgeAssertions3(connection, eligible,revisionParameters);
-                        latest = revisions.FirstOrDefault(Visible);
-                        if (revisions.Count < batch) break;
+                        string fact = ReadString(hit, "fact_key", ""), owner = ReadString(hit, "perspective_owner_id", "");
+                        var latest = fact.Length == 0 ? hit : revisionsByKey.GetValueOrDefault((owner, fact));
+                        // SQL only approximates audience scope. Walk older versions
+                        // when the newest candidate is hidden from this observer.
+                        if (latest != null && !Visible(latest)) latest = null;
+                        if (latest == null)
+                        {
+                            var revisionParameters = new Dictionary<string, object>(parameters) { ["fact"] = fact, ["owner"] = owner };
+                            for (int revisionOffset = 0; latest == null; revisionOffset += batch)
+                            {
+                                revisionParameters["offset"] = revisionOffset;
+                                var revisions = DialogueStore.SelectTemporalKnowledgeAssertions3(connection, eligible, revisionParameters);
+                                latest = revisions.FirstOrDefault(Visible);
+                                if (revisions.Count < batch) break;
+                            }
+                        }
+                        if (latest != null) result.Add(latest);
+                        if (result.Count >= Math.Max(1, limit)) return result;
                     }
-                    if (latest != null) result.Add(latest);
-                    if (result.Count >= Math.Max(1, limit)) break;
                 }
                 if (rows.Count < batch) break;
             }

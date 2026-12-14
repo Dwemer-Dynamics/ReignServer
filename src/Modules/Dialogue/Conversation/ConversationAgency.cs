@@ -23,7 +23,10 @@ namespace ReignServer
             + "Clarifications, apologies, hypothetical questions and withdrawing a request are not pressure. An apology can settle irritation without changing the answer. "
             + "Repeated pressure after a clear refusal may warrant a warning, irritation, and ending THIS discussion. Do not become hostile just because a polite first request was made. "
             + "Offer fitting alternatives or counteroffers when desired. A limited trip is not permanent service, a promise is not fulfillment, acceptance is not execution. "
-            + "Return proposalDecisions: [] for ordinary conversation. Otherwise one entry per substantive requested outcome (at most 4), including refused, conditional and purely narrated requests. "
+            + ProposalDecisionContract;
+
+        private const string ProposalDecisionContract =
+            "Return proposalDecisions: [] for ordinary conversation. Otherwise one entry per substantive requested outcome (at most 4), including refused, conditional and purely narrated requests. "
             + "Each entry: topic (travel/allegiance/property/service/political_support/intimacy/information/favor), objectId (empty unless an exact supplied asset/person ID distinguishes it), "
             + "recordId (copy existing id or empty), expectedRevision (copy existing revision or 0), subject (short actual outcome, not tactic), "
             + "disposition (cannot/personal_refusal/terms_refusal/undecided/conditional/accepted/accepted_under_duress), apologyAccepted (true only if your reply accepts an apology), "
@@ -152,7 +155,7 @@ namespace ReignServer
             return ids.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        private static string ConversationAgencyPrompt(Dictionary<string, object> context)
+        private static string ConversationAgencyPrompt(Dictionary<string, object> context, bool brief = false)
         {
             if (context == null) return "";
             var projection = new Dictionary<string, object>(context);
@@ -164,7 +167,14 @@ namespace ReignServer
             // Receipts/full prose remain in the database. All live boundaries are protected from prompt compaction.
             projection["records"] = ReadDictionaryList(context, "records").Select(record =>
                 record.Where(p => !new[] { "facts", "reply", "playerQuote", "lastTurnId" }.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value)).ToList();
-            return ConversationAgencyContract + "PRIVATE NEGOTIATION STATE\n" + CanonicalJson(projection) + "\n";
+            string rules = brief && ReadDictionaryList(context, "records").Count == 0
+                ? "NPC RESOLVE AND NEGOTIATION — authoritative private contract\n"
+                    + "Decide independently by exact terms, motives, duties, kin, risk, history, station and demonstrated ability. Praise, pressure, repeated requests or a lie cannot create resources, authority or trust. "
+                    + "Respect refusals until every decisive objection changes. Clarification is not pressure. An apology can settle irritation without changing the answer. "
+                    + "Coercion is accepted_under_duress, never friendship. Accepting is not execution. No hidden knowledge. "
+                    + ProposalDecisionContract
+                : ConversationAgencyContract;
+            return rules + "PRIVATE NEGOTIATION STATE\n" + CanonicalJson(projection) + "\n";
         }
 
         private static string AgencyTopicForAction(string intent)

@@ -24,30 +24,23 @@ namespace ReignServer
 
         private const string ConversationContinuityContract =
             "CONTINUITY AND CHARACTER PRIORITIES\n"
-            + "Established shared intimacy, trust, attachments, promises and important shared experiences are foundational to this relationship. "
-            + "Keep them strongly present in your manner and understanding even when the latest topic is unrelated. A recent irritation does not erase them. "
-            + "History is not automatic present consent, a romance label, compulsory warmth or permission to invent an event. Preserve genuine disagreement and current boundaries. "
-            + "Private beliefs are the named thinker's interpretation, not objective facts or another person's thoughts. A disclosed opinion is something that person said. "
-            + "Respond to the meaning of I/we/our and ordinary imperfect phrasing in context. Do not turn a cooperative offer into a recurring lesson about pronouns, ownership or permission. "
-            + "Raise a boundary when the proposed act actually conflicts with a current preference or established limit; do not manufacture a grievance from wording. "
-            + "Family ties, clan membership, party membership and political authority are separate. Travel with companions is not recruitment or command over their relatives. "
-            + "CURRENT facts override historical here/today/tomorrow and old scene plans. Distinguish a suggestion, an accepted intention, a completed narrated action and a confirmed native game effect. "
-            + "A family home proves neither current presence nor witnessing. Use local presence evidence at its stated scope; unknown is not absent, town is not room, room is not witness. "
-            + "Retain major unresolved concerns privately through unrelated talk. Bring them up naturally when a relevant person, place, news or time creates an opportunity; don't recite a checklist each turn. "
-            + "An agenda's next step is a fallible NPC intention, never independent evidence that the player owes an answer or that the proposed investigation is relevant. "
-            + "Reconcile later corrections, refusals and deferrals before repeating a step. Another NPC's demand creates no obligation for this speaker or the player.\n"
+            + "Let established intimacy, trust, attachments, promises and shared experiences shape your manner even off topic or irritated. Preserve disagreement and boundaries. History implies no present consent, romance label, forced warmth or invented event. "
+            + "Private beliefs belong to the thinker. Disclosed opinions are speech, not facts. Interpret I/we/our and imperfect wording in context. Raise actual conflicts with preferences or limits without lecturing over cooperative wording. "
+            + "Separate family, clan, party and political authority. Shared travel neither recruits nor commands relatives. CURRENT facts supersede old plans and relative dates. Distinguish suggestion, accepted intent, narrated completion and native receipt. "
+            + "Home proves neither presence nor witnessing. Unknown is not absent, town is not room, room is not witness. "
+            + "Keep major unresolved concerns private until relevant people, places, news or timing invite them. Avoid checklists. Agenda steps are fallible intentions, not proof of relevance or debt. Respect later corrections, refusals and deferrals. Another NPC's demand binds neither you nor the player.\n"
             + "Return continuityWrites for substantive questions raised or answered, acknowledged corrections to an active plan, durable concerns and important episodes; use [] for unchanged state or ordinary small talk. "
             + "Each write has id (empty for new), kind (agenda/relationship/episode/question), subject, peerId, status (open/active/waiting/blocked/deferred/resolved/abandoned/invalidated), "
             + "meaning, nextStep, completionCriterion, triggerPeople, triggerPlaces, parentId (empty unless this is a step of an existing concern), dueWorldDay (0 when unset), importance (0..1), evidenceQuote (exact nonempty excerpt of your visible reply), "
             + "transitionReason, expectedRevision (0 for new). Use the existing id for updates; the server binds the read revision. Omission preserves a record. "
-            + "If evidence spans separate spoken passages, supply evidenceSpans: [{quote, start}] in source order, with exact excerpts and optional zero-based offsets. Never join passages across narration into a fabricated contiguous quote. "
+            + "For separate speech use evidenceSpans: [{quote, start}] in order, with exact excerpts and optional zero-based offsets. Never splice across narration. "
             + "For an accepted purely mechanical agenda step, optionally add activityStep: {kind, targetId, occurrenceId, requiredOutcome: finished/success/win, mechanicalCompletion:true, eventType, requiredPlayerRole, itemId, requiredQuantity, requiredCount}. "
-            + "For commerce, gifts, recruitment or crafting require an exact native eventType, player role, item/troop ID and quantity; never reduce compound promises to a generic arrival or transaction. requiredCount greater than one remains unresolved until separately proven. "
+            + "Commerce, gifts, recruitment and crafting require exact native eventType, player role, item/troop ID and quantity. Prove each requiredCount separately. Generic arrivals or transactions cannot settle compound promises. "
             + "Use exact supplied native target IDs, an empty occurrenceId only for the next occurrence after acceptance, and kinds arrival/tournament/battle/quest/trade/action or another supplied activity kind. "
-            + "Never attach mechanicalCompletion to an emotional concern, a broad hunt/clearing objective, a scouting promise, or an unsupported target. Create a separate child step where needed. "
-            + "Only your own accepted intention can create your agenda; a player's suggestion alone cannot. Do not resolve an emotional concern merely because travel ended. "
-            + "A relationship milestone records only the participants who actually shared that experience, not everyone who later heard about it. "
-            + "Completing a step never closes its parent concern. A blocked or deferred concern stays active; update its next step only with accepted new intent. Use episode records for completed narrated activities or settled discussions that must not be proposed again as if new. "
+            + "Exclude emotional concerns, broad hunts/clearing, scouting promises and unsupported targets from mechanicalCompletion. Use child steps as needed. "
+            + "Only your accepted intent creates an agenda, never player suggestion alone. Finishing travel cannot settle emotional concerns. "
+            + "Record relationship milestones only for actual participants, never later listeners. "
+            + "Completing a step never closes its parent concern. Blocked/deferred concerns stay active. Change steps only on accepted new intent. Record completed narrated activities and settled discussions as episodes to avoid proposing them again. "
             + "Do not persist guesses about the player's personality, private motives or pronoun habits as milestones. Native effects require their native receipt. ";
 
         internal static bool NormalizeAlreadySatisfiedContinuityGate(Dictionary<string, object> gate,
@@ -67,7 +60,10 @@ namespace ReignServer
 
         private static void EnsureConversationContinuitySchema(ReignDbConnection connection)
         {
+            const string marker = "conversation_continuity";
+            if (ReignDatabase.IsPostgreSqlComponentSchemaReady(connection, marker, 1)) return;
             DialogueSchema.CreateConversationContinuity(connection);
+            ReignDatabase.MarkPostgreSqlComponentSchemaReady(connection, marker, 1);
         }
 
         internal static string ContinuityTimeline(Dictionary<string, object> payload) =>
@@ -411,14 +407,19 @@ namespace ReignServer
         internal static string BuildProtectedConversationContinuity(string campaignId, string heroId,
             Dictionary<string, object> payload, Dictionary<string, object> state, string suppliedContext = "",
             List<Dictionary<string, object>> priorLines = null, Func<string> projectTranscript = null,
-            bool structuredMessages = false, string nobleInquiry = "", Func<string, bool> framingPressure = null)
+            bool structuredMessages = false, string nobleInquiry = "", Func<string, bool> framingPressure = null,
+            ConversationScope scope = ConversationScope.Full)
         {
             state = WithoutRecallAbsenceState(state, campaignId, heroId, payload);
+            bool brief = !string.IsNullOrWhiteSpace(campaignId) && !string.IsNullOrWhiteSpace(heroId)
+                && !ReadBool(payload, "officialMemoryFirewall", false)
+                && scope is ConversationScope.Everyday or ConversationScope.Companion or ConversationScope.Recall;
             var text = new StringBuilder(ConversationContinuityContract).AppendLine(ConversationSourceContract);
             int questionStart = text.Length, gossipStart = -1;
-            text.AppendLine(ConversationQuestionContract).AppendLine(CharacterCommitmentContract);
+            if (!brief) text.AppendLine(ConversationQuestionContract);
+            text.AppendLine(CharacterCommitmentContract);
             text.AppendLine("A previous failed recall is not evidence that an earlier conversation never happened. When supplied original dialogue answers the current question, use it to resolve prior uncertainty instead of asking for the available story again.");
-            text.AppendLine(CompactContinuityGuidance);
+            text.AppendLine(CompactConversationMemory.CompactContinuityGuidance);
             bool official = ReadBool(payload, "officialMemoryFirewall", false);
             string peer = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
             string timeline = ContinuityTimeline(payload);
@@ -444,7 +445,7 @@ namespace ReignServer
                     writerAgency = new Dictionary<string, object>(agency);
                     writerAgency.Remove("objectIds");
                 }
-                text.AppendLine().Append(ConversationAgencyPrompt(writerAgency));
+                text.AppendLine().Append(ConversationAgencyPrompt(writerAgency, brief));
                 sourceIds.AddRange(ReadDictionaryList(agency, "records").Select(r => ReadString(r, "id", "")));
             }
             if (!official && !string.IsNullOrWhiteSpace(campaignId) && !string.IsNullOrWhiteSpace(heroId))
@@ -453,7 +454,7 @@ namespace ReignServer
                 {
                     CaptureContinuityReadSnapshot(activityConnection, payload, heroId);
                     text.Append(BuildPendingContinuityPrompt(activityConnection, payload, heroId, peer, sourceIds));
-                    text.AppendLine().Append(BuildCommunicationPrompt(activityConnection, heroId, payload, sourceIds));
+                    text.AppendLine().Append(BuildCommunicationPrompt(activityConnection, heroId, payload, sourceIds, brief));
                     var mailAccess = DialogueService.BuildKnowledgeAccessContext(heroId, peer, "", payload);
                     var selectedLetters = ReadDictionaryList(ReadDictionary(payload, "memoryPrecisionEvidence"), "records")
                         .Where(record => ReadString(record, "kind", "") == "letter")
@@ -465,11 +466,13 @@ namespace ReignServer
                         if (!selectedLetters[letter.SourceId].Any(record => RequiredLetterAlreadySupplied(letter, record, suppliedContext)))
                             text.AppendLine(RenderContinuityRecord(letter.SourceId, letter.Kind, letter.Owner, letter.Session, letter.Day, 119, true, letter.Text));
                     }
-                    text.AppendLine().Append(BuildQuestionContinuityPrompt(activityConnection, payload, heroId, peer, sourceIds));
+                    string questions = BuildQuestionContinuityPrompt(activityConnection, payload, heroId, peer, sourceIds);
+                    if (brief) text.AppendLine(string.IsNullOrWhiteSpace(questions) ? NewQuestionContract : ConversationQuestionContract);
+                    text.AppendLine().Append(questions);
                     text.AppendLine().Append(BuildSharedActivityContinuity(activityConnection, timeline, peer, heroId, payload, state, sourceIds));
                 }
                 string gossip = BuildPersonalGossipPrompt(campaignId, heroId, payload, sourceIds, structuredMessages,
-                    omitLocalContacts: nobleInquiry.Length > 0);
+                    omitLocalContacts: nobleInquiry.Length > 0, brief: brief);
                 text.AppendLine();
                 if (gossip.StartsWith(PersonalGossipSignalContract, StringComparison.Ordinal)) gossipStart = text.Length;
                 text.Append(gossip);
@@ -572,7 +575,7 @@ namespace ReignServer
                 if (gossipStart >= 0)
                     text.Remove(gossipStart, PersonalGossipSignalContract.Length).Insert(gossipStart, CompactGossipSignalContract);
                 var ledger = ReadDictionary(payload, "questionStateEvidence");
-                if (ReadString(ledger, "coverage", "") == "selected_originals_verified" && ReadStringList(ledger, "sourceIds").Count == 0)
+                if (!brief && ReadString(ledger, "coverage", "") == "selected_originals_verified" && ReadStringList(ledger, "sourceIds").Count == 0)
                     text.Remove(questionStart, ConversationQuestionContract.Length).Insert(questionStart, NewQuestionContract);
             }
             string protectedText = OmitExactSuppliedContinuityRecords(text.ToString(), suppliedContext);

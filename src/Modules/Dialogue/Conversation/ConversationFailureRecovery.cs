@@ -67,7 +67,7 @@ namespace ReignServer
             return speech;
         }
 
-        private static bool HasRecallableConversationSpeech(string text) =>
+        internal static bool HasRecallableConversationSpeech(string text) =>
             !string.IsNullOrWhiteSpace(ConversationSpeechForRecall(text));
 
         internal static string ConversationTurnTextForRecall(Dictionary<string, object> turn)
@@ -94,7 +94,7 @@ namespace ReignServer
         // This is local delivery recovery after the bounded existing repair path.
         // Transport failure stays a failure; a server placeholder is not a model
         // answer, an acknowledgment, a memory, or authorization for an effect.
-        private static bool IsIntentionalConversationSilence(Dictionary<string, object> parsed) =>
+        internal static bool IsIntentionalConversationSilence(Dictionary<string, object> parsed) =>
             parsed != null && WorldSimulationService.NormalizeSocialEventParticipation(parsed) == "quiet"
             && string.IsNullOrWhiteSpace(ReadFirstString(parsed, "reply", "response", "text", "content"));
 
@@ -106,7 +106,7 @@ namespace ReignServer
                 && IsIntentionalConversationSilence(TryParseJsonObject(ReadString(result, "content", "")))
                 ? result : validate(result);
 
-        private static Dictionary<string, object> EnsureConversationDelivery(Dictionary<string, object> result,
+        internal static Dictionary<string, object> EnsureConversationDelivery(Dictionary<string, object> result,
             bool allowQuiet = false)
         {
             if (!ReadBool(result, "ok", false))

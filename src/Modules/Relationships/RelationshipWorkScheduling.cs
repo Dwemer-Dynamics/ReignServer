@@ -183,24 +183,27 @@ namespace ReignServer
 
         private static string[] RelationshipCampaignCandidates(string root)
         {
+            // Only the sequential worker reconciles. Keep filesystem I/O off the notification lock.
+            bool reconcile;
+            lock (RelationshipReadyGate)
+                reconcile = (DateTime.UtcNow - RelationshipReadyReconciledUtc).TotalSeconds >= 30;
+            string[] discovered = reconcile
+                ? Directory.GetDirectories(root).Where(CampaignFileService.CanScanCampaignDirectory).ToArray()
+                : Array.Empty<string>();
+            string[] candidates;
             lock (RelationshipReadyGate)
             {
-                // Durable queues are authoritative. Reconciliation also recovers lost
-                // notifications and Save Sync replacements without persisting a second queue.
-                if ((DateTime.UtcNow - RelationshipReadyReconciledUtc).TotalSeconds >= 30)
+                foreach (string directory in discovered)
                 {
-                    foreach (string directory in Directory.GetDirectories(root).Where(CampaignFileService.CanScanCampaignDirectory))
-                    {
-                        string campaign = Path.GetFileName(directory);
-                        RelationshipReadyCampaigns[campaign] = Math.Max(1,
-                            RelationshipReadyCampaigns.TryGetValue(campaign, out int count) ? count : 0);
-                    }
-                    RelationshipReadyReconciledUtc = DateTime.UtcNow;
+                    string campaign = Path.GetFileName(directory);
+                    RelationshipReadyCampaigns[campaign] = Math.Max(1,
+                        RelationshipReadyCampaigns.TryGetValue(campaign, out int count) ? count : 0);
                 }
-                return RelationshipReadyCampaigns.Where(x => x.Value > 0)
-                    .Select(x => Path.Combine(root, x.Key)).Where(Directory.Exists)
-                    .Where(CampaignFileService.CanScanCampaignDirectory).ToArray();
+                if (reconcile) RelationshipReadyReconciledUtc = DateTime.UtcNow;
+                candidates = RelationshipReadyCampaigns.Where(x => x.Value > 0)
+                    .Select(x => Path.Combine(root, x.Key)).ToArray();
             }
+            return candidates.Where(Directory.Exists).Where(CampaignFileService.CanScanCampaignDirectory).ToArray();
         }
 
         private static int CachedQueuedRelationshipDays()

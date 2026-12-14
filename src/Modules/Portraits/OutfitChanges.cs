@@ -156,7 +156,7 @@ namespace ReignServer
                 catch (Exception ex) { return OutfitFailure("The outfit could not be saved: " + ex.Message); }
                 op.Status = "committed";
                 op.Before = null;
-                DialogueService.InvalidatePromptRuntimeCache();
+                PromptService.InvalidatePromptRuntimeCache();
                 var response = OutfitResponse(op, true);
                 if (cleanupPending) response["cleanupPending"] = true;
                 return response;

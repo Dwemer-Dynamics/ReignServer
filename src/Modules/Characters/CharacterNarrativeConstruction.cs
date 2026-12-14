@@ -308,7 +308,7 @@ namespace ReignServer
                         ["constructionEngineVersion"] = Program.CharacterConstructionEngineVersion, ["narrativeSchema"] = NarrativeSchema,
                         ["source"] = source ?? "character_construction", ["constructedUtc"] = DateTime.UtcNow.ToString("o") };
                     CampaignFileService.WriteJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "constructed.json"), ready);
-                    DialogueService.InvalidatePromptRuntimeCache();
+                    PromptService.InvalidatePromptRuntimeCache();
                     return ready;
                 }
             }

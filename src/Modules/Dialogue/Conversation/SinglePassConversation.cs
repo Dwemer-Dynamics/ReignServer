@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace ReignServer
@@ -11,6 +10,26 @@ namespace ReignServer
         // from a client/model are never a receipt and never authorize an action.
         private sealed class SinglePassConversationReceipt { }
         private static readonly ConditionalWeakTable<Dictionary<string, object>, SinglePassConversationReceipt> SinglePassConversations = new();
+        // Keyed by the actual HTTP payload. Never serialize the callback or use a
+        // campaign-wide "current speaker" that could cross simultaneous requests.
+        internal static readonly ConditionalWeakTable<Dictionary<string, object>, Action<string>> ConversationPreviews = new();
+
+        // A later field can invalidate even a well-formed opening sentence.
+        // Signal activity once and keep every model byte behind final validation.
+        internal static Action<string> CreateSpeechPreview(Dictionary<string, object> payload)
+        {
+            if (!ConversationPreviews.TryGetValue(payload, out var send)) return null;
+            bool started = false;
+            return fragment =>
+            {
+                if (started || string.IsNullOrEmpty(fragment)) return;
+                started = true;
+                try { send("…"); }
+                catch (System.IO.IOException) { } // A closed view cannot cancel final processing.
+                catch (ObjectDisposedException) { }
+            };
+        }
+
         internal static bool IsSinglePassConversation(Dictionary<string, object> payload) =>
             payload != null && SinglePassConversations.TryGetValue(payload, out _);
         internal static void BeginSinglePassConversation(Dictionary<string, object> payload) =>
@@ -29,7 +48,8 @@ namespace ReignServer
         internal static Dictionary<string, object> GenerateSinglePassConversation(Dictionary<string, object> request,
             Dictionary<string, object> payload, string mode, WorldSimulationService.PartyAgencySendOrigin sendOrigin,
             out bool delimitedSpeechOnly, out LlmProviderService.ServingProviderAttempt servingAttempt,
-            bool allowQuiet = false, Func<Dictionary<string, object>, Dictionary<string, object>> responder = null)
+            bool allowQuiet = false, Func<Dictionary<string, object>, Dictionary<string, object>> responder = null,
+            bool allowPreview = false)
         {
             BeginSinglePassConversation(payload);
             LlmProviderService.ServingProviderAttempt transport = null;
@@ -37,8 +57,10 @@ namespace ReignServer
                 || sendOrigin.Mode == "party_chat" && mode == "party_chat");
             var raw = responder != null ? responder(request)
                 : observedSend ? LlmProviderService.ChatWithPartyAgencyServingAttempt(request, out transport)
-                : LlmProviderService.ChatWithLlm(request);
-            var prepared = PrepareSinglePassConversationResponse(raw, mode, out delimitedSpeechOnly, allowQuiet);
+                : allowPreview && CreateSpeechPreview(payload) is { } preview
+                    ? LlmProviderService.ChatWithDialoguePreview(request, preview)
+                    : LlmProviderService.ChatWithLlm(request);
+            var prepared = ConversationReply.Prepare(raw, mode, out delimitedSpeechOnly, allowQuiet);
             servingAttempt = ReadBool(prepared, "ok", false) ? transport : null;
             return prepared;
         }
@@ -47,84 +69,9 @@ namespace ReignServer
         // model call or content-driven regeneration is dispatched here.
         private static Dictionary<string, object> PrepareSinglePassConversationResponse(Dictionary<string, object> result,
             string mode, bool allowQuiet = false)
-            => PrepareSinglePassConversationResponse(result, mode, out _, allowQuiet);
+            => ConversationReply.Prepare(result, mode, out _, allowQuiet);
 
-        private static Dictionary<string, object> ReadSinglePassAnswer(Dictionary<string, object> result,
-            out bool speechOnly, out bool ollamaSpeech)
-        {
-            string content = ReadString(result, "content", "");
-            var parsed = TryParseStrictJsonObject(content);
-            speechOnly = false;
-            ollamaSpeech = false;
-            if (parsed == null)
-            {
-                parsed = LlmProviderService.ReadOllamaSpeechFallback(result, content);
-                ollamaSpeech = parsed != null;
-                speechOnly = ollamaSpeech;
-            }
-            if (parsed == null)
-            {
-                var envelope = ConversationResponseService.ReadConversationResponseEnvelope(content);
-                // Only a complete outer reply string is eligible. Never search
-                // nested/private fields, broken strings or duplicate documents.
-                if (envelope.Truncated && envelope.Error.Length == 0 && envelope.ReplyStart >= 0)
-                {
-                    parsed = TestDict("reply", ReadString(envelope.Fields, "reply", ""));
-                    speechOnly = true; // Discard even complete effects before a truncated tail.
-                }
-            }
-            return parsed;
-        }
-
-        private static string SinglePassVisibleText(Dictionary<string, object> parsed, bool letter) =>
-            new[] { letter ? "body" : "reply", "response", "text", letter ? "letter" : "content" }
-                .Select(key => parsed != null && parsed.TryGetValue(key, out var value) && value is string text ? text : "")
-                .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text)) ?? "";
-
-        internal static bool HasCacheableDialogueReply(Dictionary<string, object> result)
-        {
-            var parsed = ReadSinglePassAnswer(result, out _, out _);
-            string visible = SinglePassVisibleText(parsed, false);
-            return HasRecallableConversationSpeech(visible)
-                && !string.IsNullOrWhiteSpace(ConversationResponseService.SanitizeVisibleReply(visible));
-        }
-
-        private static Dictionary<string, object> PrepareSinglePassConversationResponse(Dictionary<string, object> result,
-            string mode, out bool delimitedSpeechOnly, bool allowQuiet)
-        {
-            delimitedSpeechOnly = false;
-            if (!ReadBool(result, "ok", false)) return EnsureConversationDelivery(result, allowQuiet);
-            var response = CloneDictionary(result);
-            var parsed = ReadSinglePassAnswer(result, out bool speechOnly, out bool ollamaSpeech);
-            bool letter = mode.Contains("correspond", StringComparison.OrdinalIgnoreCase);
-            string visible = SinglePassVisibleText(parsed, letter);
-            bool quiet = parsed != null && allowQuiet && IsIntentionalConversationSilence(parsed);
-            bool noLetter = letter && parsed != null && !ReadBool(parsed, "shouldReply", true) && string.IsNullOrWhiteSpace(visible);
-            if (parsed == null || (!quiet && !noLetter && string.IsNullOrWhiteSpace(visible)))
-            {
-                response["ok"] = false;
-                response["content"] = "";
-                response["errorCode"] = "conversation_response_unavailable";
-                response["error"] = "The character did not return a readable response. Your message can be retried.";
-                return EnsureConversationDelivery(response, allowQuiet);
-            }
-            parsed[letter ? "body" : "reply"] = visible;
-            var speechView = parsed;
-            if (letter) { speechView = CloneDictionary(parsed); speechView["reply"] = visible; }
-            response = ConversationResponseService.RejectProviderReservedSpeech(response, speechView);
-            if (!ReadBool(response, "ok", false)) return EnsureConversationDelivery(response, allowQuiet);
-            parsed = ConversationResponseService.CompleteConversationStructuredResponse(parsed, ActionPipelineService.NormalizeLookup(mode).Replace(' ', '_'), out var fields);
-            // Missing consent stays missing. The independent action protocol checks
-            // participants, proposal identity, terms, resources and replay receipts.
-            response["content"] = Json.Serialize(parsed);
-            response["conversationEffectsUnavailable"] = speechOnly;
-            var delivery = TestDict("policy", "single_pass", "additionalProviderCalls", 0,
-                "metadataDefaults", fields, "speechOnlyRecovery", speechOnly);
-            if (ollamaSpeech) delivery["outputContract"] = OllamaDelimitedSpeechContract;
-            response["conversationDelivery"] = delivery;
-            response = letter ? response : EnsureConversationDelivery(response, allowQuiet);
-            delimitedSpeechOnly = ollamaSpeech && ReadBool(response, "ok", false);
-            return response;
-        }
+        internal static bool HasCacheableDialogueReply(Dictionary<string, object> result) =>
+            ConversationReply.HasCacheableDialogueReply(result);
     }
 }
