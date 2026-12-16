@@ -184,7 +184,11 @@ namespace ReignServer
                                 && reader.GetString() is "reply" or "response" or "text" or "content";
                         }
                     }
-                    catch (System.Text.Json.JsonException) { } // Delimited speech uses the ordinary final parser.
+                    catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+                    {
+                        // GetString can reject a malformed surrogate even after Read accepts the token.
+                        // This optional timing sample never decides whether the final reply is valid.
+                    }
                 }
             }
 
