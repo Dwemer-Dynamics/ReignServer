@@ -58,7 +58,7 @@ namespace ReignServer
             => ProviderPostJsonCore(apiUrl, requestJson, settings, diagnostics, correlationId, requestType, model, canceled,
                 key => contentDelta != null ? PostStreamingProviderJson(apiUrl, apiKey, requestJson, settings, contentDelta, canceled)
                     : PostJsonToLlmWithTransientRetry(apiUrl, apiKey, requestJson, settings, diagnostics,
-                        correlationId, requestType, model, key));
+                        correlationId, requestType, model, key), contentDelta?.Target is NanoDialogueStream);
 
         private static bool CanCacheDialogueResponse(string response, Dictionary<string, object> settings)
         {
@@ -76,11 +76,11 @@ namespace ReignServer
 
         private static string ProviderPostJsonCore(string apiUrl, string requestJson, Dictionary<string, object> settings,
             Dictionary<string, object> diagnostics, string correlationId, string requestType, string model,
-            Func<bool> canceled, Func<string, string> send)
+            Func<bool> canceled, Func<string, string> send, bool foregroundDialogue = false)
         {
             string providerKey = ActionPipelineService.NormalizeLookup(apiUrl) + "|" + ActionPipelineService.NormalizeLookup(model);
             string responseKey = DialogueService.PromptHash(providerKey + "|" + (correlationId ?? "") + "|" + requestJson);
-            bool dialogue = string.Equals(requestType?.Trim(), "dialogue", StringComparison.OrdinalIgnoreCase);
+            bool dialogue = foregroundDialogue || string.Equals(requestType?.Trim(), "dialogue", StringComparison.OrdinalIgnoreCase);
             // Isolate local dialogue entries from other callers without changing the provider's wire key.
             string cacheKey = dialogue ? "dialogue|" + responseKey : responseKey;
             ProviderState state;
@@ -173,7 +173,9 @@ namespace ReignServer
             Action<string> delta, Func<bool> canceled)
         {
             bool ploofy = url == PloofyChatUrl && UsesPloofy(settings);
+            var foreground = delta.Target as NanoDialogueStream;
             var request = CreateProviderRequest(url, key, settings, "text/event-stream, application/json");
+            foreground?.Start();
             Program.ProviderTestGuard.BeforeDispatch("streaming_text");
             using var attempt = ConversationResponseService.BeginDiagnosticAttempt(url, json, key);
             using var cancelTimer = new Timer(_ => { if (canceled?.Invoke() == true) request.Abort(); }, null, 200, 200);
@@ -188,15 +190,17 @@ namespace ReignServer
                     attempt.End("failed", redirectError, TestDict("httpStatus", (int)response.StatusCode, "error", redirectError));
                     throw new InvalidOperationException(redirectError);
                 }
-                using var reader = new StreamReader(response.GetResponseStream() ?? Stream.Null, Encoding.UTF8);
+                using var reader = new StreamReader(response.GetResponseStream() ?? Stream.Null,
+                    foreground == null ? Encoding.UTF8 : new UTF8Encoding(false, true), foreground == null);
                 if ((response.ContentType ?? "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0)
                 {
-                    string body = reader.ReadToEnd();
+                    string body = foreground == null ? reader.ReadToEnd() : foreground.ReadComplete(reader, canceled);
                     if (ploofy) ValidatePloofyReply(body);
                     attempt.End("received", "Complete JSON fallback for streaming request.", TestDict("httpStatus", (int)response.StatusCode, "responseBody", body));
                     return body;
                 }
-                string bodyJson = ReadProviderStream(reader, delta, canceled, ploofy);
+                string bodyJson = foreground == null ? ReadProviderStream(reader, delta, canceled, ploofy)
+                    : foreground.Read(reader, canceled);
                 if (ploofy) ValidatePloofyReply(bodyJson);
                 attempt.End("received", "Streamed assistant content captured before acceptance.", TestDict("httpStatus", (int)response.StatusCode, "responseBody", bodyJson));
                 return bodyJson;

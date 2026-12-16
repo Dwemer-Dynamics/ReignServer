@@ -37,7 +37,9 @@ namespace ReignServer
                 || sendOrigin.Mode == "party_chat" && mode == "party_chat");
             var raw = responder != null ? responder(request)
                 : observedSend ? LlmProviderService.ChatWithPartyAgencyServingAttempt(request, out transport)
-                : LlmProviderService.ChatWithLlm(request);
+                : Program.AllowNanoStream && sendOrigin == null && (mode == "dialogue" || mode == "party_chat")
+                    ? LlmProviderService.ChatWithForegroundStream(request)
+                    : LlmProviderService.ChatWithLlm(request);
             var prepared = PrepareSinglePassConversationResponse(raw, mode, out delimitedSpeechOnly, allowQuiet);
             servingAttempt = ReadBool(prepared, "ok", false) ? transport : null;
             return prepared;
@@ -114,12 +116,24 @@ namespace ReignServer
             response = ConversationResponseService.RejectProviderReservedSpeech(response, speechView);
             if (!ReadBool(response, "ok", false)) return EnsureConversationDelivery(response, allowQuiet);
             parsed = ConversationResponseService.CompleteConversationStructuredResponse(parsed, ActionPipelineService.NormalizeLookup(mode).Replace(' ', '_'), out var fields);
+            // RANGROO #210. Drop only the exact documented placeholder, never
+            // normalize a real command or reorder mixed lists.
+            const string legacyExample = "legacy compatibility only; prefer actionGate for normal gameplay";
+            int discarded = 0;
+            if (parsed.TryGetValue("suggestedActions", out var value) && value is System.Collections.IList actions)
+            {
+                var remaining = actions.Cast<object>().Where(a => a is not Dictionary<string, object> action
+                    || !action.TryGetValue("command", out var cmd) || cmd is not string text || text != legacyExample).ToList();
+                discarded = actions.Count - remaining.Count;
+                if (discarded > 0) parsed["suggestedActions"] = remaining;
+            }
             // Missing consent stays missing. The independent action protocol checks
             // participants, proposal identity, terms, resources and replay receipts.
             response["content"] = Json.Serialize(parsed);
             response["conversationEffectsUnavailable"] = speechOnly;
             var delivery = TestDict("policy", "single_pass", "additionalProviderCalls", 0,
                 "metadataDefaults", fields, "speechOnlyRecovery", speechOnly);
+            if (discarded > 0) delivery["discardedActionExamples"] = discarded;
             if (ollamaSpeech) delivery["outputContract"] = OllamaDelimitedSpeechContract;
             response["conversationDelivery"] = delivery;
             response = letter ? response : EnsureConversationDelivery(response, allowQuiet);

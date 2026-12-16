@@ -183,13 +183,19 @@ namespace ReignServer
 
         private static string[] RelationshipCampaignCandidates(string root)
         {
+            // Never block publishers on a directory scan. Recheck the reconciliation
+            // epoch after enumeration and merge hints with any intervening notices.
+            DateTime epoch;
+            lock (RelationshipReadyGate) epoch = RelationshipReadyReconciledUtc;
+            string[] scanned = (DateTime.UtcNow - epoch).TotalSeconds >= 30
+                ? Directory.GetDirectories(root).Where(CampaignFileService.CanScanCampaignDirectory).ToArray()
+                : null;
+            string[] pending;
             lock (RelationshipReadyGate)
             {
-                // Durable queues are authoritative. Reconciliation also recovers lost
-                // notifications and Save Sync replacements without persisting a second queue.
-                if ((DateTime.UtcNow - RelationshipReadyReconciledUtc).TotalSeconds >= 30)
+                if (scanned != null && epoch == RelationshipReadyReconciledUtc)
                 {
-                    foreach (string directory in Directory.GetDirectories(root).Where(CampaignFileService.CanScanCampaignDirectory))
+                    foreach (string directory in scanned)
                     {
                         string campaign = Path.GetFileName(directory);
                         RelationshipReadyCampaigns[campaign] = Math.Max(1,
@@ -197,10 +203,10 @@ namespace ReignServer
                     }
                     RelationshipReadyReconciledUtc = DateTime.UtcNow;
                 }
-                return RelationshipReadyCampaigns.Where(x => x.Value > 0)
-                    .Select(x => Path.Combine(root, x.Key)).Where(Directory.Exists)
-                    .Where(CampaignFileService.CanScanCampaignDirectory).ToArray();
+                pending = RelationshipReadyCampaigns.Where(x => x.Value > 0).Select(x => x.Key).ToArray();
             }
+            return pending.Select(id => Path.Combine(root, id)).Where(Directory.Exists)
+                .Where(CampaignFileService.CanScanCampaignDirectory).ToArray();
         }
 
         private static int CachedQueuedRelationshipDays()

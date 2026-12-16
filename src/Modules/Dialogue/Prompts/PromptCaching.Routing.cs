@@ -427,7 +427,9 @@ namespace ReignServer
             bool totalReported = usage.ContainsKey("total_tokens");
             bool cacheReadReported = usage.ContainsKey("cache_read_input_tokens") || pricing.ContainsKey("cacheReadInputTokens");
             bool cacheWriteReported = usage.ContainsKey("cache_creation_input_tokens") || pricing.ContainsKey("cacheCreationInputTokens");
-            bool cachedReported = details.ContainsKey("cached_tokens") || cacheReadReported;
+            bool cachedReported = (details.ContainsKey("cached_tokens") || cacheReadReported)
+                && !string.Equals(ReadString(pricing, "usageSource", ""), "estimate", StringComparison.OrdinalIgnoreCase)
+                && (!pricing.ContainsKey("cacheUsageReported") || ReadBool(pricing, "cacheUsageReported", false));
             long promptTokens = ReadLong(usage, "prompt_tokens", ReadLong(usage, "input_tokens", 0));
             long completionTokens = ReadLong(usage, "completion_tokens", ReadLong(usage, "output_tokens", 0));
             long totalTokens = ReadLong(usage, "total_tokens", promptTokens + completionTokens);
@@ -459,12 +461,15 @@ namespace ReignServer
 
         private static void UpdatePromptCacheAggregate(string requestType, string model, Dictionary<string, object> diagnostics, string error)
         {
-            string key = (requestType ?? "") + "|" + (model ?? "");
+            string provider = ReadString(diagnostics, "cacheProvider", ReadBool(diagnostics, "nanoGpt", false)
+                ? LlmProviderService.NanoGptProvider : ReadBool(diagnostics, "openRouter", false)
+                    ? LlmProviderService.OpenRouterProvider : LlmProviderService.OpenAiCompatibleProvider);
+            string key = provider + "|" + (requestType ?? "") + "|" + (model ?? "");
             lock (PromptCacheStateLock)
             {
                 if (!PromptCacheAggregates.TryGetValue(key, out PromptCacheAggregate aggregate))
                 {
-                    aggregate = new PromptCacheAggregate { RequestType = requestType ?? "", Model = model ?? "" };
+                    aggregate = new PromptCacheAggregate { Provider = provider, RequestType = requestType ?? "", Model = model ?? "" };
                     PromptCacheAggregates[key] = aggregate;
                 }
                 aggregate.Calls++;
@@ -472,12 +477,27 @@ namespace ReignServer
                 if (ReadBool(diagnostics, "cacheCapableRouteRequested", false)) aggregate.RoutedCalls++;
                 if (ReadBool(diagnostics, "fallbackUsed", false)) aggregate.FallbackCalls++;
                 if (ReadBool(diagnostics, "usageReported", false)) aggregate.UsageReportedCalls++;
-                if (ReadBool(diagnostics, "cacheHit", false)) aggregate.HitCalls++;
-                aggregate.PromptTokens += ReadLong(diagnostics, "promptTokens", 0);
-                aggregate.CompletionTokens += ReadLong(diagnostics, "completionTokens", 0);
-                aggregate.CachedTokens += ReadLong(diagnostics, "cachedTokens", 0);
-                aggregate.CacheReadTokens += ReadLong(diagnostics, "cacheReadTokens", 0);
-                aggregate.CacheWriteTokens += ReadLong(diagnostics, "cacheWriteTokens", 0);
+                // A local idempotency hit is not another provider cache observation.
+                if (!ReadBool(diagnostics, "idempotencyCacheHit", false))
+                {
+                    long input = ReadLong(diagnostics, "promptTokens", 0);
+                    long reused = ReadLong(diagnostics, "cachedTokens", 0);
+                    aggregate.PromptTokens += input;
+                    aggregate.CompletionTokens += ReadLong(diagnostics, "completionTokens", 0);
+                    if (diagnostics.GetValueOrDefault("cacheHit") is bool hit)
+                    {
+                        aggregate.CacheSamples++;
+                        if (hit) aggregate.HitCalls++;
+                        aggregate.CachedTokens += reused;
+                        aggregate.CacheReadTokens += ReadLong(diagnostics, "cacheReadTokens", 0);
+                        if (input > 0 && reused >= 0 && reused <= input)
+                        {
+                            aggregate.MeasuredPromptTokens += input;
+                            aggregate.MeasuredCachedTokens += reused;
+                        }
+                    }
+                    aggregate.CacheWriteTokens += ReadLong(diagnostics, "cacheWriteTokens", 0);
+                }
                 aggregate.DurationMs += ReadLong(diagnostics, "durationMs", 0);
                 aggregate.LastPrefix = ReadDictionary(diagnostics, "prefix") ?? new Dictionary<string, object>();
                 if (string.IsNullOrWhiteSpace(error)) aggregate.LastSuccessUtc = DateTime.UtcNow.ToString("o");
@@ -516,13 +536,15 @@ namespace ReignServer
             List<Dictionary<string, object>> cooldowns;
             long calls;
             long usageReportedCalls;
-            long hitCalls;
+            long hitCalls, samples, measuredPrompt, measuredCached;
             long promptTokens;
             long cachedTokens;
             lock (PromptCacheStateLock)
             {
                 stats = PromptCacheAggregates.Values.OrderBy(x => x.RequestType).ThenBy(x => x.Model).Select(x => new Dictionary<string, object>
                 {
+                    ["provider"] = x.Provider,
+                    ["cacheUsageReportedCalls"] = x.CacheSamples,
                     ["requestType"] = x.RequestType,
                     ["model"] = x.Model,
                     ["calls"] = x.Calls,
@@ -531,13 +553,13 @@ namespace ReignServer
                     ["fallbackCalls"] = x.FallbackCalls,
                     ["usageReportedCalls"] = x.UsageReportedCalls,
                     ["cacheHitCalls"] = x.HitCalls,
-                    ["hitRate"] = x.UsageReportedCalls > 0 ? Math.Round((double)x.HitCalls / x.UsageReportedCalls, 4) : 0d,
+                    ["hitRate"] = x.CacheSamples > 0 ? (object)Math.Round((double)x.HitCalls / x.CacheSamples, 4) : null,
                     ["promptTokens"] = x.PromptTokens,
                     ["completionTokens"] = x.CompletionTokens,
-                    ["cachedTokens"] = x.CachedTokens,
+                    ["cachedTokens"] = x.CacheSamples > 0 ? (object)x.CachedTokens : null,
                     ["cacheReadTokens"] = x.CacheReadTokens,
                     ["cacheWriteTokens"] = x.CacheWriteTokens,
-                    ["cachedTokenRatio"] = x.PromptTokens > 0 ? Math.Round((double)x.CachedTokens / x.PromptTokens, 4) : 0d,
+                    ["cachedTokenRatio"] = x.MeasuredPromptTokens > 0 ? (object)Math.Round((double)x.MeasuredCachedTokens / x.MeasuredPromptTokens, 4) : null,
                     ["averageDurationMs"] = x.Calls > 0 ? Math.Round((double)x.DurationMs / x.Calls, 1) : 0d,
                     ["lastSuccessUtc"] = x.LastSuccessUtc,
                     ["lastError"] = x.LastError,
@@ -546,6 +568,9 @@ namespace ReignServer
                 cooldowns = PromptCacheCooldowns.Where(x => x.Value > DateTime.UtcNow).Select(x => new Dictionary<string, object> { ["route"] = PromptHash(x.Key).Substring(0, 16), ["untilUtc"] = x.Value.ToString("o") }).ToList();
                 calls = PromptCacheAggregates.Values.Sum(x => x.Calls);
                 usageReportedCalls = PromptCacheAggregates.Values.Sum(x => x.UsageReportedCalls);
+                samples = PromptCacheAggregates.Values.Sum(x => x.CacheSamples);
+                measuredPrompt = PromptCacheAggregates.Values.Sum(x => x.MeasuredPromptTokens);
+                measuredCached = PromptCacheAggregates.Values.Sum(x => x.MeasuredCachedTokens);
                 hitCalls = PromptCacheAggregates.Values.Sum(x => x.HitCalls);
                 promptTokens = PromptCacheAggregates.Values.Sum(x => x.PromptTokens);
                 cachedTokens = PromptCacheAggregates.Values.Sum(x => x.CachedTokens);
@@ -563,11 +588,12 @@ namespace ReignServer
                     ["calls"] = calls,
                     ["usageReportedCalls"] = usageReportedCalls,
                     ["cacheHitCalls"] = hitCalls,
-                    ["hitRate"] = usageReportedCalls > 0 ? Math.Round((double)hitCalls / usageReportedCalls, 4) : 0d,
+                    ["cacheUsageReportedCalls"] = samples,
+                    ["hitRate"] = samples > 0 ? (object)Math.Round((double)hitCalls / samples, 4) : null,
                     ["promptTokens"] = usageReportedCalls > 0 ? (object)promptTokens : null,
-                    ["cachedTokens"] = usageReportedCalls > 0 ? (object)cachedTokens : null,
-                    ["tokenSavings"] = usageReportedCalls > 0 ? (object)cachedTokens : null,
-                    ["cachedTokenRatio"] = usageReportedCalls > 0 && promptTokens > 0 ? (object)Math.Round((double)cachedTokens / promptTokens, 4) : null,
+                    ["cachedTokens"] = samples > 0 ? (object)cachedTokens : null,
+                    ["tokenSavings"] = samples > 0 ? (object)cachedTokens : null,
+                    ["cachedTokenRatio"] = measuredPrompt > 0 ? (object)Math.Round((double)measuredCached / measuredPrompt, 4) : null,
                     ["lastCacheError"] = stats.Select(x => ReadString(x, "lastError", "")).LastOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? ""
                 },
                 ["cooldowns"] = cooldowns,

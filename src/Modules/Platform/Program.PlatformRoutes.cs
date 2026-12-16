@@ -8,6 +8,39 @@ namespace ReignServer
 {
     internal static partial class Program
     {
+        // This opaque process-wide hint carries no campaign identity or action
+        // data. The normal fenced reads and acknowledgements remain authoritative.
+        private static readonly object WorkSignalLock = new object();
+        private static string WorkSignal = Guid.NewGuid().ToString("N");
+        private static int WorkWaiters;
+
+        internal static void NotifyActionWork()
+        {
+            lock (WorkSignalLock)
+            {
+                WorkSignal = Guid.NewGuid().ToString("N");
+                System.Threading.Monitor.PulseAll(WorkSignalLock);
+            }
+        }
+
+        private static object ActionWorkHint(string after)
+        {
+            // Never take the campaign gate or retain an interactive slot. Limit the
+            // number of waiting handlers even if an old client never disconnects.
+            lock (WorkSignalLock)
+            {
+                if (after == WorkSignal && WorkWaiters < 2)
+                {
+                    WorkWaiters++;
+                    try { System.Threading.Monitor.Wait(WorkSignalLock, 7000); }
+                    finally { WorkWaiters--; }
+                }
+                return new Dictionary<string, object> {
+                    ["ok"] = true, ["actionSignalV1"] = WorkSignal
+                };
+            }
+        }
+
         // HTTP routes owned by the Platform module, in their former router order (see RouteTable.cs).
         private static void RegisterPlatformRoutes(ReignRouteTable routes)
         {
@@ -42,10 +75,16 @@ namespace ReignServer
             }).WithoutCampaignGate();
             routes.Get("/health", request =>
             {
+                if (request.Query != null && request.Query.TryGetValue("actionSignalV1", out string after)
+                    && (after == "start" || Guid.TryParseExact(after, "N", out _)))
+                    return ActionWorkHint(after);
                 return new Dictionary<string, object>
                 {
                     ["ok"] = true,
                     ["service"] = "BannerlordReignServer",
+                    ["activeInteractiveRequests"] = System.Threading.Volatile.Read(ref InteractiveRequestCount),
+                    ["campaignMigrationPreview"] = true,
+                    ["serverBuild"] = typeof(Program).Assembly.GetName().Version?.ToString() ?? "development",
                     ["databaseName"] = ReignPostgreSqlOptions.FromEnvironment().Database,
                     ["databaseSchemaVersion"] = ReignPostgreSqlStorage.DatabaseSchemaVersion,
                     ["requiredDatabaseSchemaVersion"] = ReignPostgreSqlStorage.RequiredDatabaseSchemaVersion,

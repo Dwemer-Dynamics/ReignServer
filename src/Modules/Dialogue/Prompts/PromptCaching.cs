@@ -101,6 +101,10 @@ namespace ReignServer
             public long RoutedCalls;
             public long FallbackCalls;
             public long UsageReportedCalls;
+            public string Provider;
+            public long CacheSamples;
+            public long MeasuredPromptTokens;
+            public long MeasuredCachedTokens;
             public long HitCalls;
             public long PromptTokens;
             public long CompletionTokens;

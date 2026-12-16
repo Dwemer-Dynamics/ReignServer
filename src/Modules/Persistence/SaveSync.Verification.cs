@@ -544,6 +544,42 @@ namespace ReignServer
                 "An older native load revokes prior lineage admission without authorizing its own session.");
         }
 
+        private static void VerifySnapshotCopyIsolation(Action<string, bool, string> add, string token)
+        {
+            if (!ReignPostgreSqlStorage.Options.IsValidation) throw new InvalidOperationException("Validation only.");
+            var root = Path.Combine(SaveSyncRoot(), "t", "copy_fixture_" + token);
+            var source = Path.Combine(root, "live");
+            var destination = Path.Combine(root, "snapshot");
+            try
+            {
+                for (int i = 0; i < 512; i++)
+                {
+                    string dir = Path.Combine(source, "characters", "hero_" + (i % 16));
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Combine(dir, "state " + i + " é.json"), i.ToString(CultureInfo.InvariantCulture));
+                }
+                File.WriteAllText(Path.Combine(source, "world_memory.sqlite-wal"), "ignore");
+                var baseline = Directory.GetFiles(source, "*", SearchOption.AllDirectories)
+                    .Where(f => !Path.GetFileName(f).StartsWith("world_memory.sqlite", StringComparison.OrdinalIgnoreCase)
+                        && ShouldIncludeSaveSyncSnapshotFile(source, f))
+                    .ToDictionary(f => RelativeBackupPath(source, f), f => File.ReadAllBytes(f));
+                var copy = CopySaveSyncCampaign(source, destination);
+                add("save_sync_independent_copy_inventory", baseline.Count > 0 && copy.Files == baseline.Count
+                    && copy.Bytes == baseline.Values.Sum(x => (long)x.Length)
+                    && copy.Directories < copy.Files
+                    && baseline.All(kv => File.ReadAllBytes(Path.Combine(destination, kv.Key)).SequenceEqual(kv.Value)),
+                    "The PostgreSQL snapshot copy matches the legacy inclusion rules and original bytes.");
+                var first = baseline.First();
+                File.WriteAllText(Path.Combine(source, first.Key), "changed");
+                add("save_sync_independent_copy_write", File.ReadAllBytes(Path.Combine(destination, first.Key))
+                    .SequenceEqual(first.Value), "Later active writes cannot mutate the snapshot.");
+                bool duplicate = false;
+                try { CopySaveSyncCampaign(source, destination); } catch (IOException) { duplicate = true; }
+                add("save_sync_independent_copy_collision", duplicate, "A collision cannot overwrite a staged file.");
+            }
+            finally { TryDeleteDirectory(root); }
+        }
+
         internal static List<Dictionary<string, object>> RunSaveSyncSelfTests()
         {
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
@@ -558,6 +594,7 @@ namespace ReignServer
             VerifyRegisteredPartyAgencyAcceptedReceiptProjection(add, token);
             VerifyActiveStatePublicationRetry(add);
             VerifyEditorNativeOwnerLineage(add);
+            VerifySnapshotCopyIsolation(add, token);
             VerifyLegacyEditorNativeOwnerRevocation(add, token);
             VerifyWitnessPolicySaveBoundary(add, token);
             VerifyManualEditorNativeDeliveryWithRegisteredSave(add, token);

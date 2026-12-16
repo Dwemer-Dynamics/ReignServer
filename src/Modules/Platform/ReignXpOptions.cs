@@ -55,6 +55,7 @@ namespace ReignServer
                 ["npcLives"] = NpcLivesOptionsForClient(settings),
                 ["rulers"] = RulerOptionsForClient(settings),
                 ["warEconomy"] = WarEconomyOptionsForClient(settings),
+                ["speech"] = SpeechOptionsForClient(settings),
                 ["announcements"] = AnnouncementOptionsForClient(settings)
             };
             foreach (string key in ReignXpCategoryOptionKeys)
@@ -85,6 +86,7 @@ namespace ReignServer
         :is(#options,#npclivesdiagnostics) .xpError{color:#C35B32} :is(#options,#npclivesdiagnostics) #reignXpStatus{min-height:1.5em;margin-top:12px}
       </style>
       <h2>Options</h2>
+" + SpeechOptionsHtml() + @"
       <div class='xpOptions'>
         <h3>Experience gains</h3>
         <label class='xpRow'><input id='reignXpEnabled' type='checkbox' checked onchange='renderReignXpOptions()'> Reign XP Gain</label>
@@ -133,6 +135,7 @@ namespace ReignServer
         : 'Reign participation rewards are off. Your multipliers are retained.';
     }
     function loadReignXpOptions(settings){
+      loadSpeechOptions(settings);
       loadCorrespondenceOptions(settings);
       loadBanterOptions(settings);
       loadPlayerApproachOptions(settings);
@@ -162,6 +165,6 @@ namespace ReignServer
       }catch(error){status.className='xpError';status.textContent=error.message;}
       finally{button.disabled=false;}
     }
-    renderReignXpOptions();" + CorrespondenceOptionsScript() + BanterOptionsScript() + PlayerApproachOptionsScript() + NpcLivesOptionsScript() + WarEconomyOptionsScript() + RulerOptionsScript() + AnnouncementOptionsScript() + PersonalGossipOptionsScript();
+    renderReignXpOptions();" + SpeechOptionsScript() + CorrespondenceOptionsScript() + BanterOptionsScript() + PlayerApproachOptionsScript() + NpcLivesOptionsScript() + WarEconomyOptionsScript() + RulerOptionsScript() + AnnouncementOptionsScript() + PersonalGossipOptionsScript();
     }
 }

@@ -53,7 +53,7 @@ namespace ReignServer
         private static readonly HashSet<string> IngressSingletonHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Host", "Content-Length", "Transfer-Encoding", "Content-Type", "Origin", "Sec-Fetch-Site",
-            "X-Reign-Peer", "X-Reign-Host", "X-Reign-Keys", Reign.Core.Contracts.Platform.ReignProtocolHandler.HeaderName
+            "X-Reign-Peer", "X-Reign-Host", "X-Reign-Keys", "X-Reign-Nano-Stream", Reign.Core.Contracts.Platform.ReignProtocolHandler.HeaderName
         };
 
         // Liveness and the static Control Center shell stay public: only the exact raw method token "GET" with one of these
@@ -280,6 +280,7 @@ namespace ReignServer
             var request = new HttpRequest
             {
                 Method = requestLine[0].ToUpperInvariant(),
+                AllowNanoStream = headers.TryGetValue("X-Reign-Nano-Stream", out string offer) && offer == "1",
                 ReignProtocol = headers.TryGetValue(Reign.Core.Contracts.Platform.ReignProtocolHandler.HeaderName, out string reignProtocol) ? reignProtocol : "",
                 Path = requestPath,
                 Query = ParseQuery(rawTarget),
