@@ -399,8 +399,23 @@ namespace ReignServer
                 identityView, profile, state, relationships, summary, conversationSceneState, memories, contextBundles, priorLines, promptPlayerText);
             DialogueService.AttachStructuredActionResponseContract(dialogueLlmRequest, payload);
             CharactersService.ConfigureNpcApproachGeneration(dialogueLlmRequest, payload);
-            Dictionary<string, object> llm = DialogueService.GenerateSinglePassConversation(dialogueLlmRequest, payload, "dialogue", sendOrigin,
-                out bool delimitedSpeechOnly, out var servingAttempt);
+            // Scope the publisher to the foreground writer call. Nested helpers,
+            // fallback JSON, accepted-turn storage and TTS cannot publish previews.
+            Dictionary<string, object> llm;
+            bool delimitedSpeechOnly;
+            LlmProviderService.ServingProviderAttempt servingAttempt;
+            try
+            {
+                if (Program.HasDialoguePreview && sendOrigin == null && !npcOpening && !isTestDirective
+                    && CanPreviewIndividualDialogue(payload, playerText))
+                    Program.DialoguePreviewFilter = text => IsStablePublicDialoguePreview(text, payload, hero, playerName, identityView);
+                llm = DialogueService.GenerateSinglePassConversation(dialogueLlmRequest, payload, "dialogue", sendOrigin,
+                    out delimitedSpeechOnly, out servingAttempt);
+            }
+            finally
+            {
+                Program.DialoguePreviewFilter = null;
+            }
             if (ReadBool(ReadDictionary(llm, "conversationAgency"), "replayed", false)) return DialogueService.ConversationAgencyReplayResponse(llm, heroId);
             DialogueService.PreserveConversationVerification(payload, llm);
             LlmProviderService.RecordCodexFinalRepairEvidence(llm);
@@ -1021,6 +1036,56 @@ namespace ReignServer
             }
             LlmProviderService.RecordCodexFinalizedContract(parsed, response);
             return response;
+        }
+
+        internal static bool CanPreviewIndividualDialogue(Dictionary<string, object> payload, string playerText)
+        {
+            var actionContext = ReadDictionary(payload, "structuredActionContext");
+            return IndividualViewInsertionRequested(payload)
+                && ReadString(payload, "conversationMode", "") == "in_person"
+                && ReadString(payload, "channel", "") == "in_person"
+                && ReadString(payload, "mode", "") is ("" or "in_person" or "dialogue")
+                && ReadFirstString(payload, "privateAudienceHeroStringId", "audienceHeroStringId", "approachRequestId",
+                    "dialogueAuditRunId", "retryOfCorrelationId", "playerPromptLabel").Length == 0
+                && !ReadBool(ReadDictionary(payload, "narrativeInputIntegrity"), "audienceScopedSpeech", false)
+                && !ReadBool(payload, "privatePlayerInputForSpeaker", false)
+                && !ReadBool(payload, "mcmTestMode", false)
+                && !ReadBool(payload, "guardedPromptOverride", false)
+                && !ReadBool(payload, "officialMemoryFirewall", false)
+                && !ReadBool(ReadDictionary(payload, "governmentPrivateContext"), "enabled", false)
+                && !payload.ContainsKey("publicPlayerText")
+                && !payload.ContainsKey("npcLeaveResponseGuard")
+                && !payload.ContainsKey("rescueContext")
+                && !payload.ContainsKey("chancellorOfficeContext")
+                && !payload.ContainsKey("nobleVisitorContext")
+                && (actionContext == null || !new[]
+                {
+                    "proposal", "priorNpcOffer", "nativeReceipt", "playerDeclaration", "currentRequestCue", "namedTargets"
+                }.Any(actionContext.ContainsKey))
+                && Reign.Core.Contracts.Actions.ActionProposalCues.CurrentRequest(playerText).Length == 0
+                && !IsPureConversationRecallRequest(playerText);
+        }
+
+        internal static bool IsStablePublicDialoguePreview(string text, Dictionary<string, object> payload,
+            Dictionary<string, object> hero, string playerName, Dictionary<string, object> identityView)
+        {
+            // Defer uncertain formatting and any prose that an existing safety
+            // or identity pass would remove or change. The final reply owns those decisions.
+            if (text.IndexOfAny(new[] { '[', ']', '{', '}', '<', '>', '\x60', '\\' }) >= 0
+                || text.Any(char.IsControl)
+                || text.Contains("decisionBrief", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("reasoning_content", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("structuredActionDecision", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(text, ConversationResponseService.SanitizeVisibleReply(text), StringComparison.Ordinal)
+                || !string.Equals(text, SanitizeReasoningContent(text), StringComparison.Ordinal)
+                || !ReadBool(ConversationResponseService.RejectProviderReservedSpeech(
+                    TestDict("ok", true), TestDict("reply", text)), "ok", false)
+                || WorldSimulationService.HasUnconfirmedMarriageClaim(text, payload, hero)) return false;
+
+            string speech = CharactersService.RemoveSpokenNumericSkillLevels(text, out _);
+            speech = CharactersService.SanitizePromptForIdentity(speech, "", playerName, identityView);
+            speech = NormalizeUnknownIdentityVisibleAddress(speech, identityView);
+            return string.Equals(text, speech, StringComparison.Ordinal);
         }
 
         private static Dictionary<string, object> DialogueTiming(long totalMs, long upsertMs, long constructionMs, long contextLoadMs, long promptBuildMs, long llmMs, long llmProviderMs, long parseMs, long storageMs)

@@ -8,6 +8,25 @@ namespace ReignServer
 {
     internal static partial class LlmProviderService
     {
+        private sealed class PreviewGateReader : StringReader
+        {
+            private readonly int boundary;
+            private readonly Action beforeTail;
+            private int offset;
+
+            internal PreviewGateReader(string first, string rest, Action beforeTail) : base(first + rest)
+            {
+                boundary = first.Length;
+                this.beforeTail = beforeTail;
+            }
+
+            public override int Read()
+            {
+                if (offset++ == boundary) beforeTail();
+                return base.Read();
+            }
+        }
+
         private static List<Dictionary<string, object>> RunPloofyProviderContractTests()
         {
             var results = new List<Dictionary<string, object>>();
@@ -102,6 +121,172 @@ namespace ReignServer
                     TestDict("delta", TestDict("content", part, "reasoning_content", "hidden")) }))).Append("\n\n");
             var split = TryParseJsonObject(Speak(data.ToString() + stop + end));
             Check("foreground_escaped", ExtractAssistantContent(split) == structured && !Json.Serialize(split).Contains("hidden"));
+            string SpeechEvent(string part) => "data: " + Json.Serialize(TestDict("choices", new[] {
+                TestDict("delta", TestDict("content", part, "reasoning_content", "hidden")) })) + "\n\n";
+            var previews = new List<string>();
+            string early = SpeechEvent("{\"reply\":\"Welcome. ");
+            string tail = SpeechEvent("Stay a while, caf\\u00e9!\",\"decisionBrief\":{\"private\":\"hidden\"}}") + stop + end;
+            bool sawBeforeTail = false;
+            using (var reader = new PreviewGateReader(early, tail,
+                () => sawBeforeTail = previews.SequenceEqual(new[] { "Welcome." })))
+            {
+                string result = new NanoDialogueStream(previews.Add).Read(reader, null);
+                Check("preview_before_final", sawBeforeTail
+                    && previews.SequenceEqual(new[] { "Welcome.", "Welcome. Stay a while, café!" })
+                    && ExtractAssistantContent(TryParseStrictJsonObject(result)).Contains("decisionBrief")
+                    && previews.All(text => !text.Contains("hidden")));
+            }
+
+            var ordered = new List<Dictionary<string, object>> { TestDict("role", "system", "content",
+                "Return complete JSON: decisionBrief, reply, required structuredActionDecision and drinkActions, then metadata.") };
+            var writerBody = BuildChatRequestBody(TestDict(), TestDict(), ordered, "fixture");
+            var wireMessages = ReadDictionaryList(writerBody, "messages");
+            Check("preview_speech_first_prompt", UseSpeechFirstWriterOrder(wireMessages)
+                && ReadString(ReadDictionaryList(TryParseStrictJsonObject(Json.Serialize(writerBody)), "messages")[0],
+                    "content", "").StartsWith("Return complete JSON: reply first", StringComparison.Ordinal)
+                && !UseSpeechFirstWriterOrder(wireMessages));
+
+            previews.Clear();
+            var duplicate = new NanoDialogueStream(previews.Add);
+            duplicate.Observe("{\"reply\":\"Welcome.\",\"reply\":\"Hidden.\"}");
+            Check("preview_duplicate_cannot_publish", previews.Count == 0
+                && TryParseStrictJsonObject("{\"reply\":\"Welcome.\",\"reply\":\"Hidden.\"}") == null);
+
+            previews.Clear();
+            var characterSplit = new NanoDialogueStream(previews.Add);
+            foreach (char value in "{\"reply\":\"She said \\\"hello\\\". Next is \\ud83d\\ude00!\"}")
+                characterSplit.Observe(value.ToString());
+            Check("preview_escapes_and_unicode", previews.SequenceEqual(new[] { "She said \"hello\".", "She said \"hello\". Next is 😀!" }));
+
+            foreach (string bad in new[] { "{\"response\":\"Hidden.\"}", "{\"wrapper\":{\"reply\":\"Hidden.\"}}",
+                "{\"decisionBrief\":\"Hidden.\",\"reply\":\"Hidden.\"}", "{\"reply\":\"bad\\x. \"}",
+                "{\"reply\":\"bad\\ud800. \"}", "{\"reply\":\"unfinished", "{\"reply\":{}", "junk{\"reply\":\"Hidden.\"}" })
+            {
+                previews.Clear();
+                new NanoDialogueStream(previews.Add).Observe(bad);
+                Check("preview_closed_" + DialogueService.PromptHash(bad).Substring(0, 8), previews.Count == 0);
+            }
+
+            previews.Clear();
+            new NanoDialogueStream(previews.Add).ReadComplete(new StringReader(
+                Json.Serialize(TestDict("choices", new[] { TestDict("finish_reason", "stop",
+                    "message", TestDict("content", "{\"reply\":\"Buffered.\"}")) }))), null);
+            Check("preview_plain_json_fallback", previews.Count == 0);
+
+            using (var reader = new PreviewGateReader(early, tail, () => { }))
+            {
+                bool canceled = false;
+                previews.Clear();
+                try { new NanoDialogueStream(previews.Add).Read(reader, () => previews.Count > 0); }
+                catch (OperationCanceledException) { canceled = true; }
+                Check("preview_cancel_no_final", canceled && previews.SequenceEqual(new[] { "Welcome." }));
+            }
+
+            using (var wire = new MemoryStream())
+            {
+                var stream = new Program.DialoguePreviewStream(wire);
+                stream.WritePreview("Welcome.");
+                stream.WritePreview("Welcome.");
+                stream.WritePreview("Different.");
+                stream.WritePreview("Welcome. Take a seat.");
+                var final = TestDict("ok", true, "reply", "Welcome. Take a seat.", "conversationExchange",
+                    TestDict("exchangeId", "fixture"), "queuedDialogueActions", new[] { TestDict("id", "fixture_action") },
+                    "actionGate", TestDict("status", "accepted"), "decisionBrief", "hidden", "llm", TestDict("content", "raw"));
+                stream.WriteFinal(200, Program.ProjectDialogueStreamFinal(final));
+                stream.WriteFinal(200, TestDict("reply", "duplicate"));
+                stream.WritePreview("Welcome. Take a seat. late");
+                string body = Encoding.UTF8.GetString(wire.ToArray()).Split("\r\n\r\n")[1];
+                var events = body.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(TryParseStrictJsonObject).ToList();
+                Check("preview_http_frames", events.Count == 3 && ReadInt(events[0], "seq", 0) == 1
+                    && ReadInt(events[1], "seq", 0) == 2 && ReadString(events[2], "type", "") == "final");
+                var actual = events.Count == 3 ? ReadDictionary(events[2], "body") : null;
+                var expected = CloneDictionary(final);
+                expected.Remove("decisionBrief");
+                expected.Remove("llm");
+                Check("preview_final_preserves_gameplay_payload", actual != null && CanonicalJson(actual) == CanonicalJson(expected)
+                    && !body.Contains("hidden") && !body.Contains("duplicate") && !body.Contains("late"));
+            }
+
+            var ordinary = TestDict("viewInsertionReceipt", "reign-individual-view-insertion-v1", "conversationMode",
+                "in_person", "channel", "in_person");
+            ordinary["sceneParticipants"] = new[] { TestDict("heroStringId", "fixture_npc") };
+            ordinary["heroStringId"] = "fixture_npc";
+            ordinary["playerHeroStringId"] = "fixture_player";
+            ordinary["mcmTestMode"] = false;
+            ordinary["playerPromptLabel"] = "";
+            ordinary["structuredActionContext"] = TestDict("playerId", "fixture_player", "npcId", "fixture_npc",
+                "channel", 0, "conversationId", "fixture_context", "adultParticipant", true,
+                "npcOfferGuide", TestDict("available", true));
+            const string ordinaryText = "Welcome to town.";
+            Check("preview_scope_ordinary", DialogueService.CanPreviewIndividualDialogue(ordinary, ordinaryText));
+            const string freeTextRequest = "Please bring me to town.";
+            Check("preview_scope_unmarked_action_request", !DialogueService.CanPreviewIndividualDialogue(ordinary, freeTextRequest));
+            foreach (var actionSignal in TestDict("currentRequestCue", true,
+                "namedTargets", new[] { TestDict("id", "fixture_town", "kind", "settlement", "name", "Town") },
+                "priorNpcOffer", TestDict("revision", 1, "playerPerspective", "We agree on a price.")))
+            {
+                var actionTurn = CloneDictionary(ordinary);
+                var actionContext = CloneDictionary(ReadDictionary(ordinary, "structuredActionContext"));
+                actionContext[actionSignal.Key] = actionSignal.Value;
+                actionTurn["structuredActionContext"] = actionContext;
+                Check("preview_scope_action_" + actionSignal.Key,
+                    !DialogueService.CanPreviewIndividualDialogue(actionTurn, ordinaryText));
+            }
+            var fixtureNpc = TestDict("heroStringId", "fixture_npc");
+            var fixtureIdentity = TestDict("knowsIdentity", true, "canonicalNameAllowed", true, "usableName", "Player");
+            foreach (var scenario in new[] {
+                (Name: "success", Tail: "Please sit!\",\"decisionBrief\":{\"memo\":\"DO_NOT_SHOW\"}}", Stop: stop, Accepted: true),
+                (Name: "duplicate", Tail: "Do not show this either!\",\"reply\":\"DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
+                (Name: "malformed", Tail: "Whoops\\x, DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
+                (Name: "quiet", Tail: "\",\"participation\":\"quiet\",\"decisionBrief\":{\"memo\":\"DO_NOT_SHOW\"}}", Stop: stop, Accepted: true),
+                (Name: "guarded_text", Tail: "[Bannerlord Reign action queued: DO_NOT_SHOW]\"}", Stop: stop, Accepted: false),
+                (Name: "refused", Tail: "", Stop: stop.Replace("\"delta\":{}", "\"delta\":{\"refusal\":\"DO_NOT_SHOW\"}"), Accepted: false)
+            })
+            {
+                using var output = new MemoryStream();
+                var writer = new Program.DialoguePreviewStream(output);
+                bool visibleBeforeTail = false;
+                string OutputText() => Encoding.UTF8.GetString(output.ToArray());
+                var publish = writer.Bind(text => DialogueService.IsStablePublicDialoguePreview(
+                    text, ordinary, fixtureNpc, "Player", fixtureIdentity));
+                string providerTail = scenario.Tail.Length == 0 ? "" : SpeechEvent(scenario.Tail);
+                using var reader = new PreviewGateReader(early, providerTail + scenario.Stop + end,
+                    () => visibleBeforeTail = OutputText().Contains("\"text\":\"Welcome.\"") && !OutputText().Contains("\"type\":\"final\""));
+                Dictionary<string, object> transport;
+                try
+                {
+                    string bodyJson = new NanoDialogueStream(publish).Read(reader, null);
+                    transport = TestDict("ok", true, "content", ExtractAssistantContent(TryParseStrictJsonObject(bodyJson)));
+                }
+                catch (InvalidDataException)
+                {
+                    transport = TestDict("ok", false, "error", "fixture unavailable");
+                }
+                var accepted = DialogueService.GenerateSinglePassConversation(TestDict(), CloneDictionary(ordinary),
+                    "dialogue", responder: _ => transport);
+                bool ok = ReadBool(accepted, "ok", false);
+                // Count and inspect frames before completing the request. Final
+                // canonical speech is a separate authority and outside this test's preview assertions.
+                string current = OutputText();
+                int expectedPreviews = scenario.Name == "success" ? 2 : 1;
+                Check("preview_delayed_" + scenario.Name, visibleBeforeTail
+                    && current.Split("\"type\":\"preview\"", StringSplitOptions.None).Length == expectedPreviews + 1
+                    && !current.Contains("DO_NOT_SHOW", StringComparison.Ordinal)
+                    && ok == scenario.Accepted);
+                writer.WriteFinal(200, TestDict("ok", ok, "error", ok ? "" : "fixture unavailable"));
+                Check("preview_delayed_final_" + scenario.Name, OutputText().Contains("\"type\":\"final\"")
+                    && OutputText().Contains(ok ? "\"ok\":true" : "\"ok\":false"));
+            }
+            foreach (var item in TestDict("conversationMode", "party_chat", "channel", "ambassador_official",
+                "privateAudienceHeroStringId", "npc", "privatePlayerInputForSpeaker", true,
+                "publicPlayerText", "", "retryOfCorrelationId", "old", "structuredActionContext",
+                TestDict("proposal", TestDict()), "governmentPrivateContext", TestDict("enabled", true)))
+            {
+                var scoped = CloneDictionary(ordinary);
+                scoped[item.Key] = item.Value;
+                Check("preview_scope_" + item.Key, !DialogueService.CanPreviewIndividualDialogue(scoped, "Welcome to town."));
+            }
+
             foreach (var fixture in new Dictionary<string,string> {
                 ["truncated"] = frame + stop, ["no_stop"] = frame + end,
                 ["length"] = frame + stop.Replace("stop", "length") + end,

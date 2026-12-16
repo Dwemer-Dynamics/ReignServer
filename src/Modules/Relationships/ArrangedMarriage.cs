@@ -57,6 +57,8 @@ namespace ReignServer
             int year=ReadInt(payload,"nativeYear",-1), proposals=0,rolls=0,refused=0;
             bool playerLetters = ReadBool(payload, "playerMarriageLetters", false);
             long period=ArrangedMarriagePolicy.Period(day),ts=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var playerOfferContext = playerLetters ? CurrentPlayerOfferContext(payload, timeline, day, period) : null;
+            var blockedPlayerPairs = PlayerOfferExcludedPairs(playerOfferContext);
             ReputationService.HouseDecisionContext houseDecisions = null;
             foreach(var clan in clans.Where(x=>ReadString(x,"leaderId","")!="" && (!playerLetters || !ReadBool(x,"isPlayerClan",false))))
             {
@@ -83,7 +85,9 @@ namespace ReignServer
                 {
                     candidatePairs++;
                     string aid=ReadString(a,"heroStringId",""),bid=ReadString(b,"heroStringId","");
-                    if(!SnapshotMarriageEligible(a,b)||MarriagePairAlreadyActive(c,timeline,aid,bid))continue;
+                    if (!SnapshotMarriageEligible(a,b) || MarriagePairAlreadyActive(c,timeline,aid,bid)) continue;
+                    if (playerLetters && ReadString(b, "clanId", "") == ReadString(payload, "playerClanId", "")
+                        && blockedPlayerPairs.Contains(AmbientPairKey(aid, bid))) continue;
                     eligiblePairs++;
                     var other=clans.FirstOrDefault(x=>ReadString(x,"clanId","")==ReadString(b,"clanId","")); if(other==null)continue;
                     var otherLeader=nobles.FirstOrDefault(x=>ReadString(x,"heroStringId","")==ReadString(other,"leaderId",""))??new Dictionary<string,object>();
@@ -186,23 +190,30 @@ namespace ReignServer
                 ArrangedMarriageResentment(second, first, ReadDictionary(choice, "otherLeader"), scoreB), detail);
         }
 
+        private static Dictionary<string, object> CurrentPlayerOfferContext(Dictionary<string, object> payload,
+            string timeline, double snapshotDay, long period)
+        {
+            var context = ReadDictionary(payload, "playerOfferContext");
+            double liveDay = ReadDouble(context, "worldDay", -1d);
+            return context != null && ReadString(context, "timelineId", "") == timeline && double.IsFinite(liveDay)
+                && liveDay >= snapshotDay && ArrangedMarriagePolicy.Period(liveDay) == period ? context : null;
+        }
+
+        private static HashSet<string> PlayerOfferExcludedPairs(Dictionary<string, object> context) =>
+            ReadDictionaryList(context, "activePairs").Concat(ReadDictionaryList(context, "coolingPairs"))
+                .Select(pair => (Recipient: ReadString(pair, "recipientId", ""), Prospect: ReadString(pair, "prospectId", "")))
+                .Where(pair => pair.Recipient.Length != 0 && pair.Prospect.Length != 0)
+                .Select(pair => AmbientPairKey(pair.Recipient, pair.Prospect)).ToHashSet(StringComparer.Ordinal);
+
         private static Dictionary<string, object> TrySupplementalPlayerOffer(ReignDbConnection connection, string campaign,
             string timeline, double snapshotDay, long period, int year, Dictionary<string, object> payload,
             List<Dictionary<string, object>> nobles, List<Dictionary<string, object>> clans,
             List<Dictionary<string, object>> kingdoms, ref ReputationService.HouseDecisionContext houseDecisions)
         {
-            var context = ReadDictionary(payload, "playerOfferContext");
-            if (context == null) return TestDict("status", "missing_context");
-            double liveDay = ReadDouble(context, "worldDay", -1d);
-            if (ReadString(context, "timelineId", "") != timeline || !double.IsFinite(liveDay) || liveDay < snapshotDay
-                || ArrangedMarriagePolicy.Period(liveDay) != period)
-                return TestDict("status", "stale_snapshot");
-
-            // The client owns open offers. Cover the interval before it has received a queued action too.
-            if (ReadBool(context, "hasOutstandingOffer", true)
-                || RelationshipsStore.SelectUndeliveredPlayerMarriageOffers(connection).Any(row =>
-                    RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), timeline)))
-                return TestDict("status", "outstanding_offer");
+            if (ReadDictionary(payload, "playerOfferContext") == null) return TestDict("status", "missing_context");
+            var context = CurrentPlayerOfferContext(payload, timeline, snapshotDay, period);
+            if (context == null) return TestDict("status", "stale_snapshot");
+            double liveDay = ReadDouble(context, "worldDay", snapshotDay);
 
             string playerId = ReadString(payload, "playerId", "");
             string playerClanId = ReadString(payload, "playerClanId", "");
@@ -226,8 +237,7 @@ namespace ReignServer
             if (recipients.Count == 0) return TestDict("status", "no_candidates");
 
             var hostileClans = new HashSet<string>(ReadStringList(context, "hostileClanIds"), StringComparer.Ordinal);
-            var coolingPairs = ReadDictionaryList(context, "coolingPairs").Select(pair =>
-                (ReadString(pair, "recipientId", ""), ReadString(pair, "prospectId", ""))).ToHashSet();
+            var blockedPairs = PlayerOfferExcludedPairs(context);
             var activePairs = RelationshipsStore.SelectActivePlayerClanMarriagePairs(connection, TestDict("timeline", timeline, "clan", playerClanId))
                 .Select(pair => AmbientPairKey(ReadString(pair, "hero_a_id", ""), ReadString(pair, "hero_b_id", "")))
                 .ToHashSet(StringComparer.Ordinal);
@@ -258,7 +268,7 @@ namespace ReignServer
                 {
                     string prospectId = ReadString(prospect, "heroStringId", "");
                     string recipientId = ReadString(recipient, "heroStringId", "");
-                    if (coolingPairs.Contains((recipientId, prospectId)) || reservedHeroes.Contains(prospectId)
+                    if (blockedPairs.Contains(AmbientPairKey(recipientId, prospectId)) || reservedHeroes.Contains(prospectId)
                         || reservedHeroes.Contains(recipientId) || !SnapshotMarriageEligible(prospect, recipient)
                         || activePairs.Contains(AmbientPairKey(prospectId, recipientId))) continue;
                     var choice = EvaluateArrangedChoice(connection, campaign, timeline, snapshotDay, year, kingdoms, proposer,
@@ -860,7 +870,40 @@ namespace ReignServer
             check("player_offer_clan_member", ReadString(Result(Input("relative", "neutral_east", mainHeroCanMarry: false)), "recipientId", "") == "bonus_relative");
             check("player_offer_hostile", ReadString(Result(Input("hostile", "neutral_west", hostile: true)), "status", "") == "no_candidates");
             check("player_offer_pair_cooldown", ReadString(Result(Input("cooldown", "neutral_east", cooling: true)), "status", "") == "no_candidates");
-            check("player_offer_waits_for_existing", ReadString(Result(Input("outstanding", "neutral_east", outstanding: true)), "status", "") == "outstanding_offer");
+            var firstOffer = Input("concurrent", "neutral_east", outstanding: true);
+            string concurrentTimeline = ReadString(firstOffer, "timelineId", "");
+            check("player_offer_legacy_outstanding_flag_does_not_block", ReadString(Result(firstOffer), "status", "") == "queued");
+            string senderId = ReadString(ReadDictionaryList(firstOffer, "clans")[1], "leaderId", "");
+            int laterWeek = Enumerable.Range(week + 1, 1000).First(period =>
+                StableUnit(campaign + "|player-marriage-offer-v1|" + period.ToString(CultureInfo.InvariantCulture) + "|offer") < .02d
+                && StableUnit(campaign + "|" + concurrentTimeline + "|marriage|" + period + "|" + senderId) > .05d);
+            var laterOffer = Input("concurrent", "neutral_east", outstanding: true, weekOverride: laterWeek);
+            ReadDictionaryList(laterOffer, "clans")[1]["leaderId"] = senderId;
+            var laterNobles = ReadDictionaryList(laterOffer, "nobles");
+            laterNobles[1]["heroStringId"] = senderId;
+            laterNobles.Add(Hero("bonus_alternative", "bonus_foreign", true));
+            laterOffer["nobles"] = laterNobles;
+            var later = Result(laterOffer);
+            check("player_offer_pending_pair_allows_same_recipient_and_sender",
+                ReadString(later, "status", "") == "queued"
+                && ReadString(later, "recipientId", "") == "bonus_player"
+                && MarriagePairAlreadyActive(connection, concurrentTimeline, "bonus_player", "bonus_alternative")
+                && RelationshipsStore.SelectUndeliveredPlayerMarriageOffers(connection).Count(row =>
+                    RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), concurrentTimeline)) == 2);
+            var activeOnly = Input("active_exact_pair", "neutral_east");
+            ReadDictionary(activeOnly, "playerOfferContext")["activePairs"] = new[] {
+                TestDict("recipientId", "bonus_player", "prospectId", "bonus_prospect") };
+            check("player_offer_client_active_pair_is_excluded", ReadString(Result(activeOnly), "status", "") == "no_candidates");
+            check("player_offer_local_windows_are_independent",
+                ArrangedMarriagePolicy.PlayerOfferIsOutstanding("courier", 0d, 100d)
+                && ArrangedMarriagePolicy.PlayerOfferIsOutstanding("reply_courier", 2d, 100d)
+                && ArrangedMarriagePolicy.PlayerOfferIsOutstanding("open", 90d, 100d)
+                && !ArrangedMarriagePolicy.PlayerOfferIsOutstanding("open", 70d, 100d)
+                && !ArrangedMarriagePolicy.PlayerOfferIsOutstanding("unavailable", 90d, 100d)
+                && ArrangedMarriagePolicy.PlayerOfferIsCooling("refused", 72.1d, 0d, 100d)
+                && !ArrangedMarriagePolicy.PlayerOfferIsCooling("refused", 72d, 0d, 100d)
+                && ArrangedMarriagePolicy.PlayerOfferIsCooling("expired", 0d, 90d, 100d)
+                && !ArrangedMarriagePolicy.PlayerOfferIsCooling("unavailable", 90d, 90d, 100d));
             check("player_offer_skips_backlog", ReadString(Result(Input("stale", "neutral_east", stale: true)), "status", "") == "stale_snapshot");
             var missingContext = Input("missing_context", "neutral_east");
             missingContext.Remove("playerOfferContext");
@@ -874,6 +917,34 @@ namespace ReignServer
             var elite = Result(Input("elite_only", "neutral_west", senderRenown: 6150d, playerRenown: 0d, weekOverride: eliteWeek));
             check("player_offer_elite_penalty_survives_single_sender", ReadString(elite, "status", "") == "missed"
                 && Math.Abs(ReadDouble(elite, "chance", 0d) - .02d) < 1e-9d);
+            var concurrentActions = RelationshipsStore.SelectRelationshipDirectorActions21(connection)
+                .Where(row => ReadString(row, "action_type", "") == "player_marriage_offer"
+                    && RelationshipDirectorTimelineMatches(TryParseJsonObject(ReadString(row, "payload_json", "{}")), concurrentTimeline))
+                .OrderBy(row => ReadDouble(row, "world_day", 0d)).ToList();
+            if (concurrentActions.Count == 2)
+            {
+                var older = concurrentActions[0];
+                var newer = concurrentActions[1];
+                string olderId = ReadString(older, "director_action_id", "");
+                string newerId = ReadString(newer, "director_action_id", "");
+                Dictionary<string, object> Close(string timeline, string status, string reason) =>
+                    RelationshipDirectorReportActionApi(TestDict("campaignId", campaign, "timelineId", timeline,
+                        "directorActionId", olderId, "status", status, "stage", "wedding_reservation",
+                        "reasonCode", reason, "worldDay", laterWeek * 7d));
+                string Status(string id) => ReadString(RelationshipsStore.SelectRelationshipDirectorActions6(connection,
+                    TestDict("id", id)).Single(), "status", "");
+                Close("wrong_timeline", "obsolete", "already_married");
+                bool isolated = Status(olderId) == "pending" && Status(newerId) == "pending";
+                bool opened = ReadBool(Close(concurrentTimeline, "wedding_offer_pending", ""), "ok", false);
+                var obsolete = Close(concurrentTimeline, "obsolete", "already_married");
+                var replay = Close(concurrentTimeline, "obsolete", "already_married");
+                check("player_offer_stale_receipt_is_neutral_exact_and_idempotent", isolated && opened
+                    && ReadBool(obsolete, "ok", false) && ReadBool(replay, "idempotent", false)
+                    && Status(olderId) == "obsolete" && Status(newerId) == "pending"
+                    && !MarriagePairAlreadyActive(connection, concurrentTimeline, "bonus_player", "bonus_prospect")
+                    && MarriagePairAlreadyActive(connection, concurrentTimeline, "bonus_player", "bonus_alternative"));
+            }
+            else check("player_offer_stale_receipt_is_neutral_exact_and_idempotent", false);
             RunPlayerWeddingReceiptSelfTests(connection, campaign, check);
         }
 
