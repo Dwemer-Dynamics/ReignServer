@@ -238,6 +238,8 @@ namespace ReignServer
                 (Name: "success", Tail: "Please sit!\",\"decisionBrief\":{\"memo\":\"DO_NOT_SHOW\"}}", Stop: stop, Accepted: true),
                 (Name: "duplicate", Tail: "Do not show this either!\",\"reply\":\"DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
                 (Name: "malformed", Tail: "Whoops\\x, DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
+                (Name: "invalid_unicode_key", Tail: "\",\"\\ud800\":\"DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
+                (Name: "invalid_unicode_value", Tail: "\\ud800 DO_NOT_SHOW\"}", Stop: stop, Accepted: false),
                 (Name: "quiet", Tail: "\",\"participation\":\"quiet\",\"decisionBrief\":{\"memo\":\"DO_NOT_SHOW\"}}", Stop: stop, Accepted: true),
                 (Name: "guarded_text", Tail: "[Bannerlord Reign action queued: DO_NOT_SHOW]\"}", Stop: stop, Accepted: false),
                 (Name: "refused", Tail: "", Stop: stop.Replace("\"delta\":{}", "\"delta\":{\"refusal\":\"DO_NOT_SHOW\"}"), Accepted: false)
