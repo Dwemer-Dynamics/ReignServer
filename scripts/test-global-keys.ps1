@@ -149,6 +149,82 @@ try {
         $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $hook))
         Require ($code.Contains('Connect-GlobalKeys.ps1') -and $code.Contains('-RefreshExisting -InstallationFile')) $hook
     }
+    # The launcher tests replace all native calls and key metadata queries.
+    & {
+        . (Join-Path $PSScriptRoot 'Start-ReignServer-Wsl.ps1') -LibraryOnly
+        Require ((Get-ReignRegistrationRoot '\\?\D:\WSL\ReignServer') -ceq 'D:\WSL\ReignServer') 'extended path'
+        Require ((Get-ReignRegistrationRoot '\\?\UNC\host\share\root') -ceq '\\host\share\root') 'extended network path'
+        $on='17 dwemer 5432 online postgres /var/lib/postgresql/17/dwemer /var/log/db.log'
+        $off=$on.Replace(' online ',' down ')
+        function Invoke-ReignKeyDatabaseCommand {
+            param($Operation)
+            switch ($Operation) {
+                List {return @{Code=0;Lines=$script:rows}}
+                Policy {return @{Code=0;Lines=@('# test',$script:policy)}}
+                Ready {return @{Code=$script:probe}}
+                Start {
+                    $script:starts++
+                    if (!$script:staysDown) { $script:rows=@($on); $script:probe=0 }
+                    return @{Code=$script:result}
+                }
+            }
+            throw 'Unknown operation'
+        }
+        function Check-Database($label,$records,$outcome,$expected,$expectedStarts,$code=0,$mode='auto',$unchanged=$false) {
+            $script:rows=@($records);$script:probe=$outcome;$script:starts=0;$script:policy=$mode;$script:result=$code;$script:staysDown=$unchanged
+            $ok = Test-ReignKeyDatabase
+            Require ($ok -eq $expected -and $script:starts -eq $expectedStarts) $label
+        }
+        Check-Database 'warm' $on 0 $true 0
+        Check-Database 'cold' $off 2 $true 1
+        Check-Database 'startup-race' $off 2 $true 1 2
+        Check-Database 'start-failure' $off 2 $false 1 1
+        Check-Database 'postcheck-failure' $off 2 $false 1 0 auto $true
+        Check-Database 'wrong-cluster' ($off.Replace('dwemer','other')) 2 $false 0
+        Check-Database 'duplicate' @($off,$off) 2 $false 0
+        Check-Database 'other-online' @($off,$on.Replace('dwemer','other')) 2 $false 0
+        Check-Database 'manual' $off 2 $false 0 0 manual
+        Check-Database 'disabled' $off 2 $false 0 0 disabled
+        Check-Database 'port-occupied' $off 0 $false 0
+        Check-Database 'already-starting' $off 1 $false 0
+        Check-Database 'readiness-error' $off 3 $false 0
+        Check-Database 'declared-online-but-unavailable' $on 2 $false 0
+        $key=@{keyId='saved';configured=$true}
+        $bound=@{bound=$true;source='global_bound';binding=@{keyId='saved';originMatches=$true};keys=@($key)}
+        $auto=@{bound=$false;source='global_auto';autoCandidates=1;autoKey=$key;keys=@($key)}
+        $script:fixture=@{ok=$true;enrolled=$true;available=$true;outcome='listed';slots=@($bound,$auto,@{source='none'})}
+        Require (Test-ReignKeySelection $script:fixture) 'saved-and-auto'
+        $bound.binding.originMatches=$false
+        Require (!(Test-ReignKeySelection $script:fixture)) 'origin-mismatch'
+        $bound.binding.originMatches=$true
+        $bound.binding.keyId='other'
+        Require (!(Test-ReignKeySelection $script:fixture)) 'different-key'
+        $bound.binding.keyId='saved'
+        $key.configured=$false
+        Require (!(Test-ReignKeySelection $script:fixture)) 'not-configured'
+        $key.configured=$true
+        $auto.autoCandidates=2
+        Require (!(Test-ReignKeySelection $script:fixture)) 'ambiguous'
+        $auto.autoCandidates=1
+        $script:fixture.available=$false
+        Require (!(Test-ReignKeySelection $script:fixture)) 'unavailable'
+        $script:fixture.available=$true
+        $script:fixture.slots=@(@{source='none'})
+        Require (!(Test-ReignKeySelection $script:fixture)) 'unselected'
+        $script:fixture.slots=@($bound)
+        function Start-Sleep {param($Milliseconds)}
+        function Invoke-RestMethod {
+            param($Uri,$TimeoutSec,$MaximumRedirection,$ErrorAction)
+            if ($Uri -ne 'http://127.0.0.1:8089/api/global-keys' -or $TimeoutSec -ne 4 -or $MaximumRedirection -ne 0) { throw 'unexpected metadata query' }
+            $script:tries++
+            if ($script:tries -le $script:failures) {throw 'starting'}
+            return $script:fixture
+        }
+        $script:tries=0;$script:failures=2
+        Require ((Confirm-ReignKeySelection) -and $script:tries -eq 3) 'retry-transient'
+        $script:tries=0;$script:failures=9
+        Require (!(Confirm-ReignKeySelection) -and $script:tries -eq 3) 'bounded-retry'
+    }
     [ordered]@{schema='reign-global-grants-ps-v1';passed=$script:cases;engine=$PSVersionTable.PSVersion.ToString();nativeCalls=0} | ConvertTo-Json -Compress
 } finally {
     foreach($item in @($product,$path,$root)) { if(Test-Path -LiteralPath $item){ Remove-Item -LiteralPath $item -Force } }

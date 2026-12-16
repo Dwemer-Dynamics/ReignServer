@@ -14,6 +14,18 @@ namespace ReignServer
             const string speech = "I'll put it to each of them. If the caravan stands, would you go?";
             LlmProviderService.CheckDialogueRetryCache(Check, content =>
                 PrepareSinglePassConversationResponse(TestDict("ok", true, "content", content), "dialogue"));
+            const string placeholder = "legacy compatibility only; prefer actionGate for normal gameplay";
+            var mixed = PrepareSinglePassConversationResponse(TestDict("ok", true, "content",
+                Json.Serialize(TestDict("reply", speech, "suggestedActions", new[]
+                {
+                    TestDict("command", "first"), TestDict("command", placeholder),
+                    TestDict("command", placeholder + "!"), TestDict("command", "last")
+                }))), "dialogue");
+            var mixedReply = TryParseJsonObject(ReadString(mixed, "content", ""));
+            Check("exact_legacy_example_only", ReadBool(mixed, "ok", false)
+                && ReadInt(ReadDictionary(mixed, "conversationDelivery"), "discardedActionExamples", 0) == 1
+                && ReadDictionaryList(mixedReply, "suggestedActions").Select(a => ReadString(a, "command", ""))
+                    .SequenceEqual(new[] { "first", placeholder + "!", "last" }));
             int configuredLimit = SettingsService.CheckNpcReplyLimitSettings(Check);
             foreach (string mode in new[] { "dialogue", "party_chat", "social_event", "castle_chat", "court_life", "family_chambers", "royal_council" })
             {

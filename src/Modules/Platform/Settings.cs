@@ -162,6 +162,9 @@ namespace ReignServer
                 ["settingsRevision"] = "",
                 ["textureTraceEnabled"] = false,
                 ["saveSyncEnabled"] = true,
+                ["npcSpeechEnabled"] = false,
+                ["actionNarrator"] = "female",
+                ["streamNanoDialogue"] = false,
                 ["reignXpEnabled"] = true,
                 ["playerApproachesEnabled"] = true,
                 ["playerAttentionTrackingEnabled"] = true,
@@ -281,6 +284,8 @@ namespace ReignServer
             string settingsPath = settingsPathForTests ?? Program.SettingsPath;
             applied = null;
             invalidate = false;
+            string speechError = ValidateSpeechOptions(incoming);
+            if (!string.IsNullOrEmpty(speechError)) return TestDict("ok", false, "error", speechError);
             string gossipError = ValidatePersonalGossipOptions(incoming);
             if (!string.IsNullOrEmpty(gossipError)) return TestDict("ok", false, "error", gossipError);
             string announcementError = ValidateAnnouncementOptions(incoming);
@@ -667,6 +672,7 @@ namespace ReignServer
         {
             Dictionary<string, object> result = new Dictionary<string, object>(settings ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
             result[NpcReplyMaxCharactersKey] = ReadNpcReplyMaxCharacters(settings);
+            foreach (var pair in SpeechOptionsForClient(result)) result[pair.Key] = pair.Value;
             foreach (var pair in ReadWarEconomyOptions(settings ?? new Dictionary<string, object>()).Values()) result[pair.Key] = pair.Value;
             foreach (string key in SensitiveSettingsKeys())
             {

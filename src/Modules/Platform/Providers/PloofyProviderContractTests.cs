@@ -77,6 +77,45 @@ namespace ReignServer
                 && PloofyHttpFailure(422).Message.Contains("context") && PloofyHttpFailure(429).Message.Contains("weekly")
                 && PloofyHttpFailure(503).Code == "ploofy_http_503");
 
+            // Same transport as the optional NanoGPT pilot, with independent
+            // framing and no provider, sockets, action dispatch or credentials.
+            string frame = "data: {\"id\":\"opaque\",\"model\":\"test\",\"choices\":[{\"delta\":{\"content\":\"yes\"}}]}\r\n\r\n";
+            string stop = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+            string end = "data: [DONE]\n\n";
+            string usageEvent = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":91}}\n\n";
+            string Speak(string input) => new NanoDialogueStream().Read(new StringReader(input), null);
+            var nano = TryParseJsonObject(Speak(": ping\n\n" + frame + frame.Replace("yes", " — café")
+                + stop + usageEvent + end));
+            Check("foreground_stream", ExtractAssistantContent(nano) == "yes — café"
+                && ReadInt(ReadDictionary(nano, "usage"), "prompt_tokens", 0) == 91
+                && ReadString(nano, "model", "") == "test" && ReadString(nano, "id", "") == "opaque");
+            string full = Json.Serialize(nano);
+            string Whole(string text) => new NanoDialogueStream().ReadComplete(new StringReader(text), null);
+            Check("foreground_plain", Whole(full) == full);
+            bool rejected = false;
+            try { Whole(full.Replace("stop", "length")); } catch (InvalidDataException) { rejected = true; }
+            Check("foreground_plain_truncation", rejected);
+            string structured = "{\"reply\":\"Hello, \\\"traveller\\\"!\"}";
+            var data = new StringBuilder();
+            foreach (string part in new[] { structured.Substring(0, 14), structured.Substring(14) })
+                data.Append("data: ").Append(Json.Serialize(TestDict("choices", new[] {
+                    TestDict("delta", TestDict("content", part, "reasoning_content", "hidden")) }))).Append("\n\n");
+            var split = TryParseJsonObject(Speak(data.ToString() + stop + end));
+            Check("foreground_escaped", ExtractAssistantContent(split) == structured && !Json.Serialize(split).Contains("hidden"));
+            foreach (var fixture in new Dictionary<string,string> {
+                ["truncated"] = frame + stop, ["no_stop"] = frame + end,
+                ["length"] = frame + stop.Replace("stop", "length") + end,
+                ["tools"] = frame.Replace("\"content\":\"yes\"", "\"tool_calls\":[{}]") + stop + end,
+                ["malformed"] = "data: {bad}\n\n" + frame + stop + end,
+                ["identity"] = frame + frame.Replace("opaque", "another") + stop + end,
+                ["oversize"] = "data: " + new string('a', 262145),
+                ["error"] = frame + "data: {\"error\":{}}\n\n" + stop + end })
+            {
+                bool refused = false;
+                try { Speak(fixture.Value); } catch (InvalidDataException) { refused = true; }
+                Check("foreground_refuse_" + fixture.Key, refused);
+            }
+
             const string fragment = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
             var chunks = new StringBuilder();
             string answer = ReadProviderStream(new StringReader("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"

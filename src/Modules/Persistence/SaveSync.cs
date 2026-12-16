@@ -72,6 +72,7 @@ namespace ReignServer
                 {
                     ["campaignId"] = ReadString(payload, "campaignId", ""),
                     ["gateWaitMs"] = gateWaitMs, ["requestDurationMs"] = requestTimer.ElapsedMilliseconds,
+                    ["snapshotTiming"] = ReadDictionary(result, "snapshotTiming"),
                     ["result"] = ReadString(result, "result", "")
                 });
                 return result;
@@ -214,9 +215,11 @@ namespace ReignServer
             Dictionary<string, object> manifest;
             try
             {
+                var clone = Stopwatch.StartNew();
                 ReignPostgreSqlStorage.CloneCampaignToSnapshot(campaignId, savePointId);
+                clone.Stop();
                 point["postgresqlSnapshotPointId"] = savePointId;
-                manifest = CreateRawSaveSyncSnapshot(campaignId, contentRoot, point);
+                manifest = CreateRawSaveSyncSnapshot(campaignId, contentRoot, point, clone.ElapsedMilliseconds);
             }
             catch
             {
@@ -242,6 +245,7 @@ namespace ReignServer
             {
                 ["ok"] = true, ["result"] = "registered", ["noOp"] = false,
                 ["campaignId"] = campaignId, ["savePointId"] = savePointId,
+                ["snapshotTiming"] = ReadDictionary(manifest, "timing"),
                 ["snapshotFingerprint"] = ReadString(manifest, "fingerprint", ""),
                 ["snapshotBytes"] = ReadLong(manifest, "expandedBytes", 0),
                 ["snapshotFiles"] = ReadInt(manifest, "fileCount", 0),
@@ -692,10 +696,37 @@ namespace ReignServer
             }
         }
 
+        // Both trees are under the registering writer's lease. Keep every
+        // file independent of the active campaign. Resolve the inclusion path
+        // once per file and create each target directory just once.
+        private static (int Files, long Bytes, int Directories) CopySaveSyncCampaign(
+            string sourceCampaign, string stagedCampaign)
+        {
+            var made = new HashSet<string>(StringComparer.Ordinal);
+            int count = 0;
+            long bytes = 0;
+            Directory.CreateDirectory(stagedCampaign);
+            if (!Directory.Exists(sourceCampaign)) return (0, 0, 0);
+            foreach (var source in new DirectoryInfo(sourceCampaign).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                if (source.Name.StartsWith("world_memory.sqlite", StringComparison.OrdinalIgnoreCase)
+                    || IsLiveSqliteSidecar(source.FullName)) continue;
+                string relative = RelativeBackupPath(sourceCampaign, source.FullName);
+                if (IsSaveSyncFingerprintExcluded(relative)) continue;
+                string target = Path.Combine(stagedCampaign, relative.Replace('/', Path.DirectorySeparatorChar));
+                string parent = Path.GetDirectoryName(target);
+                if (made.Add(parent)) Directory.CreateDirectory(parent);
+                File.Copy(source.FullName, target, false);
+                count++;
+                bytes += source.Length;
+            }
+            return (count, bytes, made.Count);
+        }
+
         private static Dictionary<string, object> CreateRawSaveSyncSnapshot(
             string campaignId,
             string destinationRoot,
-            Dictionary<string, object> metadata)
+            Dictionary<string, object> metadata, long cloneMs = 0)
         {
             Stopwatch timer = Stopwatch.StartNew();
             if (Directory.Exists(destinationRoot))
@@ -708,24 +739,10 @@ namespace ReignServer
             int linkedProfiles = 0;
             try
             {
-                Directory.CreateDirectory(stagedCampaign);
-                if (Directory.Exists(sourceCampaign))
-                {
-                    foreach (string source in Directory.EnumerateFiles(sourceCampaign, "*", SearchOption.AllDirectories))
-                    {
-                        if (Path.GetFileName(source).StartsWith("world_memory.sqlite", StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        if (!ShouldIncludeSaveSyncSnapshotFile(sourceCampaign, source))
-                            continue;
-                        string relative = RelativeBackupPath(sourceCampaign, source);
-                        string target = Path.Combine(stagedCampaign, relative.Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(Path.GetDirectoryName(target));
-                            File.Copy(source, target, false);
-                        FileInfo info = new FileInfo(source);
-                        fileCount++;
-                        expandedBytes += info.Length;
-                    }
-                }
+                var copied = CopySaveSyncCampaign(sourceCampaign, stagedCampaign);
+                fileCount = copied.Files;
+                expandedBytes = copied.Bytes;
+                long copyMs = timer.ElapsedMilliseconds;
                 Stopwatch dbTimer = Stopwatch.StartNew();
                 string savePointId = SaveSyncPostgreSqlSnapshotPointId(metadata);
                 long databaseBytes = ReignPostgreSqlStorage.SnapshotSizeBytes(
@@ -768,6 +785,9 @@ namespace ReignServer
                     ["integrityDeferred"] = true,
                     ["timing"] = new Dictionary<string, object>
                     {
+                        ["cloneMs"] = cloneMs,
+                        ["fileCopyMs"] = copyMs,
+                        ["directoriesCreated"] = copied.Directories,
                         ["postgresqlSnapshotMs"] = dbTimer.ElapsedMilliseconds,
                         ["linkedProfileFiles"] = linkedProfiles,
                         ["totalMs"] = timer.ElapsedMilliseconds
