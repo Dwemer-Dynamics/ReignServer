@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.IO;
 
 namespace ReignServer
 {
@@ -13,6 +14,43 @@ namespace ReignServer
             results.AddRange(RunCorrespondenceOptionsAssertions());
             void Check(string id, bool passed, string summary) => results.Add(TestDict(
                 "caseId", "xp_options_" + id, "suite", "interaction_architecture", "passed", passed, "summary", summary));
+
+            var speechDefaults = SpeechOptionsForClient(TestDict("private", "ignored"));
+            Check("speech_legacy", speechDefaults.Count == 3 && (string)speechDefaults["actionNarrator"] == "female"
+                && !(bool)speechDefaults["npcSpeechEnabled"] && !(bool)speechDefaults["streamNanoDialogue"]
+                && Json.Serialize(speechDefaults) == Json.Serialize(SpeechOptionsForClient(DefaultSettings())),
+                "New and older installations require explicit opt-in to both voices and streaming.");
+            var badSpeech = TestDict("actionNarrator", true, "npcSpeechEnabled", "true", "streamNanoDialogue", 1);
+            var safeSpeech = SpeechOptionsForClient(badSpeech);
+            Check("speech_invalid", badSpeech.All(x => ValidateSpeechOptions(TestDict(x.Key, x.Value)).Length > 0)
+                && ValidateSpeechOptions(TestDict("actionNarrator", "unknown")).Length > 0
+                && ValidateSpeechOptions(TestDict("actionNarrator", null)).Length > 0
+                && (string)safeSpeech["actionNarrator"] == "off" && !(bool)safeSpeech["npcSpeechEnabled"]
+                && !(bool)safeSpeech["streamNanoDialogue"], "Reject malformed patches and fail closed on malformed stored data.");
+            string speechFile = Path.Combine(Path.GetTempPath(), "reign-speech-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                CampaignFileService.WriteJsonObject(speechFile, TestDict("reignXpMultiplier", 2d));
+                foreach (string name in new[] { "female", "male", "off" })
+                {
+                    var patch = TestDict("npcSpeechEnabled", true, "actionNarrator", name, "streamNanoDialogue", true);
+                    var result = SaveSettingsCore(patch, out _, out _, speechFile);
+                    var stored = ReadSettingsFileForTests(speechFile);
+                    var block = (Dictionary<string, object>)ReignXpOptionsForClient(stored)["speech"];
+                    Check("speech_roundtrip_" + name, ReadBool(result, "ok", false)
+                        && patch.All(x => Equals(result[x.Key], x.Value) && Equals(block[x.Key], x.Value))
+                        && block.Count == 3 && Convert.ToDouble(stored["reignXpMultiplier"]) == 2,
+                        "The Control Center and gameplay options agree after a partial save.");
+                }
+                var mute = SaveSettingsCore(TestDict("npcSpeechEnabled", false), out _, out _, speechFile);
+                var beforeReject = File.ReadAllText(speechFile);
+                var rejected = SaveSettingsCore(TestDict("actionNarrator", "any", "npcSpeechEnabled", true), out _, out _, speechFile);
+                Check("speech_mute_and_reject", ReadBool(mute, "ok", false) && !(bool)mute["npcSpeechEnabled"]
+                    && (bool)mute["streamNanoDialogue"] && (string)mute["actionNarrator"] == "off"
+                    && !ReadBool(rejected, "ok", true) && File.ReadAllText(speechFile) == beforeReject,
+                    "Turning off voices preserves other controls and an invalid patch cannot partially apply.");
+            }
+            finally { if (File.Exists(speechFile)) File.Delete(speechFile); }
 
             var legacy = ReignXpOptionsForClient(TestDict("reignXpMultiplier", 2d));
             Check("legacy_defaults", ReignXpCategoryOptionKeys.All(key => Convert.ToDouble(legacy[key]) == 1)

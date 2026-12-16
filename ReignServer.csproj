@@ -111,6 +111,16 @@
     <EmbeddedResource Include="prompts\TavernHouse\*.txt" LogicalName="ReignServer.PromptDefaults.TavernHouse.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Refuse mixed outputs even when a private verifier was built here before. -->
+  <Target Name="CheckVerificationSeparation" BeforeTargets="PrepareForBuild;Publish">
+    <Error Condition="'$(ReignExcludeVerification)' == 'true' and '$(ReignIncludePrivateVerificationContracts)' == 'true'"
+           Text="A runtime-only build cannot include private verification contracts." />
+    <Error Condition="'$(ReignIncludePrivateVerificationContracts)' != 'true' and Exists('$(OutputPath)/verification_contracts/workspace')"
+           Text="A private verification workspace exists in this output directory. Select an isolated clean output directory." />
+    <Error Condition="'$(PublishDir)' != '' and Exists('$(PublishDir)/verification_contracts/workspace')"
+           Text="A publish directory cannot contain a private verification workspace." />
+  </Target>
+
   <!-- Private integration evidence is opt-in and is never a release payload. -->
   <Target Name="CopyVerificationContracts" AfterTargets="Build"
           Condition="'$(ReignIncludePrivateVerificationContracts)' == 'true'">

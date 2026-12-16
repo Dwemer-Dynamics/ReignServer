@@ -92,11 +92,19 @@ namespace ReignServer
         {
             try
             {
-                Dictionary<string, object> version = QuerySql(connection,
-                    "SELECT value FROM schema_meta WHERE key='version' LIMIT 1;")
-                    .FirstOrDefault();
-                return string.Equals(ReadString(version, "value", ""), "5",
-                    StringComparison.Ordinal) && QuerySql(connection,"SELECT value FROM schema_meta WHERE (key='memory_precision_v1' AND value='complete') OR (key IN ('explicit_accepted_commitment_bootstrap_v1','character_performance_backfill_v1','character_commitment_timeline_v1') AND value='1') OR (key='"+PersistenceService.CampaignMigrationVersionKey+"' AND CASE WHEN value ~ '^[0-9]{1,9}$' THEN value::integer>="+PersistenceService.LatestCampaignMigrationVersion.ToString(CultureInfo.InvariantCulture)+" ELSE false END);").Count==5;
+                // Validate all six markers against the current search path in one
+                // snapshot, even on a cache hit. A restore can replace a schema.
+                return QuerySql(connection, @"SELECT key FROM schema_meta
+                    WHERE (key='version' AND value='5')
+                       OR (key='memory_precision_v1' AND value='complete')
+                       OR (key IN ('explicit_accepted_commitment_bootstrap_v1',
+                          'character_performance_backfill_v1','character_commitment_timeline_v1') AND value='1')
+                       OR (key=$migration AND CASE WHEN value ~ '^[0-9]{1,9}$'
+                           THEN value::integer >= $required ELSE false END);",
+                    new Dictionary<string, object> {
+                        ["migration"] = PersistenceService.CampaignMigrationVersionKey,
+                        ["required"] = PersistenceService.LatestCampaignMigrationVersion
+                    }).Count == 6;
             }
             catch
             {
@@ -469,6 +477,11 @@ WHERE table_schema=current_schema()
                         connection, sql, parameters);
                     if (ownedSchemaTransaction != null)
                         ownedSchemaTransaction.Commit();
+                    // An early signal inside a transaction only schedules an extra
+                    // authoritative poll. No action or receipt is inferred from it.
+                    if (affectedRows > 0 && normalizedSql.IndexOf("relationship_director_actions",
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                        Program.NotifyActionWork();
                     if (ReignPostgreSqlDialect.IsPostgreSql(connection)
                         && normalizedSql.StartsWith(
                             "BEGIN;", StringComparison.OrdinalIgnoreCase))

@@ -262,6 +262,27 @@ VALUES($pair,$a,$b,$typeA,$typeB,$baseAB,$baseBA,$chanceAB,$chanceBA,
 $ab,$ba,$tagAB,$tagBA,0,$day,$day,'conversation',$exchange,$shard,$version,$ts);", parameters, transaction);
         }
 
+        // Read only the bounded, already authorized pairs for this turn. Preserve
+        // the single-pair shape, including every original column and its order.
+        internal static List<Dictionary<string, object>> SelectConversationChemistryBatch(
+            ReignDbConnection connection, string[] keys)
+        {
+            if (keys.Length > 10) throw new System.ArgumentOutOfRangeException(nameof(keys));
+            if (keys.Length == 0) return new List<Dictionary<string, object>>();
+            if (keys.Length == 1) return SelectRelationshipPairChemistry8(connection,
+                new Dictionary<string, object> { ["pair"] = keys[0] });
+            var args = new Dictionary<string, object>();
+            var slots = new string[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = "pair" + i;
+                slots[i] = "$" + key;
+                args[key] = keys[i];
+            }
+            return ReignDatabase.QuerySql(connection,
+                "SELECT * FROM relationship_pair_chemistry WHERE pair_key IN (" + string.Join(",", slots) + ");", args);
+        }
+
         internal static List<Dictionary<string, object>> SelectRelationshipPairChemistry8(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
         {
             return ReignDatabase.QuerySql(connection, "SELECT * FROM relationship_pair_chemistry WHERE pair_key=$pair LIMIT 1;", parameters, transaction);

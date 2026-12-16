@@ -15,7 +15,7 @@ JOIN jsonb_array_elements_text(CAST($pairs AS jsonb)) requested ON requested.val
         {
             ReignDatabase.ExecuteSql(connection, @"UPDATE relationship_daily_inputs
 SET status='pending',last_error='worker_recovered_interrupted_day'
-WHERE status='processing' AND ($initial=1 OR started_ts<$cutoff);", parameters, transaction);
+WHERE status='processing' AND ($initial=1 OR started_ts<$cutoff);", parameters, transaction, skipSaveSyncDirtyIfNoRowsAffected: true);
         }
 
         internal static List<Dictionary<string, object>> CountRelationshipPairChemistry2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

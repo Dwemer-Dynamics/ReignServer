@@ -127,6 +127,11 @@ async function main() {
       for (const id of categoryIds) assert.equal(await page.locator('#' + id).inputValue(), '1', 'Legacy missing category defaults to 1: ' + id);
       assert.equal(await page.locator("[data-tab='options']").getAttribute('aria-pressed'), 'true');
       await capture('default');
+      assert.ok(await page.locator('#speechHeading').isVisible());
+      assert.equal(await page.locator('#npcSpeechEnabled').isChecked(), false);
+      assert.equal(await page.locator('#streamNanoDialogue').isChecked(), false);
+      assert.equal(await page.locator('#actionNarrator').inputValue(), 'female');
+      assert.ok(await page.locator('#actionNarrator').isDisabled());
       await page.locator('#reignXpMultiplier').focus();
       await page.keyboard.press('Home');
       assert.equal(await page.locator('#reignXpMultiplierValue').textContent(), '0.25×');
@@ -182,6 +187,9 @@ async function main() {
       await page.locator('#status').filter({ hasText: 'Changes saved' }).waitFor();
       assert.equal(posts[2].economySiegeGoldMultiplier, 4.2);
       assert.equal(posts[2].economySiegeFoodMultiplier, 0);
+      assert.equal(posts[2].npcSpeechEnabled, false);
+      assert.equal(posts[2].actionNarrator, 'female');
+      assert.equal(posts[2].streamNanoDialogue, false);
       assert.equal(posts[2].reignXpEnabled, true);
       assert.equal(posts[2].reignXpMultiplier, .25);
       for (let i = 0; i < categoryIds.length; i++) assert.equal(posts[2][categoryIds[i]], i === 3 ? 3 : categoryValues[i], 'Global save uses numeric categories');
@@ -423,6 +431,46 @@ async function main() {
       await page.getByRole('button', {name:'Validate and save next version', exact:true}).click();
       await page.locator('#npcStoryEditorStatus').filter({hasText:'active instances retain'}).waitFor();
       await capture('npc-lives-editor');
+      await open();
+      const voices = page.locator('#npcSpeechEnabled'), narrator = page.locator('#actionNarrator');
+      const stream = page.locator('#streamNanoDialogue'), saveSpeech = page.locator('#saveSpeechOptions');
+      const speechStatus = page.locator('#speechOptionsStatus');
+      await voices.check();
+      await narrator.selectOption('male');
+      assert.equal(await stream.isChecked(), false);
+      pending = undefined; mode = 'hold';
+      await saveSpeech.click();
+      await speechStatus.filter({hasText:'Saving'}).waitFor();
+      assert.ok(await voices.isDisabled() && await narrator.isDisabled() && await saveSpeech.isDisabled());
+      for (let i=0; i<200 && !pending; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(pending, 'Speech request did not reach the fixture');
+      mode = 'ok'; pending(); pending = undefined;
+      await speechStatus.filter({hasText:'Saved.'}).waitFor();
+      assert.deepEqual(Object.keys(posts.at(-1)).sort(), ['actionNarrator','expectedSettingsRevision','npcSpeechEnabled','streamNanoDialogue']);
+      await open();
+      assert.ok(await voices.isChecked());
+      assert.equal(await narrator.inputValue(), 'male');
+      await narrator.selectOption('off');
+      await stream.check();
+      await page.locator('#saveChangesButton').click();
+      await page.locator('#status').filter({hasText:'Changes saved'}).waitFor();
+      assert.equal(posts.at(-1).actionNarrator, 'off');
+      assert.ok(posts.at(-1).npcSpeechEnabled && posts.at(-1).streamNanoDialogue);
+      await open();
+      assert.equal(await narrator.inputValue(), 'off');
+      await voices.uncheck();
+      assert.ok(await narrator.isDisabled() && await stream.isChecked());
+      mode = 'error';
+      await saveSpeech.click();
+      await page.locator('#speechOptionsStatus.xpError').waitFor();
+      assert.ok(saved.npcSpeechEnabled && await saveSpeech.isEnabled());
+      mode = 'ok';
+      await saveSpeech.click();
+      await speechStatus.filter({hasText:'Saved.'}).waitFor();
+      await open();
+      assert.ok(!(await voices.isChecked()) && await stream.isChecked() && await narrator.isDisabled());
+      assert.equal(await narrator.inputValue(), 'off');
+      checks.push({ width, ok: true, scenarios:['speech_defaults','narrator_reload','speech_pending','speech_partial_save','speech_global_save','speech_failed_save','stream_independent'], productionSettingsWrites:0 });
       checks.push({width, ok:true, scenarios:['initial_approach_visible_default', 'initial_approach_off_preserves_activity_preference',
         'initial_approach_independent_of_stories_and_announcements', 'initial_approach_save_reload_failure_reset',
         'npc_feature_preferences', 'percentage_numeric_slider_sync', 'npc_partial_save_reload',

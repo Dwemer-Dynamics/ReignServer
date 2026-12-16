@@ -425,6 +425,8 @@ namespace ReignServer
                 ReadFirstString(payload, "conversationSessionId", "sessionId", "conversationId"), identityView, profile, state, relationships, summary,
                 conversationSceneState, null, contextBundles, eventLines, promptTurnText);
             if (!waitForNpcs) DialogueService.AttachStructuredActionResponseContract(eventLlmRequest, payload);
+            if (partyChatRequest && !waitForNpcs && !approachOpening && sendOrigin == null)
+                RelationshipsService.PrepareFollowingProfile(campaignId, payload, heroId, attendees);
             Dictionary<string, object> llm = DialogueService.GenerateSinglePassConversation(eventLlmRequest, payload, auditMode, sendOrigin,
                 out bool delimitedSpeechOnly, out var servingAttempt, allowQuiet: true);
             if (ReadBool(ReadDictionary(llm, "conversationAgency"), "replayed", false)) return DialogueService.ConversationAgencyReplayResponse(llm, heroId);

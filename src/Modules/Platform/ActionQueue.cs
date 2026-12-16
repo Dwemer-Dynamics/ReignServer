@@ -980,6 +980,7 @@ namespace ReignServer
         {
             string path = CampaignFileService.CampaignFile(campaignId, "actions", "action-queue.json");
             CampaignFileService.WriteJsonObject(path, queue ?? new List<Dictionary<string, object>>());
+            if (queue?.Count > 0) Program.NotifyActionWork();
         }
 
         internal static string ModelForRequest(Dictionary<string, object> settings, string requestType)
