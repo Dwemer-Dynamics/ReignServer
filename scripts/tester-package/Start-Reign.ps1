@@ -6,10 +6,12 @@ $record=Get-Content -LiteralPath $InstallationFile -Raw -Encoding UTF8 | Convert
 if($record.schema -cne 'reign-installation-v1' -or $record.serverMode -cne 'dwemerdistro-wsl' -or $record.wslDistro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'){throw 'Invalid Reign installation record.'}
 $distro=$record.wslDistro
 $selected=@(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | ForEach-Object {Get-ItemProperty $_.PSPath} | Where-Object {$_.DistributionName -ceq $distro})
-if($selected.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $selected[0].BasePath 'ext4.vhdx'))){throw 'The selected dedicated Reign distro is missing.'}
+if($selected.Count -ne 1 -or -not (Test-Path -LiteralPath ([IO.Path]::Combine((Get-ReignRegistrationRoot $selected[0].BasePath), 'ext4.vhdx')))){throw 'The selected dedicated Reign distro is missing.'}
 $wsl="$env:SystemRoot\System32\wsl.exe"
 if($distro -ceq 'ReignServer' -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'){
     Start-Process -FilePath $wsl -WindowStyle Hidden -ArgumentList @('-d','DwemerAI4Skyrim3','-u','root','--exec','/usr/local/bin/ddistro_keys_api','hold')
+    try { $storeReady = Test-ReignKeyDatabase } catch { $storeReady = $false }
+    if (!$storeReady) { Write-Warning 'Could not confirm the DwemerDistro key database. Checking saved keys after startup.' }
 }
 Start-Process -FilePath $wsl -WindowStyle Hidden -ArgumentList @('-d',$distro,'-u','reign','--exec','/usr/bin/flock','-n','/var/www/html/ReignServer/data/launcher-keepalive.lock','/bin/sleep','infinity')
 & $wsl -d $distro -u root --exec /usr/bin/systemctl start postgresql apache2
@@ -39,6 +41,11 @@ Ensure-ReignServer -Health {Health} -Recover {
     if($distro -ceq 'ReignServer' -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'){
         try { & (Join-Path $PSScriptRoot 'scripts\Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $InstallationFile }
         catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper.' }
+        if (Confirm-ReignKeySelection) {
+            Write-Output 'Global API Keys are available and the selected keys are configured.' | Out-Host
+        } else {
+            Write-Warning 'Reign is running, but the selected Global API Keys could not be confirmed. Check DwemerDistro and API Settings before sending dialogue. No keys were changed.'
+        }
     }
     if($OpenControlCenter){Show-ReignControlCenter}
 } | Out-Null

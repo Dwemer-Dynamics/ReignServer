@@ -146,6 +146,93 @@ function Show-ReignControlCenter {
     }
 }
 
+# Local Reign setup uses the shared key broker. Its "hold" command starts
+# the socket alone. Only the installed, automatic Dwemer cluster may start here.
+function Invoke-ReignKeyDatabaseCommand {
+    param([ValidateSet('List','Policy','Ready','Start')][string]$Operation)
+    $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+    $command = switch ($Operation) {
+        'List'   { '/usr/bin/pg_lsclusters','--no-header' }
+        'Policy' { '/usr/bin/cat','/etc/postgresql/17/dwemer/start.conf' }
+        'Ready'  { '/usr/bin/pg_isready','-q','-h','/var/run/postgresql','-p','5432','-U','postgres','-d','postgres','-t','2' }
+        'Start'  { '/usr/bin/pg_ctlcluster','17','dwemer','start' }
+    }
+    $PSNativeCommandUseErrorActionPreference = $false
+    $lines = @(& $wsl -d DwemerAI4Skyrim3 -u root --exec @command 2>$null)
+    return @{ Code=$LASTEXITCODE; Lines=$lines }
+}
+
+function Test-ReignKeyDatabase {
+    $listing = Invoke-ReignKeyDatabaseCommand List
+    if ($listing.Code -ne 0) { return $false }
+    $rows = @($listing.Lines | Where-Object {
+        $_ -cmatch '^\s*17\s+dwemer\s+5432\s+(down|online)\s+postgres\s+/var/lib/postgresql/17/dwemer\s+'
+    })
+    if ($rows.Count -ne 1) { return $false }
+    if ($rows[0] -cmatch '\sdown\s') {
+        if (@($listing.Lines | Where-Object { $_ -cmatch '^\s*\S+\s+\S+\s+5432\s+online' }).Count) { return $false }
+        $policy = Invoke-ReignKeyDatabaseCommand Policy
+        $setting = @($policy.Lines | ForEach-Object { ($_ -split '#',2)[0].Trim() } | Where-Object { $_ })
+        if ($policy.Code -ne 0 -or $setting.Count -ne 1 -or $setting[0] -cne 'auto') { return $false }
+        # Exit 2 means no response. A responding or starting peer must be left alone.
+        $probe = Invoke-ReignKeyDatabaseCommand Ready
+        if ($probe.Code -eq 2) {
+            $start = Invoke-ReignKeyDatabaseCommand Start
+            if ($start.Code -notin @(0,2)) { return $false }
+        } elseif ($probe.Code -notin @(0,1)) { return $false }
+        $listing = Invoke-ReignKeyDatabaseCommand List
+        if ($listing.Code -ne 0 -or @($listing.Lines | Where-Object {
+            $_ -cmatch '^\s*17\s+dwemer\s+5432\s+online\s+postgres\s+/var/lib/postgresql/17/dwemer\s+'
+        }).Count -ne 1) { return $false }
+    }
+    return ((Invoke-ReignKeyDatabaseCommand Ready).Code -eq 0)
+}
+
+function Test-ReignKeySelection {
+    param($Status)
+    if (!$Status -or $Status.ok -ne $true -or $Status.enrolled -ne $true -or
+        $Status.available -ne $true -or $Status.outcome -cne 'listed' -or !$Status.slots) { return $false }
+    $count = 0
+    foreach ($slot in $Status.slots) {
+        if ($slot.bound -eq $true) {
+            if ($slot.source -cne 'global_bound' -or $slot.binding.originMatches -ne $true) { return $false }
+            $id = $slot.binding.keyId
+        } elseif ($slot.source -ceq 'global_auto') {
+            if ($slot.autoCandidates -ne 1) { return $false }
+            $id = $slot.autoKey.keyId
+        } elseif ($slot.source -ceq 'none') { continue }
+        else { return $false }
+        # Reign filters this list to keys for the slot's provider and destination.
+        if ([string]::IsNullOrWhiteSpace($id) -or @($slot.keys | Where-Object {
+            $_.keyId -ceq $id -and $_.configured -eq $true
+        }).Count -ne 1) { return $false }
+        $count++
+    }
+    return ($count -gt 0)
+}
+
+function Confirm-ReignKeySelection {
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            $status = Invoke-RestMethod -Uri 'http://127.0.0.1:8089/api/global-keys' -TimeoutSec 4 -MaximumRedirection 0 -ErrorAction Stop
+            if (Test-ReignKeySelection $status) { return $true }
+        } catch { }
+        if ($attempt -lt 2) { Start-Sleep -Milliseconds 600 }
+    }
+    return $false
+}
+
+# WSL registrations can use extended Windows paths, which Windows PowerShell's
+# filesystem provider cannot resolve with Join-Path.
+function Get-ReignRegistrationRoot([string]$Path) {
+    if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        $Path = '\\' + $Path.Substring(8)
+    } elseif ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+        $Path = $Path.Substring(4)
+    }
+    return [IO.Path]::GetFullPath($Path)
+}
+
 if ($LibraryOnly) { return }
 
 function Get-ReignServerHealth {
@@ -171,11 +258,15 @@ if ($record.schema -ne 'reign-installation-v1' -or $record.protocolVersion -ne 1
 
 $registrations = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | ForEach-Object { Get-ItemProperty $_.PSPath })
 $selected = @($registrations | Where-Object { $_.DistributionName -ceq 'ReignServer' })
-if ($selected.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $selected[0].BasePath 'ext4.vhdx') -PathType Leaf)) {
+if ($selected.Count -ne 1) {
+    throw 'The separate ReignServer WSL registration or its virtual disk is missing.'
+}
+$selectedRoot = Get-ReignRegistrationRoot $selected[0].BasePath
+if (-not (Test-Path -LiteralPath ([IO.Path]::Combine($selectedRoot, 'ext4.vhdx')) -PathType Leaf)) {
     throw 'The separate ReignServer WSL registration or its virtual disk is missing.'
 }
 if (@($registrations | Where-Object { $_.DistributionName -cne 'ReignServer' -and
-    [IO.Path]::GetFullPath($_.BasePath) -eq [IO.Path]::GetFullPath($selected[0].BasePath) }).Count -ne 0) {
+    (Get-ReignRegistrationRoot $_.BasePath) -eq $selectedRoot }).Count -ne 0) {
     throw 'ReignServer shares a WSL storage root with another distro.'
 }
 
@@ -189,9 +280,12 @@ $keepAlive = @('-d','ReignServer','-u','reign','--','/usr/bin/flock','-n',
     '/var/www/html/ReignServer/data/launcher-keepalive.lock','/bin/sleep','infinity')
 Start-Process -FilePath "$env:SystemRoot\System32\wsl.exe" -ArgumentList $keepAlive -WindowStyle Hidden
 # Connected Global API Keys live in the DwemerDistro distro; hold (flock-guarded) keeps it and its key socket running.
-if ($record.PSObject.Properties['globalKeysDistro'] -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3') {
+$usesReignKeyStore = $record.PSObject.Properties['globalKeysDistro'] -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3'
+if ($usesReignKeyStore) {
     Start-Process -FilePath "$env:SystemRoot\System32\wsl.exe" -WindowStyle Hidden `
         -ArgumentList @('-d','DwemerAI4Skyrim3','-u','root','--exec','/usr/local/bin/ddistro_keys_api','hold')
+    try { $storeReady = Test-ReignKeyDatabase } catch { $storeReady = $false }
+    if (!$storeReady) { Write-Warning 'Could not confirm the DwemerDistro key database. Checking saved keys after startup.' }
 }
 
 & wsl.exe -d ReignServer -u root -- systemctl start postgresql apache2
@@ -215,9 +309,14 @@ $health = Ensure-ReignServer -Health { Get-ReignServerHealth } -Recover {
         Start-Sleep -Milliseconds 500
     }
 } -OpenBrowser {
-    if ($record.PSObject.Properties['globalKeysDistro'] -and $record.globalKeysDistro -ceq 'DwemerAI4Skyrim3') {
+    if ($usesReignKeyStore) {
         try { & (Join-Path $PSScriptRoot 'Connect-GlobalKeys.ps1') -RefreshExisting -InstallationFile $recordPath }
         catch { Write-Warning 'Global API Keys refresh deferred. Check the installed connection helper.' }
+        if (Confirm-ReignKeySelection) {
+            Write-Output 'Global API Keys are available and the selected keys are configured.' | Out-Host
+        } else {
+            Write-Warning 'Reign is running, but the selected Global API Keys could not be confirmed. Check DwemerDistro and API Settings before sending dialogue. No keys were changed.'
+        }
     }
     if ($OpenControlCenter) { Show-ReignControlCenter }
 }

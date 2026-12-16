@@ -186,6 +186,128 @@ namespace ReignServer
             return result;
         }
 
+        // Only the next public speaker can reuse a decoded *profile*. A
+        // normal file read is still mandatory. There is no caller-supplied
+        // cache key and no cached relationship, knowledge, or prompt state.
+        private sealed class ProfileRead
+        {
+            internal string Path, Text, Scope;
+            internal Dictionary<string, object> Parsed;
+            internal long Expires;
+        }
+        private static ProfileRead nextProfile;
+        private static int preparingProfile;
+
+        private static string PublicProfileScope(string campaign, Dictionary<string, object> turn, string speaker)
+        {
+            if (turn == null || ReadBool(turn, "privatePlayerInputForSpeaker", false)
+                || !string.IsNullOrWhiteSpace(ReadString(turn, "privateAudienceHeroStringId", ""))) return "";
+            string session = ReadFirstString(turn, "eventId", "socialEventId", "conversationSessionId", "sessionId");
+            var order = ReadStringList(ReadDictionary(turn, "groupTurnPlan"), "responseOrder");
+            if (session.Length == 0 || order.Count < 2 || order.Count > 32 || !order.Contains(speaker)) return "";
+            return Json.Serialize(new object[] { campaign, session, DialogueService.ContinuityTimeline(turn),
+                System.Threading.Interlocked.Read(ref PersistenceService.CampaignReplacementGeneration),
+                ReadString(turn, "sceneTurnId", ""), order, speaker });
+        }
+
+        internal static void PrepareFollowingProfile(string campaign, Dictionary<string, object> turn, string speaker,
+            List<Dictionary<string, object>> attendees)
+        {
+            try
+            {
+                var order = ReadStringList(ReadDictionary(turn, "groupTurnPlan"), "responseOrder").ToList();
+                int i = ReadInt(turn, "partySpeakerIndex", -1);
+                if (i < 0 || i >= order.Count - 1 || order[i] != speaker) return;
+                string next = order[i + 1];
+                if (string.IsNullOrWhiteSpace(next) || next == speaker ||
+                    !attendees.Any(a => CampaignFileService.CharacterIdFrom(a) == next)) return;
+                string scope = PublicProfileScope(campaign, turn, next);
+                if (scope.Length == 0) return;
+                var lease = PersistenceService.CurrentCampaignRequestLease;
+                if (lease == null) return;
+                long generation = lease.Generation;
+                string path = CampaignFileService.CharacterFile(campaign, next, "profile.json");
+                if (System.Threading.Interlocked.CompareExchange(ref preparingProfile, 1, 0) != 0) return;
+                bool queued = false;
+                try
+                {
+                    queued = System.Threading.ThreadPool.UnsafeQueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            if (!Program.CampaignDataGate.TryEnterReadLock(0)) return;
+                            try
+                            {
+                                if (generation != System.Threading.Interlocked.Read(ref PersistenceService.CampaignReplacementGeneration)
+                                    || !System.Threading.Monitor.TryEnter(Program.FileLock)) return;
+                                string text;
+                                try
+                                {
+                                    var file = new FileInfo(path);
+                                    if (!file.Exists || file.Length > 128 * 1024) return;
+                                    text = File.ReadAllText(path, Encoding.UTF8);
+                                }
+                                finally { System.Threading.Monitor.Exit(Program.FileLock); }
+                                var parsed = Json.Deserialize<Dictionary<string, object>>(text);
+                                if (parsed != null)
+                                    System.Threading.Interlocked.Exchange(ref nextProfile, new ProfileRead {
+                                        Scope = scope, Path = path, Text = text, Parsed = parsed,
+                                        Expires = Environment.TickCount64 + 120000 });
+                            }
+                            finally { Program.CampaignDataGate.ExitReadLock(); }
+                        }
+                        catch (Exception) { } // Never fail or retry an in-flight turn for lookahead.
+                        finally { System.Threading.Volatile.Write(ref preparingProfile, 0); }
+                    }, null);
+                }
+                finally { if (!queued) System.Threading.Volatile.Write(ref preparingProfile, 0); }
+            }
+            catch (Exception) { } // No prefetch on incomplete metadata.
+        }
+
+        private sealed class TurnProfiles
+        {
+            private readonly Dictionary<string, ProfileRead> reads = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, object> turn;
+            internal int Reused, Prepared;
+            internal TurnProfiles(Dictionary<string, object> context) { turn = context; }
+
+            internal Dictionary<string, object> Read(string campaign, string actor)
+            {
+                string path = CampaignFileService.CharacterFile(campaign, actor, "profile.json");
+                lock (Program.FileLock)
+                {
+                    try
+                    {
+                        if (!File.Exists(path)) return new Dictionary<string, object>();
+                        string text = File.ReadAllText(path, Encoding.UTF8);
+                        if (reads.TryGetValue(path, out var last) && last.Text == text)
+                        {
+                            Reused++;
+                            return last.Parsed;
+                        }
+                        var ready = System.Threading.Volatile.Read(ref nextProfile);
+                        if (ready != null && ready.Path == path && ready.Expires > Environment.TickCount64
+                            && ready.Text == text && ready.Scope == PublicProfileScope(campaign, turn, actor)
+                            && ReferenceEquals(System.Threading.Interlocked.CompareExchange(ref nextProfile, null, ready), ready))
+                        {
+                            Prepared++;
+                            reads[path] = ready;
+                            return ready.Parsed;
+                        }
+                        var parsed = Json.Deserialize<Dictionary<string, object>>(text);
+                        if (parsed != null)
+                        {
+                            reads[path] = new ProfileRead { Text = text, Parsed = parsed };
+                            return parsed;
+                        }
+                    }
+                    catch (Exception) { }
+                    return CampaignFileService.ReadJsonObject(path);
+                }
+            }
+        }
+
         private static Dictionary<string, object> EnsureSharedRelationshipHistoryBatch(
             string campaignId,
             List<Dictionary<string, object>> requests,
@@ -209,20 +331,25 @@ namespace ReignServer
 
             lock (SharedRelationshipHistoryGenerationLock(campaignId))
             {
+                var turnProfiles = new TurnProfiles(context);
+                long generationLockMs = totalTimer.ElapsedMilliseconds;
                 List<Dictionary<string, object>> pending = new List<Dictionary<string, object>>();
                 int reused = 0;
                 using (ReignDbConnection connection = ReignDatabase.OpenCampaignConnection(campaignId))
                 {
                     EnsureMbtiRelationshipSchema(connection);
                     EnsureSharedRelationshipHistorySchema(connection);
-                    foreach (Dictionary<string, object> request in requests.Take(10))
+                    var ordered = requests.Take(10).ToList();
+                    var pairs = ordered.Select(r => ReadString(r, "pairKey", "")).Distinct(StringComparer.Ordinal).ToArray();
+                    var chemistryRows = RelationshipsStore.SelectConversationChemistryBatch(connection, pairs)
+                        .ToDictionary(row => ReadString(row, "pair_key", ""), StringComparer.Ordinal);
+                    foreach (Dictionary<string, object> request in ordered)
                     {
                         string pairKey = ReadString(request, "pairKey", "");
-                        Dictionary<string, object> chemistry = RelationshipsStore.SelectRelationshipPairChemistry8(connection, new Dictionary<string, object> { ["pair"] = pairKey }).FirstOrDefault();
-                        if (chemistry == null) continue;
+                        if (!chemistryRows.TryGetValue(pairKey, out var chemistry)) continue;
                         Dictionary<string, object> latest = ReadScopedRelationshipHistoryChapters(connection, pairKey, context, 1).FirstOrDefault();
                         Dictionary<string, object> basis = BuildSharedRelationshipHistoryBasis(
-                            connection, campaignId, chemistry, latest, request, profiles, context);
+                            connection, campaignId, chemistry, latest, request, profiles, context, turnProfiles);
                         string fingerprint = SharedRelationshipHistoryStateFingerprint(basis);
                         if (!force && latest != null
                             && string.Equals(ReadString(latest, "state_fingerprint", ""), fingerprint,
@@ -235,11 +362,16 @@ namespace ReignServer
                         pending.Add(basis);
                     }
                 }
+                long preparationMs = totalTimer.ElapsedMilliseconds - generationLockMs;
                 if (pending.Count == 0)
                 {
                     Dictionary<string, object> reuseOnly = SharedRelationshipHistoryGenerationResult(
                         requests.Count, 0, reused, 0, new List<Dictionary<string, object>>(), "");
                     reuseOnly["durationMs"] = totalTimer.ElapsedMilliseconds;
+                    reuseOnly["lockWaitMs"] = generationLockMs;
+                    reuseOnly["readAndPrepareMs"] = preparationMs;
+                    reuseOnly["sameTurnProfiles"] = turnProfiles.Reused;
+                    reuseOnly["preparedProfiles"] = turnProfiles.Prepared;
                     reuseOnly["providerDurationMs"] = 0L;
                     reuseOnly["providerCallCount"] = 0;
                     return reuseOnly;
@@ -276,6 +408,10 @@ namespace ReignServer
                 Dictionary<string, object> completed = SharedRelationshipHistoryGenerationResult(
                     requests.Count, generated, reused, fallback, stored, ReadString(llm, "error", ""));
                 completed["durationMs"] = totalTimer.ElapsedMilliseconds;
+                completed["lockWaitMs"] = generationLockMs;
+                completed["readAndPrepareMs"] = preparationMs;
+                completed["sameTurnProfiles"] = turnProfiles.Reused;
+                completed["preparedProfiles"] = turnProfiles.Prepared;
                 completed["providerDurationMs"] = ReadLong(llm, "durationMs", 0);
                 completed["providerCallCount"] = ReadInt(llm, "providerCallCount", 1);
                 completed["provider"] = ReadString(llm, "provider", "");
@@ -291,15 +427,15 @@ namespace ReignServer
             Dictionary<string, object> prior,
             Dictionary<string, object> request,
             Dictionary<string, Dictionary<string, object>> profiles,
-            Dictionary<string, object> context)
+            Dictionary<string, object> context, TurnProfiles turnProfiles)
         {
             string pairKey = ReadString(chemistry, "pair_key", ReadString(request, "pairKey", ""));
             string heroAId = ReadString(chemistry, "hero_a_id", ReadString(request, "heroAId", ""));
             string heroBId = ReadString(chemistry, "hero_b_id", ReadString(request, "heroBId", ""));
             Dictionary<string, object> profileA = SharedRelationshipHistoryProfile(
-                campaignId, heroAId, profiles.TryGetValue(heroAId, out Dictionary<string, object> suppliedA) ? suppliedA : null);
+                campaignId, heroAId, profiles.TryGetValue(heroAId, out Dictionary<string, object> suppliedA) ? suppliedA : null, turnProfiles);
             Dictionary<string, object> profileB = SharedRelationshipHistoryProfile(
-                campaignId, heroBId, profiles.TryGetValue(heroBId, out Dictionary<string, object> suppliedB) ? suppliedB : null);
+                campaignId, heroBId, profiles.TryGetValue(heroBId, out Dictionary<string, object> suppliedB) ? suppliedB : null, turnProfiles);
             Dictionary<string, object> lifecycle = RelationshipLifecycleView(connection, heroAId, heroBId);
             Dictionary<string, object> latestIncident = RelationshipsStore.SelectRelationshipIncidents2(connection, new Dictionary<string, object> { ["pair"] = pairKey }).FirstOrDefault()
                 ?? new Dictionary<string, object>();
@@ -348,9 +484,9 @@ namespace ReignServer
         }
 
         private static Dictionary<string, object> SharedRelationshipHistoryProfile(
-            string campaignId, string heroId, Dictionary<string, object> supplied)
+            string campaignId, string heroId, Dictionary<string, object> supplied, TurnProfiles reads = null)
         {
-            Dictionary<string, object> stored = CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "profile.json"));
+            Dictionary<string, object> stored = reads?.Read(campaignId, heroId) ?? CampaignFileService.ReadJsonObject(CampaignFileService.CharacterFile(campaignId, heroId, "profile.json"));
             Dictionary<string, object> result = new Dictionary<string, object>(stored, StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, object> pair in supplied ?? new Dictionary<string, object>())
                 result[pair.Key] = pair.Value;

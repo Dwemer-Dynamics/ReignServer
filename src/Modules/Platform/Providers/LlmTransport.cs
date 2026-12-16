@@ -35,9 +35,12 @@ namespace ReignServer
             return result;
         }
 
+        internal static Dictionary<string, object> ChatWithForegroundStream(Dictionary<string, object> payload)
+            => ChatWithLlm(payload, null, null, null, null, true);
+
         private static Dictionary<string, object> ChatWithLlm(Dictionary<string, object> payload,
             Action<string> contentDelta, Func<bool> canceled, Dictionary<string, object> frozenSettings,
-            Action<ServingProviderAttempt> captureServingAttempt)
+            Action<ServingProviderAttempt> captureServingAttempt, bool offerStream = false)
         {
             PersistenceService.ThrowIfCampaignRequestReplaced();
             payload = payload ?? new Dictionary<string, object>();
@@ -123,11 +126,26 @@ namespace ReignServer
             }
 
             Dictionary<string, object> requestBody = BuildChatRequestBody(settings, payload, messages, model, out bool ollamaConversation);
+            NanoDialogueStream receiver = null;
+            if (offerStream && captureServingAttempt == null && contentDelta == null && !ollamaConversation
+                && !codexSubscription && !ploofy && DialogueService.IsNanoGptApiUrl(apiUrl)
+                && apiUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                && new Uri(apiUrl).AbsolutePath.TrimEnd('/').EndsWith("/chat/completions", StringComparison.Ordinal)
+                && requestType is "dialogue" or "social_event" or "party_chat")
+            {
+                receiver = new NanoDialogueStream();
+                contentDelta = receiver.Observe;
+                singleAttempt = true;
+                requestBody["stream_options"] = TestDict("include_usage", true);
+            }
             if (contentDelta != null && !codexSubscription) requestBody["stream"] = true;
             if (codexSubscription) DialogueService.EnrichCodexGenerationContext(settings, payload, requestType, model, codexContext, requestBody);
 
             Dictionary<string, object> cacheRouting = DialogueService.ConfigurePromptCacheRouting(settings, payload, requestBody, apiUrl, model, requestType);
             Dictionary<string, object> reasoningRouting = DialogueService.ConfigureReasoningRouting(settings, payload, requestBody, apiUrl, model, requestType);
+            cacheRouting["cacheProvider"] = codexSubscription ? CodexSubscriptionProvider
+                : ploofy ? PloofyProvider : DialogueService.IsNanoGptApiUrl(apiUrl) ? NanoGptProvider
+                : IsOpenRouterApiUrl(apiUrl) ? OpenRouterProvider : NormalizeLlmProvider(ReadString(settings, "llmProvider", OpenAiCompatibleProvider));
             if (ploofy) reasoningRouting["adapter"] = PloofyProvider;
             if (codexSubscription)
             {
@@ -287,6 +305,7 @@ namespace ReignServer
                     }
                 }
                 Dictionary<string, object> safeRaw = DialogueService.SanitizeLlmResponseForStorage(raw);
+                receiver?.Report(cacheRouting);
                 Dictionary<string, object> cacheDiagnostics = DialogueService.BuildPromptCacheDiagnostics(raw, cacheRouting, llmTimer.ElapsedMilliseconds, requestType, model, "");
                 cacheDiagnostics["reasoningPolicy"] = reasoningRouting;
                 Dictionary<string, object> result = new Dictionary<string, object>
@@ -356,6 +375,7 @@ namespace ReignServer
                     providerTrace.Dispose();
                     throw;
                 }
+                receiver?.Report(cacheRouting);
                 Dictionary<string, object> cacheDiagnostics = DialogueService.BuildPromptCacheDiagnostics(new Dictionary<string, object>(), cacheRouting, llmTimer.ElapsedMilliseconds, requestType, model, ex.Message);
                 cacheDiagnostics["reasoningPolicy"] = reasoningRouting;
                 LogLlm(requestType, model, requestBody, new Dictionary<string, object> { ["error"] = ex.Message }, cacheDiagnostics, false, ex.Message, llmTimer.ElapsedMilliseconds, totalRequestChars, 0);

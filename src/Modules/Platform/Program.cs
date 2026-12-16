@@ -1065,6 +1065,8 @@ namespace ReignServer
             return args.Any(x => x.Equals(value, StringComparison.OrdinalIgnoreCase));
         }
 
+        [ThreadStatic] internal static bool AllowNanoStream;
+
         private static void HandleClient(TcpClient client)
         {
             CampaignRequestAccess campaignAccess = CampaignRequestAccess.None;
@@ -1087,6 +1089,8 @@ namespace ReignServer
                     if (!string.IsNullOrEmpty(request.ReignProtocol)
                         && request.ReignProtocol != Reign.Core.Contracts.Platform.ReignInstallation.SupportedProtocol.ToString(CultureInfo.InvariantCulture))
                         throw new InvalidDataException("Reign and ReignServer use different protocols. Install the matching Reign package.");
+                    AllowNanoStream = request.AllowNanoStream && request.Method == "POST"
+                        && request.Path is "/dialogue/respond" or "/party-chat/respond";
                     campaignAccess = EnterCampaignRequestAccess(request.Path);
                     diagnosticRequest = new ConversationResponseService.ConversationDiagnosticRequest(request.Path, request.JsonBody);
 
@@ -1194,6 +1198,7 @@ namespace ReignServer
                 }
                 finally
                 {
+                    AllowNanoStream = false;
                     diagnosticRequest?.Dispose();
                     ExitCampaignRequestAccess(campaignAccess);
                     // The import route consumes its upload; any upload left by a refused or failed request is removed here,
@@ -1234,20 +1239,15 @@ namespace ReignServer
         internal static Dictionary<string, object> RunInteractiveRequest(Func<Dictionary<string, object>> request)
         {
             Interlocked.Increment(ref InteractiveRequestCount);
-            OperationsService.ReignTraceScope trace = OperationsService.BeginReignSpan("interaction.production", new Dictionary<string, object>
-            { ["activeRequests"] = Volatile.Read(ref InteractiveRequestCount) });
             try
             {
-                return request();
-            }
-            catch (Exception ex)
-            {
-                trace.Fail(ex);
-                throw;
+                using var trace = OperationsService.BeginReignSpan("interaction.production",
+                    new Dictionary<string, object> { ["activeRequests"] = Volatile.Read(ref InteractiveRequestCount) });
+                try { return request(); }
+                catch (Exception ex) { trace.Fail(ex); throw; }
             }
             finally
             {
-                trace.Dispose();
                 Interlocked.Exchange(ref LastInteractiveRequestCompletedUtcTicks, DateTime.UtcNow.Ticks);
                 Interlocked.Decrement(ref InteractiveRequestCount);
             }
@@ -1309,6 +1309,7 @@ namespace ReignServer
 
         internal sealed class HttpRequest
         {
+            public bool AllowNanoStream;
             public string ReignProtocol;
             public string Method;
             public string Path;

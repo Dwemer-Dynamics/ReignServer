@@ -111,3 +111,9 @@ slot's provider and origin; keys are never created or edited from Reign. `/api/g
 custom endpoint, the URL shown (`expectedApiUrl`, refused with `endpoint_changed` unless its origin is the saved
 `apiUrl` origin). Choices are serialized and checked again before the reference changes. A concurrent change returns
 `conflict`; a choice that cannot be recorded locally returns `saved_not_bound` and is not retried.
+
+## Starting with a saved key
+
+The dedicated ReignServer launcher and tester shortcut check the key database only for an installation already connected to DwemerAI4Skyrim3. If the registered PostgreSQL 17 dwemer cluster is down, configured for automatic startup and its socket is free, the launcher starts that cluster and checks readiness. Manual and disabled clusters stay untouched.
+
+After Reign becomes healthy the launcher checks the existing enrollment and verifies the saved key selection using local metadata. A warning leaves Reign running. Check DwemerDistro and API Settings before sending dialogue. This check does not send a provider request or choose a replacement key.
