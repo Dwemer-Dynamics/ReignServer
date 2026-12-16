@@ -182,9 +182,9 @@ namespace ReignServer
                 Check("preview_cancel_no_final", canceled && previews.SequenceEqual(new[] { "Welcome." }));
             }
 
-            using (var wire = new MemoryStream())
+            using (var framedWire = new MemoryStream())
             {
-                var stream = new Program.DialoguePreviewStream(wire);
+                var stream = new Program.DialoguePreviewStream(framedWire);
                 stream.WritePreview("Welcome.");
                 stream.WritePreview("Welcome.");
                 stream.WritePreview("Different.");
@@ -195,7 +195,7 @@ namespace ReignServer
                 stream.WriteFinal(200, Program.ProjectDialogueStreamFinal(final));
                 stream.WriteFinal(200, TestDict("reply", "duplicate"));
                 stream.WritePreview("Welcome. Take a seat. late");
-                string body = Encoding.UTF8.GetString(wire.ToArray()).Split("\r\n\r\n")[1];
+                string body = Encoding.UTF8.GetString(framedWire.ToArray()).Split("\r\n\r\n")[1];
                 var events = body.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(TryParseStrictJsonObject).ToList();
                 Check("preview_http_frames", events.Count == 3 && ReadInt(events[0], "seq", 0) == 1
                     && ReadInt(events[1], "seq", 0) == 2 && ReadString(events[2], "type", "") == "final");
