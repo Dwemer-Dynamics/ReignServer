@@ -104,7 +104,7 @@ namespace ReignServer
                     if (UsesStructuredActions(payload))
                         response["structuredActionDecision"] = (speechOnly ? null : ReadDictionary(payload, "validatedStructuredActionDecision"))
                             ?? TestDict("version", 1, "kind", "none", "valid", false, "error", "No explicit action decision was returned.");
-                    var recruited = !speechOnly && !ReadBool(payload, "conversationGroundingFailed", false) && !UsesStructuredActions(payload) && ReadBool(response, "ok", false)
+                    var recruited = !ReadBool(response, "localSightingTranscriptOnly", false) && !speechOnly && !ReadBool(payload, "conversationGroundingFailed", false) && !UsesStructuredActions(payload) && ReadBool(response, "ok", false)
                         ? CharactersService.QueueExplicitResidentCompanion(payload, response) : null;
                     if (recruited != null)
                     {

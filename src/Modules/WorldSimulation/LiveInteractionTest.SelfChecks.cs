@@ -2477,12 +2477,13 @@ namespace ReignServer
                 "wilderness_group_fixture",
                 wildernessGroupFixture,
                 "Focused wilderness qualification requests two eligible production party participants and refuses to grade a single-NPC event as a group.");
-            bool typedInjectedParity = socialVmSource.Contains("await SendLineAsync(InputText, string.Empty, ActionDraft == null ? null : Reign.Client.Actions.ReignActionService.Copy(ActionDraft));")
-                && socialVmSource.Contains("SendAutomationLineAsync(string text, string correlationId) => SendLineAsync(text, correlationId, null);")
-                && socialVmSource.Contains("SendLineAsync(string text, string correlationId, Reign.Core.Contracts.Actions.ActionAgreement actionDraft)")
-                // The send keeps its copied draft and now also carries the screen's load ownership token.
-                && socialVmSource.Contains("return await RequestGroupTurnAsync(activeHeroes, text, correlationId, actionDraft, owner)");
-            add("typed_injected_parity", typedInjectedParity, "Typed and injected social-event input share the production send pipeline; typed input preserves its copied action draft and ordinary injected input supplies none.");
+            string socialSendSource = Regex.Replace(socialVmSource, @"\s+", " ");
+            bool typedInjectedParity = socialSendSource.Contains("string text = InputText; if (!Composer.TryCaptureSighting(text, out string pickedLocalSightingSubjectId))")
+                && socialSendSource.Contains("await SendLineAsync(text, string.Empty, ActionDraft == null ? null : Reign.Client.Actions.ReignActionService.Copy(ActionDraft), pickedLocalSightingSubjectId);")
+                && socialSendSource.Contains("SendAutomationLineAsync(string text, string correlationId) => SendLineAsync(text, correlationId, null);")
+                && socialSendSource.Contains("SendLineAsync(string text, string correlationId, Reign.Core.Contracts.Actions.ActionAgreement actionDraft, string pickedLocalSightingSubjectId = null)")
+                && socialSendSource.Contains("return await RequestGroupTurnAsync(activeHeroes, text, correlationId, actionDraft, owner, pickedLocalSightingSubjectId)");
+            add("typed_injected_parity", typedInjectedParity, "Typed and injected social-event input share the owner-checked send pipeline. Only typed input can preserve a copied action draft or a captured sighting subject.");
             bool adultEligibility = eligibilitySource.Contains("HeroComesOfAge")
                 && eligibilitySource.Contains("!hero.IsChild")
                 && hostSource.Contains("ReignConversationEligibility.IsAdultLivingNpc")

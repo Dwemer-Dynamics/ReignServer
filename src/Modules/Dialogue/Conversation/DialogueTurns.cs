@@ -16,6 +16,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Npgsql;
 using Reign.Core.Contracts.Court;
+using Reign.Shared.Dialogue;
 
 namespace ReignServer
 {
@@ -159,7 +160,8 @@ namespace ReignServer
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "playerText is required." };
             }
-            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId);
+            bool localSighting = !npcOpening && DialogueService.IsLocalSightingTurn(payload);
+            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId, allowInterpretation: !localSighting);
             playerText = ReadString(payload, "playerText", "");
             if (officialAmbassador)
             {
@@ -168,6 +170,15 @@ namespace ReignServer
                 payload["officialMemoryFirewall"] = true;
                 payload["suppressConceptionGate"] = true;
             }
+            if (localSighting)
+                return DialogueService.RespondToLocalSighting(payload, campaignId, heroId,
+                    allowLead: !officialAmbassador && !rulerPetitionAudience && !nobleDocketAudience && !courtLifeAudience
+                        && playerPromptLabel.Length == 0 && !ReadBool(payload, "officialMemoryFirewall", false)
+                        && !ReadBool(ReadDictionary(payload, "governmentPrivateContext"), "enabled", false)
+                        && ReadString(payload, "dialogueAuditRunId", "").Length == 0
+                        && RelationshipsService.AcceptsApproachSightingReply(campaignId, heroId, payload));
+            payload.Remove("localSightingInquiries");
+            payload.Remove("pickedLocalSightingSubjectId");
             if (!string.IsNullOrWhiteSpace(playerPromptLabel) && playerPromptLabel != "pull_out")
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown playerPromptLabel." };
@@ -1041,7 +1052,7 @@ namespace ReignServer
         internal static bool CanPreviewIndividualDialogue(Dictionary<string, object> payload, string playerText)
         {
             var actionContext = ReadDictionary(payload, "structuredActionContext");
-            return IndividualViewInsertionRequested(payload)
+            return !IsLocalSightingTurn(payload) && !LocalSightingInquiry.IsSearch(playerText) && IndividualViewInsertionRequested(payload)
                 && ReadString(payload, "conversationMode", "") == "in_person"
                 && ReadString(payload, "channel", "") == "in_person"
                 && ReadString(payload, "mode", "") is ("" or "in_person" or "dialogue")

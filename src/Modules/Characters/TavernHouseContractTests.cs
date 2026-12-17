@@ -160,6 +160,54 @@ namespace ReignServer
                     Require(Rejects(() => ValidateTavernHouseConfirmationDay(new Dictionary<string, object> { ["worldDay"] = invalid }, 10d)), "An invalid or invented native confirmation day passed.");
                 Require(Rejects(() => ValidateTavernHouseConfirmationDay(new Dictionary<string, object>(), 10d)), "A missing current native day fell back to the payment day.");
             });
+            Check("tavern_sightings_remain_player_visible_but_never_feed_later_prompts", () => {
+                var state = TestDict("playerHeroStringId", "player", "player", TestDict("name", "Player"));
+                var speaker = Hero("worker-b", "Mira");
+                AppendTavernHouseTranscript(state, "visit", "regular", "regular_npc", speaker, "How is the harvest?",
+                    TestDict("reply", "The crops are good."), false);
+                AppendTavernHouseTranscript(state, "visit", "public_sighting", "sighting_one", speaker, "Where is Lena?",
+                    TestDict("reply", "Last I heard, she was east of Marunath."), true);
+                AppendTavernHouseTranscript(state, "visit", "private_sighting", "sighting_two", speaker, "*I whisper* Where is Ira?",
+                    TestDict("reply", "I heard she was in Pen Cannoc.", "privateAudienceHeroStringId", "worker-b"), true);
+                AppendTavernHouseTranscript(state, "negotiation", "greet", "greet_npc", speaker, "",
+                    TestDict("reply", "Welcome."), false);
+                var playerHistory = ReadDictionaryList(state, "transcript");
+                Require(playerHistory.Count == 7 && playerHistory.Count(row => ReadString(row, "privateAudienceHeroStringId", "") == "worker-b") == 2,
+                    "The player's stored exchange lost content or the whisper audience.");
+                string visitPrompt = Json.Serialize(TavernHousePromptTranscript(state, "visit"));
+                string scenePrompt = Json.Serialize(TavernHousePromptTranscript(state));
+                Require(visitPrompt.Contains("The crops are good.") && !visitPrompt.Contains("Welcome.")
+                    && scenePrompt.Contains("Welcome.") && !scenePrompt.Contains("Marunath") && !scenePrompt.Contains("Pen Cannoc")
+                    && !scenePrompt.Contains("Where is Lena?") && !scenePrompt.Contains("Where is Ira?"),
+                    "Tavern prompt history exposed a current sighting, hidden utterance, or unrelated phase.");
+            });
+            Check("restored_picked_sighting_recovers_without_id_or_second_dispatch", () => {
+                var state = TestDict("campaignId", "campaign", "timelineId", "timeline", "townId", "town",
+                    "conversationSessionId", "venue", "status", "visiting", "playerHeroStringId", "player",
+                    "transcriptRevision", 4, "transcript", new List<Dictionary<string, object>>());
+                const string text = "Have you seen Lena lately?", speaker = "worker-b", turn = "beat", request = "beat_worker_b";
+                var chat = TestDict("conversationSessionId", "venue_visit", "sceneTurnId", turn,
+                    "playerTurnId", turn, "speakerHeroStringId", speaker, "playerText", text, "pickedLocalSightingSubjectId", "lena");
+                string sourceHash = TavernHouseHash(Json.Serialize(new[] { text, speaker, turn }));
+                int dispatches = 0, recoveries = 0;
+                var original = DispatchTavernHouseDialogue(state, request, "picked_hash", chat,
+                    () => { dispatches++; return TestDict("ok", false); }, _ => null, () => { }, sourceHash);
+                Require(!ReadBool(original, "ok", true) && dispatches == 1, "The original marker was not established.");
+                var receipt = TestDict("participantHeroIds", new[] { speaker });
+                var restored = ReadDictionary(BuildTavernHouseConfirmationResponse(state, receipt, true), "pendingTurn");
+                Require(ReadString(restored, "playerText", "") == text && !restored.ContainsKey("pickedLocalSightingSubjectId")
+                    && !restored.ContainsKey("sightingSourceHash"), "The resumed UI received internal picked sighting state.");
+                chat.Remove("pickedLocalSightingSubjectId");
+                var recovered = DispatchTavernHouseDialogue(state, request, sourceHash, chat,
+                    () => { dispatches++; return null; }, _ => { recoveries++; return TestDict("ok", true, "reply", "The name is familiar."); }, () => { });
+                Require(ReadBool(recovered, "ok", false) && dispatches == 1 && recoveries == 1,
+                    "The restored exact contribution did not recover, or called the writer again.");
+                chat["playerText"] = "Have you seen Ira lately?";
+                var rejected = DispatchTavernHouseDialogue(state, request, sourceHash, chat,
+                    () => { dispatches++; return null; }, _ => { recoveries++; return recovered; }, () => { });
+                Require(ReadString(rejected, "code", "") == "pending_dialogue" && dispatches == 1 && recoveries == 1,
+                    "Edited text was allowed to enter picked-identity recovery.");
+            });
             Check("permanent_recruitment_requires_own_current_consent", () => {
                 Require(TavernHouseHasPermanentRecruitmentConsent("I will join your clan as a companion for 100 denars."), "Clear paid permanent consent was rejected.");
                 Require(TavernHouseHasPermanentRecruitmentConsent("I agree. I join your clan as your companion, freely."), "Clear free permanent consent was rejected.");
@@ -266,6 +314,30 @@ namespace ReignServer
                         pending => RecoverTavernHouseDialogueRow(state, pending, exchange), () => SaveTavernHouseSession(path, state));
                     Require(providerCalls == 1 && DialogueService.IsDelimitedSpeechOnlyResponse(recoveredSpeech)
                         && ReadString(recoveredSpeech, "reply", "") == "Welcome.", "Venue recovery lost the speech-only receipt or repeated generation.");
+                    exchange["accepted_output_contract"] = DialogueService.LocalSightingTranscriptContract;
+                    exchange["event_id"] = "accepted_sighting";
+                    exchange["local_sighting_acceptance"] = Json.Serialize(TestDict(
+                        "result", "familiar", "sceneTurnId", "beat", "questionDigest", "digest", "receiptId", "accepted_sighting"));
+                    var recoveredSighting = DispatchTavernHouseDialogue(state, "request", "hash", chat, provider,
+                        pending => RecoverTavernHouseDialogueRow(state, pending, exchange), () => SaveTavernHouseSession(path, state));
+                    Require(providerCalls == 1 && !TavernHouseDialogueAllowsTerms(recoveredSighting)
+                        && ReadString(ReadDictionary(recoveredSighting, "localSightingAcceptance"), "receiptId", "") == "accepted_sighting",
+                        "Venue recovery discarded the sighting disposition or attempted to renegotiate.");
+                    Require(!TavernHouseDialogueAllowsTerms(TestDict("ok", true, "localSightingTranscriptOnly", true)),
+                        "A live sighting can trigger venue terms.");
+                    string privateSession = "venue_negotiation_whisper_madam_beat", privateTurn = "beat_whisper_madam";
+                    var privateSource = CloneDictionary(chat);
+                    privateSource["conversationSessionId"] = privateSession;
+                    privateSource["sceneTurnId"] = privateTurn;
+                    exchange["payload_json"] = Json.Serialize(DialogueService.BuildConversationTurnStoragePayload(privateSource));
+                    var recoveredWhisper = RecoverTavernHouseDialogueRow(state, ReadDictionary(state, "pendingDialogue"), exchange,
+                        privateSession, privateTurn);
+                    Require(ReadString(recoveredWhisper, "privateAudienceHeroStringId", "") == "madam"
+                        && !TavernHouseDialogueAllowsTerms(recoveredWhisper),
+                        "A recovered whisper lost its exact audience or transcript-only disposition.");
+                    Require(Rejects(() => RecoverTavernHouseDialogueRow(state, ReadDictionary(state, "pendingDialogue"), exchange)),
+                        "A whisper was recoverable as a public response.");
+                    exchange["payload_json"] = Json.Serialize(DialogueService.BuildConversationTurnStoragePayload(chat));
                     Require(ReadDictionaryList(state, "transcript").Count == 0, "Recovery fabricated a player turn before the completed response is checkpointed.");
                     var unknown = DispatchTavernHouseDialogue(state, "request", "hash", chat, provider, _ => null, () => SaveTavernHouseSession(path, state));
                     Require(providerCalls == 1 && ReadString(unknown, "code", "") == "uncertain_dialogue", "An uncertain provider outcome was repeated.");

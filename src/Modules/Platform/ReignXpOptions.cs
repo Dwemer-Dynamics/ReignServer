@@ -51,6 +51,7 @@ namespace ReignServer
                 ["ok"] = true,
                 ["reignXpEnabled"] = ReadBool(settings, "reignXpEnabled", true),
                 ["reignXpMultiplier"] = multiplier,
+                [LocalSightingDistanceKey] = LocalSightingDistance(settings),
                 ["playerApproaches"] = PlayerApproachOptionsForClient(settings),
                 ["npcLives"] = NpcLivesOptionsForClient(settings),
                 ["rulers"] = RulerOptionsForClient(settings),
@@ -86,7 +87,7 @@ namespace ReignServer
         :is(#options,#npclivesdiagnostics) .xpError{color:#C35B32} :is(#options,#npclivesdiagnostics) #reignXpStatus{min-height:1.5em;margin-top:12px}
       </style>
       <h2>Options</h2>
-" + SpeechOptionsHtml() + @"
+" + SpeechOptionsHtml() + LocalSightingOptionsHtml() + @"
       <div class='xpOptions'>
         <h3>Experience gains</h3>
         <label class='xpRow'><input id='reignXpEnabled' type='checkbox' checked onchange='renderReignXpOptions()'> Reign XP Gain</label>
@@ -165,6 +166,6 @@ namespace ReignServer
       }catch(error){status.className='xpError';status.textContent=error.message;}
       finally{button.disabled=false;}
     }
-    renderReignXpOptions();" + SpeechOptionsScript() + CorrespondenceOptionsScript() + BanterOptionsScript() + PlayerApproachOptionsScript() + NpcLivesOptionsScript() + WarEconomyOptionsScript() + RulerOptionsScript() + AnnouncementOptionsScript() + PersonalGossipOptionsScript();
+    renderReignXpOptions();" + SpeechOptionsScript() + CorrespondenceOptionsScript() + BanterOptionsScript() + PlayerApproachOptionsScript() + NpcLivesOptionsScript() + WarEconomyOptionsScript() + RulerOptionsScript() + AnnouncementOptionsScript() + PersonalGossipOptionsScript() + LocalSightingOptionsScript();
     }
 }

@@ -165,6 +165,8 @@ namespace ReignServer
                 }
 
                 var spokenResults = results.Where(r => ReadBool(r, "ok", false)
+                    && ReadString(r, "privateAudienceHeroStringId", "").Length == 0
+                    && !ReadBool(r, "localSightingTranscriptOnly", false)
                     && ReadString(r, "participation", "speak") != "quiet"
                     && !string.IsNullOrWhiteSpace(ReadString(r, "reply", ""))).ToList();
                 Dictionary<string, object> speakerPayload = new Dictionary<string, object>(request, StringComparer.OrdinalIgnoreCase)
@@ -186,7 +188,7 @@ namespace ReignServer
                 // single-speaker packets when the envelope lacks a given field.
                 foreach (string field in new[] { "attendees", "sceneParticipants", "localPresence",
                     "groupHistoryContext", "gossipPresence", "gossipClockEpoch", "gossipReadyNonces",
-                    "worldDay", "timelineId", "worldHistorySequence", "conversationDateLabel" })
+                    "worldDay", "timelineId", "worldHistorySequence", "conversationDateLabel", "localSightingInquiries", "pickedLocalSightingSubjectId" })
                 {
                     if (payload.TryGetValue(field, out var shared)) speakerPayload[field] = shared;
                 }
@@ -389,7 +391,8 @@ namespace ReignServer
                 "conversationSceneState", "conversationSceneResolution",
                 "suggestedActions", "queuedActions", "actionErrors",
                 "identityIntroductionResults", "conversationExchange",
-                "construction", "structuredActionDecision", "repairStatus", "conversationGrounding", "inputReceipt"
+                "construction", "structuredActionDecision", "repairStatus", "conversationGrounding", "inputReceipt",
+                "privateAudienceHeroStringId", "localSightingTranscriptOnly", "localSightingAcceptance"
             })
             {
                 if (response.ContainsKey(key))
@@ -413,6 +416,7 @@ namespace ReignServer
 
         internal static bool SocialConversationResultAllowsEffects(Dictionary<string, object> result) =>
             !DialogueService.IsDelimitedSpeechOnlyResponse(result)
+            && !ReadBool(result, "localSightingTranscriptOnly", false)
             && !ReadBool(result, "conversationGroundingFailed", false)
             && ReadString(ReadDictionary(result, "conversationGrounding"), "status", "") != "unresolved"
             && ReadBool(ReadDictionary(result, "repairStatus"), "allChecksCleared", true);

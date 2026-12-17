@@ -60,7 +60,7 @@ namespace ReignServer
                         ["sha256"] = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(), ["referenceCell"] = images.Count + 1 });
                     images.Add(bytes);
                 }
-                string transcript = Json.Serialize(ReadDictionaryList(state, "transcript"));
+                string transcript = Json.Serialize(CharactersService.TavernHousePromptTranscript(state));
                 string cacheKey = CharactersService.TavernHouseHash(ReadString(state, "campaignId", "") + "|" + ReadString(state, "timelineId", "") + "|" + ReadString(payload, "visitId", "")
                     + "|" + kind + "|" + (kind == "look_again" ? CharactersService.TavernHouseHash(transcript) : "arrival") + "|" + promptRevision + "|" + Json.Serialize(sourceHashes));
                 int imageRevision;
