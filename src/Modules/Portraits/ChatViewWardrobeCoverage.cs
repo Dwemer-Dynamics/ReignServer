@@ -65,13 +65,13 @@ namespace ReignServer
         }
 
         private static bool ChatViewCoverageActorContinuous(string id, Dictionary<string, object> source,
-            List<Dictionary<string, object>> window, int selectedIndex)
+            List<Dictionary<string, object>> window, int selectedIndex, bool followActor = false)
         {
             int start = window.IndexOf(source);
             if (start < 0 && !ReadStringList(source, "wardrobeActorIds").Contains(id, StringComparer.Ordinal)) return false;
             string scope = ChatViewWardrobeFrameScope(ReadDictionary(source, "frame"));
             return window.Skip(Math.Max(0, start)).Take(selectedIndex - Math.Max(0, start) + 1).All(t =>
-                ChatViewWardrobeFrameScope(ReadDictionary(t, "frame")) == scope
+                (followActor || ChatViewWardrobeFrameScope(ReadDictionary(t, "frame")) == scope)
                 && ReadDictionaryList(ReadDictionary(t, "frame"), "actors").Any(a => ReadString(a, "id", "") == id));
         }
 
@@ -84,7 +84,8 @@ namespace ReignServer
                 throw new InvalidDataException("The View clothing coverage contract is unsupported.");
             var window = ReadDictionaryList(identity, "window");
             var earlier = ReadDictionaryList(ReadDictionary(identity, "wardrobeHistory"), "sources");
-            var changes = wardrobe ? ValidateChatViewWardrobe(scene, window, earlier) : new List<Dictionary<string, object>>();
+            bool followActor = ReadString(identity, "sessionContract", "") == ChatViewSessionContract;
+            var changes = wardrobe ? ValidateChatViewWardrobe(scene, window, earlier, followActor) : new List<Dictionary<string, object>>();
             if (version.Length == 0) return changes; // Frozen v1 jobs retain their original semantics.
             var sources = earlier.Concat(window).ToList();
             var selected = window.Single(t => ReadString(t, "turnId", "") == ReadString(scene, "selectedTurnId", ""));
@@ -134,7 +135,7 @@ namespace ReignServer
                 if (!new[] { "changes", "portrait" }.Contains(decision) || reason.Trim().Length < 8 || reason.Length > 400
                     || (actor != null) != (decision == "changes")) throw new InvalidDataException("A character's clothing decision contradicts its validated changes or lacks an explanation.");
                 var applicable = hints.Where(h => ReadStringList(h, "characterIds").Contains(id, StringComparer.Ordinal) && HasRelevantPrefix(h)
-                    && ChatViewCoverageActorContinuous(id, sources.Single(t => ReadString(t, "turnId", "") == ReadString(h, "turnId", "")), window, selectedWindow))
+                    && ChatViewCoverageActorContinuous(id, sources.Single(t => ReadString(t, "turnId", "") == ReadString(h, "turnId", "")), window, selectedWindow, followActor))
                     .ToDictionary(h => ReadString(h, "evidenceId", ""), StringComparer.Ordinal);
                 var resolutions = ChatViewObjectArray(row, "evidence", applicable.Count, applicable.Count);
                 var reviewed = new HashSet<string>(StringComparer.Ordinal);
@@ -171,7 +172,7 @@ namespace ReignServer
                         var source = sources.SingleOrDefault(t => ReadString(t, "turnId", "") == ReadString(citation, "turnId", ""));
                         if (source == null) throw new InvalidDataException("A clothing review cites an unavailable source.");
                         var proof = ChatViewQuoteSpan(citation, source);
-                        if (!BeforeMoment(proof) || !ChatViewCoverageActorContinuous(id, source, window, selectedWindow))
+                        if (!BeforeMoment(proof) || !ChatViewCoverageActorContinuous(id, source, window, selectedWindow, followActor))
                             throw new InvalidDataException("A clothing review cites future or unrelated evidence.");
                         contextualized |= ReadString(proof, "turnId", "") == ReadString(hint, "turnId", "")
                             && ReadInt(proof, "start", 0) <= ReadInt(hint, "start", 0)

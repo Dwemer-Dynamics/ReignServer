@@ -18,6 +18,7 @@ namespace ReignServer
             }
             void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
             bool Reject(Action action) { try { action(); return false; } catch (InvalidDataException) { return true; } catch (InvalidOperationException) { return true; } }
+            RunChatViewSessionChecks(Check, Require, results);
             RunChatViewAppearanceChecks(Check, Require);
             RunChatViewWardrobeChecks(Check, Require);
             var frame = TestDict("actors", new[] { TestDict("id", "player", "name", "Player"), TestDict("id", "ira", "name", "Ira"), TestDict("id", "rhagaea", "name", "Rhagaea") },
@@ -134,8 +135,65 @@ namespace ReignServer
                         DialogueService.InsertConversationTurn(c, e + "_n" + i, "view_session", e, exchange * 20 + i + 1, e, "npc", ids[i], ids[i], "They receive the letter and nod.", "party_chat", 4, 100, "camp", participants, payload);
                 }
                 var request = TestDict("campaignId", campaign, "sessionId", "view_session", "playerId", "player", "timelineId", "main", "worldDay", 5d);
+                bool CannotRead()
+                {
+                    try { DialogueService.ReadChatViewWindow(c, request); return false; }
+                    catch (InvalidOperationException) { return true; }
+                }
+                Check("missing_click_never_falls_forward", CannotRead());
+                request["throughNpcCount"] = 10;
+                request["throughExchangeId"] = "e6";
+                Check("unfinished_group_never_falls_back", CannotRead());
+                request["throughExchangeId"] = "e5";
+                request["throughNpcCount"] = 9;
+                Check("late_reply_same_exchange_refused", CannotRead());
+                request["throughNpcCount"] = 10;
                 var window = DialogueService.ReadChatViewWindow(c, request);
-                Check("four_complete_groups_beyond_ui_tail", window.Count == 44 && window.Select(t => ReadString(t, "exchangeId", "")).Distinct().SequenceEqual(new[] { "e2", "e3", "e4", "e5" }));
+                Check("whole_session_including_first_group", window.Count == 55 && window.Select(t => ReadString(t, "exchangeId", "")).Distinct().SequenceEqual(new[] { "e1", "e2", "e3", "e4", "e5" }));
+                using (var transaction = c.BeginTransaction())
+                {
+                    void Opening(int order, string text, List<string> audience, Dictionary<string, object> scope, double day = 4) =>
+                        DialogueService.InsertConversationTurn(c, "start" + order, "view_session", "start" + order, order, "start" + order, "npc",
+                            "npc0", "Npc", text, "party_chat", day, 100, "camp", audience, scope);
+                    var alternate = CloneDictionary(payload);
+                    alternate["timelineId"] = "other";
+                    Opening(1, "The first visible speaker enters the tent.", participants, payload);
+                    Opening(2, "Hidden by audience.", ids, payload);
+                    Opening(3, "Hidden by timeline.", participants, alternate);
+                    Opening(4, "Hidden by time.", participants, payload, 6);
+                    var visible = DialogueService.ReadChatViewWindow(c, request);
+                    Check("opening_and_mixed_visibility", visible.Count == 56 && ReadString(visible[0], "turnId", "") == "start1"
+                        && visible.Skip(1).Select(t => ReadString(t, "turnId", "")).SequenceEqual(window.Select(t => ReadString(t, "turnId", ""))));
+                    var opening = CloneDictionary(request);
+                    opening["throughExchangeId"] = "start1";
+                    opening["throughNpcCount"] = 1;
+                    var first = DialogueService.ReadChatViewWindow(c, opening);
+                    Check("framed_visible_npc_opening", first.Count == 1 && ReadString(first[0], "turnId", "") == "start1");
+                    transaction.Rollback();
+                }
+                using (var transaction = c.BeginTransaction())
+                {
+                    var wait = CloneDictionary(payload);
+                    wait["partyChatWait"] = true;
+                    const string waitId = "view_session_wait_00000000000000000000000000000001";
+                    DialogueService.InsertConversationTurn(c, waitId + "_npc_npc0", "view_session", "wait", 150, waitId, "npc",
+                        "npc0", "Npc", "I put down the cup while you wait.", "party_chat", 4, 100, "camp", participants, wait);
+                    var clicked = CloneDictionary(request);
+                    clicked["throughExchangeId"] = waitId;
+                    clicked["throughNpcCount"] = 1;
+                    var waited = DialogueService.ReadChatViewWindow(c, clicked);
+                    Check("npc_only_wait_retains_prior_player_and_visible_reply", ReadString(waited[0], "turnId", "") == "e1_p"
+                        && ReadString(waited.Last(), "turnId", "") == waitId + "_npc_npc0"
+                        && waited.Count(t => ReadString(t, "exchangeId", "") == waitId) == 1);
+                    transaction.Rollback();
+                }
+                using (var transaction = c.BeginTransaction())
+                {
+                    DialogueService.InsertConversationTurn(c, "no_frame", "view_session", "legacy", 5, "legacy", "npc", "npc0", "Npc",
+                        "This legacy reply has no historical snapshot.", "party_chat", 4, 100, "camp", participants, TestDict("timelineId", "main"));
+                    Check("legacy_missing_frame_refuses_partial_session", CannotRead());
+                    transaction.Rollback();
+                }
                 request["throughExchangeId"] = "e3";
                 Check("click_boundary_excludes_later_replies", DialogueService.ReadChatViewWindow(c, request).Count == 33);
                 request["playerId"] = "foreign";
@@ -169,6 +227,26 @@ namespace ReignServer
                 request["requestId"] = new string('b', 32); request["worldDay"] = 5d;
                 Check("transport_retry_uses_admitted_job", ReadString(ChatViewApi(request, "start"), "jobId", "") == ReadString(job, "jobId", ""));
                 Check("same_timeline_archive_visible", DialogueService.ChatViewJobVisible(c, job, request));
+                var currentJob = CloneDictionary(job);
+                currentJob["anchorExchangeId"] = "e5";
+                ReadDictionary(currentJob, "identity")["sessionContract"] = ChatViewSessionContract;
+                SaveChatViewJob(c, currentJob);
+                var currentRequest = CloneDictionary(request);
+                currentRequest["throughExchangeId"] = "e5";
+                currentRequest["jobId"] = ReadString(currentJob, "jobId", "");
+                currentRequest["includeImage"] = false;
+                Check("session_retry_same_click", ReadBool(ChatViewApi(currentRequest, "start"), "ok", false)
+                    && !ReadBool(ChatViewApi(request, "start"), "ok", false));
+                DialogueSelfTestStore.UpdateConversationTurns11(c, TestDict("id", "e1_n0", "text", "A corrected opening."));
+                Check("earlier_edit_hides_image", !DialogueService.ChatViewJobVisible(c, currentJob, currentRequest));
+                DialogueSelfTestStore.UpdateConversationTurns11(c, TestDict("id", "e1_n0", "text", "They receive the letter and nod."));
+                Check("prior_words_recovered", DialogueService.ChatViewJobVisible(c, currentJob, currentRequest));
+                DialogueSelfTestStore.UpdateConversationTurns12(c, TestDict("id", "e1_n0"));
+                Check("earlier_revocation_blocks_all_reads", !ReadBool(ChatViewApi(currentRequest, "state"), "ok", false)
+                    && !ReadBool(ChatViewApi(currentRequest, "start"), "ok", false)
+                    && ReadDictionaryList(ChatViewApi(currentRequest, "archive"), "entries").Count == 0
+                    && ReadDictionaryList(ChatViewApi(currentRequest, "list"), "entries").Count == 0);
+                DialogueSelfTestStore.UpdateConversationTurns13(c, TestDict("id", "e1_n0", "text", "They receive the letter and nod.", "status", "active"));
                 var playerJob = CloneDictionary(job);
                 playerJob["scene"] = TestDict("selectedTurnId", "e5_p");
                 Check("player_anchor_archive_binds_original_source",
@@ -196,6 +274,7 @@ namespace ReignServer
                     Check("restored_archive_requires_verified_binding", !DialogueService.ChatViewJobVisible(recovered, job, request));
                     DialogueService.BindRecoveredMemorySources(recovered, "main", "restored_view", 1, "view_head");
                     Check("verified_restore_preserves_memory_image", DialogueService.ChatViewJobVisible(recovered, job, request));
+                    Check("verified_restore_preserves_session_image", DialogueService.ChatViewJobVisible(recovered, currentJob, request));
                     Check("verified_restore_preserves_complete_window", DialogueService.ReadChatViewWindow(recovered, request).Count == 33);
                 }
             }
@@ -259,6 +338,10 @@ namespace ReignServer
                 File.WriteAllText(Path.Combine(root, ChatViewPhotoPromptName), ChatViewPhotoPrompt);
                 MigrateChatViewPromptDefaults(root);
                 check("shipped_legacy_defaults_migrate_without_old_outfit_rule", () => require(File.ReadAllText(Path.Combine(root, ChatViewSelectionPromptName)) == ChatViewCurrentSelectionPrompt && File.ReadAllText(Path.Combine(root, ChatViewPhotoPromptName)) == ChatViewCurrentPhotoPrompt, "Saved shipped defaults were not migrated."));
+                File.WriteAllText(Path.Combine(root, ChatViewSelectionPromptName), ChatViewFourExchangeSelectionPrompt);
+                File.WriteAllText(Path.Combine(root, ChatViewPhotoPromptName), ChatViewFourExchangePhotoPrompt);
+                MigrateChatViewPromptDefaults(root);
+                check("four_exchange_defaults_migrate_to_session", () => require(File.ReadAllText(Path.Combine(root, ChatViewSelectionPromptName)) == ChatViewCurrentSelectionPrompt && File.ReadAllText(Path.Combine(root, ChatViewPhotoPromptName)) == ChatViewCurrentPhotoPrompt, "A saved four-exchange default overrode the session contract."));
                 File.WriteAllText(Path.Combine(root, ChatViewPhotoPromptName), "My custom documentary lighting.");
                 MigrateChatViewPromptDefaults(root); MigrateChatViewPromptDefaults(root);
                 check("prompt_migration_is_idempotent_and_preserves_user_edits", () => require(File.ReadAllText(Path.Combine(root, ChatViewPhotoPromptName)) == "My custom documentary lighting.", "User-edited prompt was overwritten."));

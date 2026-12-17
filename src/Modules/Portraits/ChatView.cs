@@ -57,43 +57,58 @@ namespace ReignServer
                 if (action != "start") return ChatViewError("Unknown View operation.");
                 string requestId = ReadString(request, "requestId", "");
                 if (!Guid.TryParseExact(requestId, "N", out _)) return ChatViewError("A unique View request identity is required.");
+                Dictionary<string, object> Replay(Dictionary<string, object> stored)
+                {
+                    var frozen = TryParseJsonObject(ReadString(stored, "payload_json", "{}"));
+                    if (ReadDictionary(frozen, "identity")?.ContainsKey("sessionContract") == true)
+                    {
+                        string edge = ReadString(frozen, "anchorExchangeId", "");
+                        int count = ReadDictionaryList(ReadDictionary(frozen, "identity"), "window")
+                            .Count(t => ReadString(t, "exchangeId", "") == edge && ReadString(t, "role", "") == "npc");
+                        if (ReadString(request, "throughExchangeId", "") != edge || ReadInt(request, "throughNpcCount", 1) != count)
+                            return ChatViewError("This View request belongs to a different conversation boundary.");
+                    }
+                    return DialogueService.ChatViewJobVisible(connection, frozen, request)
+                        ? ChatViewResponse(campaign, frozen, false)
+                        : ChatViewError("This image is no longer available in the current conversation timeline.");
+                }
                 var admitted = PortraitsStore.SelectChatViewRequests(connection, TestDict("request", requestId, "player", player, "session", session, "timeline", timeline)).SingleOrDefault();
-                if (admitted != null) return ChatViewResponse(campaign, TryParseJsonObject(ReadString(admitted, "payload_json", "{}")), false);
+                if (admitted != null) return Replay(admitted);
                 var window = DialogueService.ReadChatViewWindow(connection, request);
-                var wardrobeHistory = ReadChatViewWardrobeHistory(connection, request, window);
+                // The whole session is already present. Do not append a second, nomination-only history.
+                var wardrobeHistory = TestDict("sources", new List<Dictionary<string, object>>(), "coverage", "full_session_review_required");
                 var clothingEvidence = ReadChatViewCoverageEvidence(connection, session, window, wardrobeHistory);
-                if (Json.Serialize(ChatViewClothingSelectionInput(window, wardrobeHistory, clothingEvidence)).Length > 180000)
-                    throw new InvalidOperationException("The scene and retained clothing evidence exceed the View input limit; no source was truncated.");
+                ChatViewSessionInput(window, wardrobeHistory, clothingEvidence, player);
                 var settings = CloneDictionary(SettingsService.LoadSettings());
                 var profile = ResolveImageGenerationProfile(settings, "scenery");
                 var capability = ChatViewImageCapability(profile);
                 MigrateChatViewPromptDefaults();
                 string selectionPrompt = ChatViewEffectivePrompt(ChatViewSelectionPromptName, PromptService.LoadPromptTemplate(ChatViewSelectionPromptName));
                 string photoPrompt = ChatViewEffectivePrompt(ChatViewPhotoPromptName, PromptService.LoadPromptTemplate(ChatViewPhotoPromptName));
-                string promptRevision = DialogueService.PromptHash(selectionPrompt + "|" + photoPrompt + "|" + ChatViewReferenceContract + "|" + ChatViewWardrobeContract);
+                string promptRevision = DialogueService.PromptHash(ChatViewSessionContract + "|" + selectionPrompt + "|" + photoPrompt + "|" + ChatViewReferenceContract + "|" + ChatViewWardrobeContract);
                 var hashes = new Dictionary<string, object>(StringComparer.Ordinal);
-                foreach (var actor in window.SelectMany(t => ReadDictionaryList(ReadDictionary(t, "frame"), "actors")).GroupBy(p => ReadString(p, "id", "")).Select(g => g.First()))
+                foreach (var actor in ReadDictionaryList(ReadDictionary(window.Last(), "frame"), "actors"))
                 {
                     string actorId = ReadString(actor, "id", "");
                     string path = ResolveChatViewPortraitPath(campaign, actorId);
                     hashes[actorId] = File.Exists(path) && new FileInfo(path).Length <= 32 * 1024 * 1024 ? Sha256Hex(File.ReadAllBytes(path)) : "missing";
                 }
                 var identity = TestDict("schema", DialogueService.ChatViewVersion, "campaignId", campaign, "timelineId", timeline, "sessionId", session,
-                    "selectionPrompt", selectionPrompt, "photoPrompt", photoPrompt, "referenceContract", ChatViewReferenceContract,
+                    "sessionContract", ChatViewSessionContract, "selectionPrompt", selectionPrompt, "photoPrompt", photoPrompt, "referenceContract", ChatViewReferenceContract,
                     "wardrobeContract", ChatViewWardrobeContract, "wardrobeHistory", wardrobeHistory,
                     "wardrobeCoverageContract", ChatViewCoverageContract, "wardrobeCoverageEvidence", clothingEvidence,
                     "playerId", player, "window", window, "referenceHashes", hashes, "capability", capability,
                     "dialogueProvider", ReadString(settings, "llmProvider", ""), "dialogueModel", ActionPipelineService.ModelForRequest(settings, "dialogue"),
-                    "dialogueOptions", ChatViewDialogueOptions(settings), "promptRevision", promptRevision);
+                    "writerOutputTokens", ChatViewOutputReserve(settings), "dialogueOptions", ChatViewDialogueOptions(settings), "promptRevision", promptRevision);
                 string jobId = DialogueService.PromptHash(Json.Serialize(identity)), key = campaign + "|" + jobId;
                 lock (ChatViewCreationGate)
                 {
                     // The first transport attempt may have admitted while this request read its sources.
                     admitted = PortraitsStore.SelectChatViewRequests(connection, TestDict("request", requestId, "player", player, "session", session, "timeline", timeline)).SingleOrDefault();
-                    if (admitted != null) return ChatViewResponse(campaign, TryParseJsonObject(ReadString(admitted, "payload_json", "{}")), false);
+                    if (admitted != null) return Replay(admitted);
                     var old = PortraitsStore.SelectChatViewJobs3(connection, TestDict("id", jobId)).SingleOrDefault();
                     void bindRequest() => PortraitsStore.InsertOrIgnoreChatViewRequests(connection, TestDict("request", requestId, "session", session, "timeline", timeline, "player", player, "job", jobId));
-                    if (old != null) { bindRequest(); return ChatViewResponse(campaign, TryParseJsonObject(ReadString(old, "payload_json", "{}")), false); }
+                    if (old != null) { bindRequest(); return Replay(old); }
                     if (ChatViewWorkers.Count >= 8) return ChatViewError("The View queue is full. Try again when an image finishes.");
                     var job = TestDict("jobId", jobId, "campaignId", campaign, "timelineId", timeline, "sessionId", session, "playerId", player,
                         "status", "preparing", "caption", "Preparing a view of this scene…", "createdTs", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -178,6 +193,8 @@ namespace ReignServer
                 using var c = ReignDatabase.OpenCampaignConnection(campaign);
                 if (PortraitsStore.SelectChatViewJobs4(c, TestDict("id", id)).Count == 0)
                     throw new OperationCanceledException("The originating View job is no longer in this save.");
+                if ((ReadString(job, "status", "") is "selecting" or "generating") && !DialogueService.ChatViewJobVisible(c, job, job))
+                    throw new InvalidOperationException("View's accepted session changed before provider dispatch.");
                 SaveChatViewJob(c, job);
             }
             await ChatViewGate.WaitAsync().ConfigureAwait(false);
@@ -193,16 +210,17 @@ namespace ReignServer
                 if (coverageContract.Length > 0 && (coverageContract != ChatViewCoverageContract || !clothingContract))
                     throw new InvalidDataException("The View clothing coverage contract is unsupported.");
                 var history = ReadDictionary(identity, "wardrobeHistory");
-                string selectionData = clothingContract ? Json.Serialize(ChatViewClothingSelectionInput(window, history,
-                    coverageContract.Length == 0 ? null : ReadDictionaryList(identity, "wardrobeCoverageEvidence"))) : Json.Serialize(ChatViewSelectionWindow(window));
-                var envelope = DialogueService.BuildSimplePromptEnvelope("chat_view", "chat_view", ReadString(identity, "selectionPrompt", ""), selectionData);
-                var reply = PersistenceService.WithCampaignReadLeaseSuspended(() => LlmProviderService.ChatWithLlm(TestDict("requestType", "chat_view", "campaignId", campaign, "model", ReadString(identity, "dialogueModel", ""),
-                    "correlationId", "view_" + id, "messages", envelope.Messages, "promptEnvelope", envelope.Diagnostics,
-                    "singleProviderAttempt", true, "response_format", TestDict("type", "json_object")), null, () => !current(), settings));
+                var selectionData = ChatViewSessionInput(window, history, ReadDictionaryList(identity, "wardrobeCoverageEvidence"),
+                    ReadString(identity, "playerId", ""));
+                var envelope = DialogueService.ChatViewSessionEnvelope(ReadString(identity, "selectionPrompt", ""), selectionData);
+                var writerRequest = ChatViewWriterRequest(identity, envelope, campaign, id);
+                var reply = PersistenceService.WithCampaignReadLeaseSuspended(() =>
+                    LlmProviderService.ChatWithLlm(writerRequest, null, () => !current(), settings));
                 if (!ReadBool(reply, "ok", false)) throw new InvalidOperationException(ReadString(reply, "error", "The scene could not be selected."));
                 job["selectionReturned"] = true;
                 var scene = TryParseJsonObject(ReadString(reply, "content", ""));
                 ValidateChatViewScene(scene, window);
+                ValidateChatViewSessionState(identity, scene);
                 var wardrobe = ValidateChatViewClothingPlan(identity, scene);
                 if (coverageContract.Length > 0)
                     job["wardrobeCoverageReceipt"] = TestDict("contract", coverageContract, "actors", ReadDictionaryList(scene, "wardrobeCoverageReceipt"),
@@ -229,9 +247,7 @@ namespace ReignServer
                     referenceReceipts.Add(ChatViewReferenceReceipt(campaign, actor, path, bytes));
                 }
                 byte[] sheet = ComposeChatViewReferences(portraits);
-                string mapping = string.Join("\n", cast.Select((actor, index) => "Cell " + (index + 1) + " = " + actor + " ("
-                    + ReadString(actors.First(a => ReadString(a, "id", "") == actor), "name", actor) + ")"));
-                string prompt = ComposeChatViewImagePrompt(identity, scene, mapping, wardrobe);
+                string prompt = ComposeChatViewImagePrompt(identity, scene, "", wardrobe);
                 job["references"] = referenceReceipts;
                 job["prompt"] = prompt; job["compositeSha256"] = Sha256Hex(sheet);
                 job["status"] = "generating"; job["imageAttempted"] = true; persist();
