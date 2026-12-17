@@ -197,6 +197,29 @@ namespace ReignServer
                         "Accepted opening speech and the heard/contact receipt commit together with no empty player source.");
                     Check("individual_heard_opening_cannot_restart", !PrepareIndividualNpcOpening(campaign, "npc", CloneDictionary(individualOpening)),
                         "A heard invitation cannot reauthorize an empty NPC-first opening.");
+                    const string lordQuestion = "Where is Lena?";
+                    var lordReply = CloneDictionary(individualOpening);
+                    lordReply["playerText"] = lordQuestion;
+                    lordReply["approachOpening"] = false;
+                    lordReply["authoritativeApproachOpening"] = false;
+                    lordReply["turnType"] = "player_reply";
+                    lordReply["worldDay"] = 15d;
+                    lordReply["sceneTurnId"] = "lord_reply";
+                    string witness = Enumerable.Range(0, 100).Select(i => "l_" + i).First(key =>
+                        Reign.Shared.Dialogue.LocalSightingInquiry.Draw(campaign, key, "lena", 21600) == 1);
+                    var sample = TestDict("observerId", "npc", "campaignId", campaign, "version", 1, "distance", 15,
+                        "sampleMinute", 21600, "result", "partial", "questionDigest", Reign.Shared.Dialogue.LocalSightingInquiry.Digest(lordQuestion),
+                        "timelineId", "individual_opening_test", "sceneTurnId", "lord_reply", "subjectId", "lena",
+                        "witnessKey", witness, "name", "Lena", "status", "leading_party");
+                    bool allowedSighting = AcceptsApproachSightingReply(campaign, "npc", lordReply);
+                    string fieldLead = DialogueService.LocalSightingSpeech(lordReply, sample, lordQuestion, campaign, "npc",
+                        "player", allowedSighting ? 15 : -1, out var seal);
+                    Check("accepted_lord_reply_retains_approach_id_and_current_sighting", allowedSighting
+                        && seal != null && fieldLead.Contains("leading a company") && !AcceptsApproachSightingReply(campaign, "other", lordReply),
+                        "The exact heard invitation may retain its ID on a player reply, but may not authorize a different speaker.");
+                    lordReply["approachOpening"] = true;
+                    Check("lord_opener_still_rejects_sighting", !AcceptsApproachSightingReply(campaign, "npc", lordReply),
+                        "A retained invitation cannot authorize a sighting during the opener.");
                     RunJealousyAttentionSelfTests(c, campaign, openingSession, people, Check);
                     RelationshipsSelfTestStore.DeletePlayerAttentionEvents(c);
                     foreach (string key in new[] { PlayerApproachOptions.AttentionKey, PlayerApproachOptions.MasterKey })

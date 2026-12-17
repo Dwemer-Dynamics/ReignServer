@@ -1513,6 +1513,7 @@
     async function loadSettings() {
       const r = await fetch('/api/settings');
       const s = await r.json();
+      if (r.ok && s.ok !== false) loadLocalSightingOptions(s);
       loadReignXpOptions(s);
       ids.forEach(id => {
         const el = document.getElementById(id);
@@ -1694,6 +1695,9 @@
       const button = document.getElementById('saveChangesButton');
       if (button.disabled || !beginWarEconomySave()) return;
       button.disabled = true;
+      const sightingDistance = document.getElementById('localSightingDistance');
+      const sightingLoaded = sightingDistance?.dataset.savedDistance !== undefined;
+      if (sightingLoaded) sightingDistance.disabled = true;
       status.textContent = 'Saving changes...';
       let settingsSaved = false;
       try {
@@ -1711,11 +1715,15 @@
         else if (secretIds.has(id) && el.dataset.hasSavedSecret === 'true' && el.value === el.dataset.savedMask) s[id] = '';
         else s[id] = el.value;
       });
+      if (sightingLoaded && sightingDistance.value !== sightingDistance.dataset.savedDistance)
+        s.localSightingDistance = sightingDistance.valueAsNumber;
       Object.assign(s, npcLivesSettingsForSave(true));
       Object.assign(s, warEconomyPatchForSave());
       Object.assign(s, codexPerformanceLegacyReasoningForSave());
       s.codexOptions = codexPerformanceSettingsForSave();
       const savedSettings = await controlCenterJson('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(s) });
+      if ('localSightingDistance' in s)
+        sightingDistance.dataset.savedDistance = String(savedSettings.localSightingDistance);
       loadWarEconomyOptions(savedSettings);
       settingsSaved = true;
       await savePromptDrafts();
@@ -1727,6 +1735,7 @@
       } catch (e) {
         status.textContent = (settingsSaved ? 'Settings saved; prompts not saved: ' : 'Save failed: ') + e.message;
       } finally {
+        if (sightingLoaded) sightingDistance.disabled = false;
         endWarEconomySave();
       }
     }

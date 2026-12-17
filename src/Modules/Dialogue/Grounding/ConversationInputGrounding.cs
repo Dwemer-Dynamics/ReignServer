@@ -187,6 +187,12 @@ namespace ReignServer
                 "conversationExchange", TestDict("sessionId", ReadString(exchange, "sessionId", ""),
                     "exchangeId", ReadString(exchange, "exchangeId", ""), "turnIds", ReadStringList(exchange, "turnIds"), "acceptedUnit", accepted),
                 "deliveryRecovery", TestDict("status", "accepted_response_recovered", "nativeActionPublication", "not_confirmed"));
+            if (unit.TranscriptOnly)
+            {
+                replay["localSightingTranscriptOnly"] = true;
+                if (unit.LocalSightingAcceptance != null) replay["localSightingAcceptance"] = unit.LocalSightingAcceptance;
+                if (unit.PrivateWhisper) replay["privateAudienceHeroStringId"] = unit.Hero;
+            }
             if (unit.GroupConversation || unit.EventType == "social_event_turn")
                 replay["participation"] = WorldSimulationService.NormalizeSocialEventParticipation(unit.Parsed);
             DialogueStore.UpdateConversationInputReceipts3(connection, TestDict("observer", unit.Hero, "response", Json.Serialize(replay), "now", unit.Timestamp, "id", source.InputId, "generation", source.Generation));
