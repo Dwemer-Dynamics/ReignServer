@@ -15,6 +15,52 @@ namespace ReignServer
             void Check(string id, bool passed, string summary) => results.Add(TestDict(
                 "caseId", "xp_options_" + id, "suite", "interaction_architecture", "passed", passed, "summary", summary));
 
+            var legacySightings = TestDict("reignXpMultiplier", 2d, "privateFixture", "retain");
+            var publicSightings = ReignXpOptionsForClient(legacySightings);
+            Check("local_sightings_legacy_default",
+                Equals(DefaultSettings()[LocalSightingDistanceKey], 15)
+                && Equals(SettingsForUi(legacySightings)[LocalSightingDistanceKey], 15)
+                && Equals(publicSightings[LocalSightingDistanceKey], 15)
+                && !publicSightings.ContainsKey("privateFixture"),
+                "Both projections use 15 for older settings and the gameplay projection excludes private fields.");
+
+            string sightingFile = Path.Combine(Path.GetTempPath(), "reign-sightings-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                CampaignFileService.WriteJsonObject(sightingFile, legacySightings);
+                foreach (int units in new[] { 5, 15, 50 })
+                {
+                    var result = SaveSettingsCore(TestDict(LocalSightingDistanceKey, units), out _, out _, sightingFile);
+                    var stored = ReadSettingsFileForTests(sightingFile);
+                    Check("local_sightings_roundtrip_" + units,
+                        ReadBool(result, "ok", false) && Equals(result[LocalSightingDistanceKey], units)
+                        && Equals(stored[LocalSightingDistanceKey], units)
+                        && Equals(ReignXpOptionsForClient(stored)[LocalSightingDistanceKey], units)
+                        && ReadString(stored, "privateFixture", "") == "retain",
+                        "A partial settings save persists an integer and projects it to Control Center and client.");
+                }
+
+                var unrelated = SaveSettingsCore(TestDict("reignXpMultiplier", 3d), out _, out _, sightingFile);
+                Check("local_sightings_omitted", ReadBool(unrelated, "ok", false)
+                    && LocalSightingDistance(ReadSettingsFileForTests(sightingFile)) == 50,
+                    "An unrelated settings save preserves the selected distance.");
+
+                string before = File.ReadAllText(sightingFile);
+                object[] invalid = { null, false, "15", 4, 51, 15.5m, long.MaxValue,
+                    double.NaN, double.PositiveInfinity, new object[] { 15 }, TestDict("value", 15) };
+                bool rejected = invalid.All(value =>
+                {
+                    var bad = TestDict(LocalSightingDistanceKey, value, "reignXpMultiplier", 4d);
+                    return !ReadBool(SaveSettingsCore(bad, out _, out _, sightingFile), "ok", true)
+                        && Equals(ReignXpOptionsForClient(bad)[LocalSightingDistanceKey], 15);
+                });
+                var alias = SaveSettingsCore(TestDict("LocalSightingDistance", 5), out _, out _, sightingFile);
+                Check("local_sightings_invalid", rejected && !ReadBool(alias, "ok", true)
+                    && File.ReadAllText(sightingFile) == before,
+                    "Invalid values and key aliases are refused before writing. Invalid stored values project 15.");
+            }
+            finally { if (File.Exists(sightingFile)) File.Delete(sightingFile); }
+
             var speechDefaults = SpeechOptionsForClient(TestDict("private", "ignored"));
             Check("speech_legacy", speechDefaults.Count == 3 && (string)speechDefaults["actionNarrator"] == "female"
                 && !(bool)speechDefaults["npcSpeechEnabled"] && !(bool)speechDefaults["streamNanoDialogue"]

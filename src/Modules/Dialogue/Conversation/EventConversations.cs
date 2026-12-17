@@ -220,12 +220,12 @@ namespace ReignServer
             payload.Remove("publicPlayerText");
             payload.Remove("privatePlayerInputForSpeaker");
             payload.Remove("privateAudienceHeroStringId");
-            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId);
-
-            string playerText = ReadFirstString(payload, "playerText", "text", "message");
             bool waitForNpcs = DialogueService.IsPartyChatWait(payload);
             bool approachOpening = ReadBool(payload, "approachOpening", false)
                 || string.Equals(ReadString(payload, "turnType", ""), "npc_approach_opening", StringComparison.OrdinalIgnoreCase);
+            bool localSighting = !waitForNpcs && !approachOpening && DialogueService.IsLocalSightingTurn(payload);
+            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId, allowInterpretation: !localSighting);
+            string playerText = ReadFirstString(payload, "playerText", "text", "message");
             bool tavernInvitation = string.Equals(ReadString(payload, "socialOpeningKind", ""),
                 Reign.Shared.Characters.TavernHouseRules.SocialInvitationOpening, StringComparison.Ordinal);
             if (tavernInvitation && (!approachOpening || partyChatRequest
@@ -256,6 +256,12 @@ namespace ReignServer
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "speakerHeroStringId is required." };
             }
 
+            if (localSighting)
+                return DialogueService.RespondToLocalSighting(payload, campaignId, heroId, eventId, partyChatRequest,
+                    allowLead: !tavernInvitation && !ReadBool(payload, "officialMemoryFirewall", false)
+                        && !string.Equals(ReadString(payload, "templateId", ""), "generated_wilderness", StringComparison.Ordinal));
+            payload.Remove("localSightingInquiries");
+            payload.Remove("pickedLocalSightingSubjectId");
             if (string.IsNullOrWhiteSpace(playerText) && !approachOpening && !waitForNpcs)
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "playerText is required." };

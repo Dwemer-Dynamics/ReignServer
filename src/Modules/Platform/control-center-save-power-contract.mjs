@@ -14,6 +14,8 @@ const files = {'world_tone.txt':'World baseline','tavern_house_portrait_clothing
 const catalog = Object.keys(files).map(name => ({name,label:name,description:'Fixture prompt',visible:true,category:name === 'world_tone.txt' ? 'general' : 'image'}));
 let mode = '', state = 'on', settingsSaves = 0, promptSaves = 0, powerCalls = [], releaseSave, releaseLoad, waitSave = false, waitLoad = false;
 const results = [], errors = [], requests = [];
+let sightingDistance;
+let lastSettingsPatch;
 const browser = await chromium.launch({channel:process.env.REIGN_BROWSER_CHANNEL || 'msedge',headless:true});
 await fs.mkdir(outputDirectory, {recursive:true});
 try {
@@ -56,8 +58,14 @@ try {
     }
     if (url.pathname === '/api/settings' && request.method() === 'POST') {
       ++settingsSaves;
-      return mode === 'settings-error' ? json({ok:false,error:'Settings write failed.'},500) : json({ok:true});
+      lastSettingsPatch = request.postDataJSON();
+      if (mode === 'settings-error') return json({ok:false,error:'Settings write failed.'},500);
+      if (Object.hasOwn(lastSettingsPatch, 'localSightingDistance'))
+        sightingDistance = lastSettingsPatch.localSightingDistance;
+      return json({ok:true,localSightingDistance:sightingDistance});
     }
+    if (url.pathname === '/api/settings')
+      return json({ok:true,autoOpenBrowser:true,campaigns:[],models:[],cases:[],results:[],localSightingDistance:sightingDistance});
     return json({ok:true,autoOpenBrowser:true,campaigns:[],models:[],cases:[],results:[]});
   });
   await page.goto('http://reign-preview.invalid/preview');
@@ -81,6 +89,7 @@ try {
   assert.equal(files['tavern_house_portrait_clothing.txt'],text);
   assert.equal(files['world_tone.txt'],'Separate world draft');
   assert.equal(settingsSaves,1);
+  assert.equal(Object.hasOwn(lastSettingsPatch, 'localSightingDistance'), false);
   results.push('Header saves settings and every prompt draft byte-for-byte; category/tab reloads preserve drafts.');
   for (const failure of ['save-error','non-json','network','zero-saved']) {
     mode=failure;
@@ -129,6 +138,31 @@ try {
   assert.match(await page.locator('#status').innerText(),/Save failed: Settings write failed/);
   assert.equal(await page.locator('#saveChangesButton').isDisabled(),false);
   mode='';
+  await page.getByRole('button', {name:'Options',exact:true}).click();
+  const sighting = page.getByRole('slider', {name:'Local sighting distance'});
+  assert.equal(await sighting.inputValue(), '15');
+  assert.equal(await sighting.getAttribute('aria-valuetext'), '15 map units');
+  assert.match(await page.locator('#localSightingDistanceHelp').innerText(), /speed of 5.*15 map units.*3 campaign hours/);
+  await sighting.focus();
+  await sighting.press('Home');
+  assert.equal(await sighting.inputValue(), '5');
+  await sighting.press('ArrowRight');
+  assert.equal(await page.locator('#localSightingDistanceValue').innerText(), '6 map units');
+  await sighting.press('End');
+  assert.equal(await sighting.getAttribute('aria-valuetext'), '50 map units');
+  mode='settings-error';
+  await page.evaluate(() => saveSettings());
+  assert.equal(sightingDistance, undefined);
+  assert.equal(await sighting.inputValue(), '50');
+  mode='';
+  await page.locator('#saveChangesButton').click();
+  await page.waitForFunction(() => document.getElementById('status').textContent === 'Changes saved.');
+  assert.equal(sightingDistance, 50);
+  await page.reload();
+  await page.getByRole('button', {name:'Options',exact:true}).click();
+  await page.waitForFunction(() => document.getElementById('localSightingDistance').value === '50');
+  assert.equal(await sighting.getAttribute('aria-valuetext'), '50 map units');
+  results.push('Local sightings exposes the exact keyboard-adjustable value, preserves a failed draft and reloads the saved integer.');
   await page.evaluate(() => refreshServerPower());
   await page.locator('#serverPowerButton').click();
   await page.waitForFunction(() => document.getElementById('serverPowerButton').textContent === 'Stopping Server...');

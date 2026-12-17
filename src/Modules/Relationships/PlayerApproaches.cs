@@ -52,6 +52,20 @@ namespace ReignServer
                 && ReadDictionaryList(request, "heroes").Any(h => ReadString(h, "heroId", "") == hero) ? request : null;
         }
 
+        internal static bool AcceptsApproachSightingReply(string campaign, string hero, Dictionary<string, object> payload)
+        {
+            if (ReadBool(payload, "approachOpening", false) || ReadBool(payload, "authoritativeApproachOpening", false)
+                || ReadBool(payload, "rescueOpening", false) || ReadString(payload, "turnType", "") == "npc_approach_opening")
+                return false;
+            string id = ReadString(payload, "approachRequestId", "");
+            if (id.Length == 0) return true;
+            string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
+            using var connection = ReignDatabase.OpenCampaignConnection(campaign);
+            EnsurePlayerApproachSchema(connection);
+            var request = AcceptedAttentionRequest(connection, DialogueService.ContinuityTimeline(payload), id, player, hero);
+            return ReadStringList(request, "heard").Contains(hero);
+        }
+
         private static bool IsJealousyFollowUp(ReignDbConnection c, string timeline, string session, string player, string hero)
         {
             if (string.IsNullOrWhiteSpace(session)) return false;

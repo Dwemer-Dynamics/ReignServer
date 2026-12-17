@@ -10,6 +10,7 @@ namespace ReignServer
             ReignDbConnection connection, Dictionary<string, object> source);
 
         internal const string OllamaDelimitedSpeechContract = "ollama_delimited_speech";
+        internal const string LocalSightingTranscriptContract = "local_sighting_transcript";
 
         // Only read the disposition issued with the server's accepted source, including on replay.
         internal static bool IsDelimitedSpeechOnlyResponse(Dictionary<string, object> response) =>
@@ -22,12 +23,12 @@ namespace ReignServer
             internal LlmProviderService.ServingProviderAttempt PartyAgencyServingAttempt;
             internal long Timestamp;
             internal bool CommitEffects = true, RetrievalEligible = true, GroupConversation, PrivateWhisper;
-            internal bool DelimitedSpeechOnly, CollectGroupHistoryObservation;
+            internal bool DelimitedSpeechOnly, CollectGroupHistoryObservation, TranscriptOnly;
             internal bool PublishScene, PublishSocial, PublishIntroductions;
             // Only ordinary individual /dialogue/respond sets this, from an exact client opt-in.
             internal bool ViewInsertionRequested;
             internal string SceneMode;
-            internal Dictionary<string, object> ConceptionGate;
+            internal Dictionary<string, object> ConceptionGate, LocalSightingSeal, LocalSightingAcceptance;
             internal string PlayerName, HeroName;
             internal Dictionary<string, object> Payload, Motive, Profile, Characteristics, Parsed;
             internal List<string> Participants;
@@ -87,6 +88,7 @@ namespace ReignServer
                         "hero", unit.Hero, "player", unit.Player, "timeline", ContinuityTimeline(unit.Payload),
                         "sourceIds", ReadStringList(source, "turnIds"));
                     if (unit.DelimitedSpeechOnly) responseIdentity["outputContract"] = OllamaDelimitedSpeechContract;
+                    if (unit.TranscriptOnly) responseIdentity["outputContract"] = LocalSightingTranscriptContract;
                     string hash = PromptHash(CanonicalJson(responseIdentity));
                     var previous = DialogueStore.SelectConversationAcceptedUnits2(connection, TestDict("unit", unit.EventId)).SingleOrDefault();
                     if (previous != null)
@@ -94,6 +96,8 @@ namespace ReignServer
                         if (ReadString(previous, "response_hash", "") != hash)
                             throw new InvalidOperationException("This conversation unit already has a different accepted response.");
                         var replay = TryParseJsonObject(ReadString(previous, "receipt_json", "{}"));
+                        replay.Remove("localSightingSeal");
+                        replay.Remove("localSightingAcceptance");
                         replay["idempotentReplay"] = true;
                         return replay;
                     }
@@ -110,8 +114,8 @@ namespace ReignServer
                     CopyPlayerInputSource(unit.Payload, effectPayload);
                     var effectParsed = CloneDictionary(unit.Parsed);
                     bool technicalNotice = IsTechnicalConversationNotice(unit.Reply) || groundingFailed;
-                    bool suppressReplyEffects = technicalNotice || intentionalSilence || unit.DelimitedSpeechOnly;
-                    string excludedStatus = unit.DelimitedSpeechOnly ? "speech_only_excluded"
+                    bool suppressReplyEffects = technicalNotice || intentionalSilence || unit.DelimitedSpeechOnly || unit.TranscriptOnly;
+                    string excludedStatus = unit.TranscriptOnly ? "transcript_only" : unit.DelimitedSpeechOnly ? "speech_only_excluded"
                         : intentionalSilence ? "intentional_silence_excluded" : "technical_notice_excluded";
                     var effects = unit.CommitEffects && !suppressReplyEffects
                         ? CommitFinalConversationEffects(unit.Campaign, unit.Hero, effectPayload, unit.Motive,
@@ -205,6 +209,11 @@ namespace ReignServer
                     }
                     boundary?.Invoke("before_unit_receipt");
                     if (unit.DelimitedSpeechOnly) receipt["outputContract"] = OllamaDelimitedSpeechContract;
+                    if (unit.TranscriptOnly)
+                    {
+                        receipt["outputContract"] = LocalSightingTranscriptContract;
+                        if (unit.LocalSightingAcceptance != null) receipt["localSightingAcceptance"] = unit.LocalSightingAcceptance;
+                    }
                     receipt["politicalReflection"] = CharactersService.AcceptedPoliticalReflection(unit, suppressReplyEffects);
                     // Optional, non-gating: binds the one exact displayed NPC source row.
                     var viewInsertion = unit.ViewInsertionRequested && !technicalNotice && !intentionalSilence && !unit.GroupConversation
@@ -224,8 +233,11 @@ namespace ReignServer
                                 "claimantSkills", GroupHistorySkills(ReadDictionary(ReadDictionary(unit.Payload, "groupHistoryContext"), "claimantSkills")),
                                 "listeners", GroupHistoryListenerContexts(unit, publicPlayer, privatePlayer));
                     }
+                    if (unit.LocalSightingSeal != null) receipt["localSightingSeal"] = unit.LocalSightingSeal;
                     DialogueStore.InsertConversationAcceptedUnits(connection, TestDict("unit", unit.EventId, "hash", hash,
                         "generation", generation, "receipt", Json.Serialize(receipt), "ts", unit.Timestamp));
+                    receipt.Remove("localSightingSeal");
+                    receipt.Remove("localSightingAcceptance");
                     SaveConversationInputAcceptance(connection, unit, source, receipt);
                     return receipt;
                 });
