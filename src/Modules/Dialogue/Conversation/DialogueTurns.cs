@@ -161,6 +161,8 @@ namespace ReignServer
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "playerText is required." };
             }
             bool localSighting = !npcOpening && DialogueService.IsLocalSightingTurn(payload);
+            if (!npcOpening && !localSighting && payload.ContainsKey(DialogueService.PickedLocalSightingSubjectField))
+                return TestDict("ok", false, "error", "The selected local sighting action is invalid.");
             DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId, allowInterpretation: !localSighting);
             playerText = ReadString(payload, "playerText", "");
             if (officialAmbassador)
@@ -178,7 +180,7 @@ namespace ReignServer
                         && ReadString(payload, "dialogueAuditRunId", "").Length == 0
                         && RelationshipsService.AcceptsApproachSightingReply(campaignId, heroId, payload));
             payload.Remove("localSightingInquiries");
-            payload.Remove("pickedLocalSightingSubjectId");
+            payload.Remove(DialogueService.PickedLocalSightingSubjectField);
             if (!string.IsNullOrWhiteSpace(playerPromptLabel) && playerPromptLabel != "pull_out")
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown playerPromptLabel." };
@@ -1052,7 +1054,7 @@ namespace ReignServer
         internal static bool CanPreviewIndividualDialogue(Dictionary<string, object> payload, string playerText)
         {
             var actionContext = ReadDictionary(payload, "structuredActionContext");
-            return !IsLocalSightingTurn(payload) && !LocalSightingInquiry.IsSearch(playerText) && IndividualViewInsertionRequested(payload)
+            return !IsLocalSightingTurn(payload) && IndividualViewInsertionRequested(payload)
                 && ReadString(payload, "conversationMode", "") == "in_person"
                 && ReadString(payload, "channel", "") == "in_person"
                 && ReadString(payload, "mode", "") is ("" or "in_person" or "dialogue")

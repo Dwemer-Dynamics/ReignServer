@@ -224,6 +224,8 @@ namespace ReignServer
             bool approachOpening = ReadBool(payload, "approachOpening", false)
                 || string.Equals(ReadString(payload, "turnType", ""), "npc_approach_opening", StringComparison.OrdinalIgnoreCase);
             bool localSighting = !waitForNpcs && !approachOpening && DialogueService.IsLocalSightingTurn(payload);
+            if (!waitForNpcs && !approachOpening && !localSighting && payload.ContainsKey(DialogueService.PickedLocalSightingSubjectField))
+                return TestDict("ok", false, "error", "The selected local sighting action is invalid.");
             DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId, allowInterpretation: !localSighting);
             string playerText = ReadFirstString(payload, "playerText", "text", "message");
             bool tavernInvitation = string.Equals(ReadString(payload, "socialOpeningKind", ""),
@@ -261,7 +263,7 @@ namespace ReignServer
                     allowLead: !tavernInvitation && !ReadBool(payload, "officialMemoryFirewall", false)
                         && !string.Equals(ReadString(payload, "templateId", ""), "generated_wilderness", StringComparison.Ordinal));
             payload.Remove("localSightingInquiries");
-            payload.Remove("pickedLocalSightingSubjectId");
+            payload.Remove(DialogueService.PickedLocalSightingSubjectField);
             if (string.IsNullOrWhiteSpace(playerText) && !approachOpening && !waitForNpcs)
             {
                 return new Dictionary<string, object> { ["ok"] = false, ["error"] = "playerText is required." };
