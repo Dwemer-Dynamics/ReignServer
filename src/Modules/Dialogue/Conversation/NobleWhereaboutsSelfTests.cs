@@ -121,43 +121,129 @@ namespace ReignServer
             Check("room_beats_hearsay", Guidance(here).Contains("here in the scene"));
             Check("no_unrelated_injection", Guidance(Payload(), "How do you know Lena?").Length == 0);
 
-            try
-            {
-                foreach (string route in new[] { "in_person", "party_chat", "social_event" })
-                {
-                    var payload = PromptParityPayload(route, route == "party_chat");
-                    foreach (var item in Payload()) payload[item.Key] = item.Value;
-                    payload["officialMemoryFirewall"] = false;
-                    payload["playerText"] = question;
-                    payload["mode"] = route;
-                    payload["speaker"] = profile;
-                    payload["actionResolutionIndex"] = TestDict("heroes", new[] {
-                        TestDict("heroStringId", target, "currentSettlementId", "HIDDEN_CURRENT_PLACE") });
-                    var empty = TestDict();
-                    var lines = new List<Dictionary<string, object>>();
-                    var leaks = new List<Dictionary<string, object>> {
-                        TestDict("id", "nearby_lord_parties", "data", TestDict("name", "HIDDEN_PARTY")),
-                        TestDict("id", "verify_world_history", "data", TestDict("summary", "HIDDEN_LOCATION")) };
-                    var motive = TestDict("sanitizedState", empty, "prompt", "", "relationshipNpcToTarget", empty, "relationshipNpcToSpouse", empty);
-                    var envelope = route == "in_person"
-                        ? BuildDialoguePromptEnvelope(campaign, known, "Speaker", "Traveler", "Traveler", question, "A quiet street.",
-                            profile, PromptParityCharacteristics(), empty, empty, empty, lines, leaks, leaks, lines, PromptParityIdentity(), payload, "", "")
-                        : BuildEventPromptEnvelope(campaign, "test_event", known, "Speaker", "Traveler", "Traveler", question, "A quiet street.",
-                            payload, profile, PromptParityCharacteristics(), empty, empty, empty, lines, leaks, leaks, lines, PromptParityIdentity(), "", "", motive);
-                    string content = string.Join("\n", envelope.Messages.Select(m => ReadString(m, "content", "")));
-                    Check("final_prompt_" + route, content.Contains("Lena entered Marunath about 2 days ago")
-                        && content.Contains("hearsay") && !payload.ContainsKey("nobleInquiry"));
-                    Check("hide_roster_" + route, !content.Contains("Lena [lord_2]"));
-                    Check("hide_pulls_" + route, !content.Contains("HIDDEN_PARTY") && !content.Contains("HIDDEN_LOCATION"));
-                    Check("hide_coordinates_" + route, !content.Contains("HIDDEN_COORDINATE"));
-                    Check("hide_action_location_" + route, !content.Contains("HIDDEN_CURRENT_PLACE"));
-                    if (route == "in_person")
-                        Check("action_validation_retained", ReadStringList(ReadDictionary(payload, "conversationAgencyContext"),
-                            "objectIds").Contains("HIDDEN_CURRENT_PLACE"));
-                }
-            }
-            catch (Exception e) { add("noble_whereabouts_prompt_exception", false, LimitText(e.ToString(), 1500)); }
-            finally { ReignPostgreSqlStorage.DropCampaign(campaign); }
+            CheckLocalSighting(Check);
+        }
+
+        private static void CheckLocalSighting(Action<string, bool> check)
+        {
+            foreach (string question in new[] { "Seen Lena lately?", "Where's Lena?", "Where’s Lena?", "I’m trying to find Lady Lena",
+                "Has anyone heard of Lena around here?", "Did Lena pass through?", "Is Lena still at Marunath?",
+                "Any word where she went?", "Вы не видели Лену?" })
+                check("intent_" + LocalSightingInquiry.Digest(question).Substring(0, 8), LocalSightingInquiry.IsSearch(question));
+            foreach (string text in new[] { "Tell me about Lena", "I saw Lena yesterday", "Where was Lena born?",
+                "Where is Lena’s horse?", "Where is the army?", "Where are we?", "Who told you?", "Are you sure?", "Summon Lena.", "I said \"Where is Lena?\"", "*Where is Lena?*" })
+                check("ordinary_" + LocalSightingInquiry.Digest(text).Substring(0, 8), !LocalSightingInquiry.IsSearch(text));
+            check("accents_and_spans", LocalSightingInquiry.Mentions("Ira, where is Le\u0301na?", "Léna")
+                && !LocalSightingInquiry.Mentions("Lena, where is Marilena?", "Lena"));
+            check("follow_up_intent", LocalSightingInquiry.IsFollowUp("Any word where she went?")
+                && LocalSightingInquiry.IsFollowUp("Где именно?"));
+
+            const string questionText = "Where is Lena?";
+            const long minute = 14402;
+            const string campaign = "sighting_test", speaker = "npc", target = "lena";
+            var payload = TestDict("worldDay", minute / 1440d, "sceneTurnId", "turn", "timelineId", "main");
+            string Key(int tier) => Enumerable.Range(1, 1000).Select(i => "npc_" + i)
+                .First(key => LocalSightingInquiry.Draw(campaign, key, target, minute) == tier);
+            Dictionary<string, object> Record(string result, int tier) => TestDict(
+                "observerId", speaker, "campaignId", campaign, "version", 1, "distance", 15,
+                "sampleMinute", NobleReports.Minute(ReadDouble(payload, "worldDay", -1)), "result", result,
+                "questionDigest", LocalSightingInquiry.Digest(questionText), "timelineId", "main", "sceneTurnId", "turn",
+                "subjectId", target, "witnessKey", Key(tier), "name", "Lena");
+            string Speak(Dictionary<string, object> record, int radius = 15, string question = questionText) =>
+                LocalSightingSpeech(payload, record, question, campaign, speaker, "player", radius, out _);
+            var familiar = Record("familiar", 0);
+            var partial = Record("partial", 1);
+            partial["status"] = "leading_party";
+            var precise = Record("precise", 2);
+            precise["status"] = "leading_party";
+            precise["landmark"] = "Marunath";
+            precise["relation"] = "near";
+            precise["bearing"] = "east";
+            check("permitted_tiers", Speak(familiar).Contains("name around here") && Speak(partial).Contains("leading a company")
+                && Speak(precise).Contains("east of Marunath"));
+            string unknown = Speak(null);
+            check("legacy_and_setting_mismatch", unknown.Contains("nothing") || unknown.Contains("anything certain"));
+            check("unknown_and_clarification_cannot_confirm_a_guess",
+                ValidateLocalSightingSpeech(TestDict("reply", "Sorry, traveler. No word."), null, "unknown", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "No word. They were there."), null, "unknown", false).Length == 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "Who do you mean? They were there."),
+                    null, "unclear", false).Length == 0);
+            check("distance_and_freshness", Speak(precise, 16) == unknown);
+            check("leading_question_bound_to_exact_input", Speak(precise, question: "Is Lena at Pravend?") == unknown);
+            check("unanchored_follow_up_no_lead", !Speak(precise, question: "Where exactly?").Contains("Marunath"));
+            var overbroad = CloneDictionary(partial);
+            overbroad["landmark"] = "Marunath";
+            var stale = CloneDictionary(precise);
+            stale["sampleMinute"] = ReadLong(precise, "sampleMinute", -1) - 1;
+            var wrongDraw = CloneDictionary(precise);
+            wrongDraw["witnessKey"] = Key(1);
+            check("exact_fields_stamp_draw", Speak(overbroad) == unknown && Speak(stale) == unknown && Speak(wrongDraw) == unknown);
+            string fact = Speak(precise);
+            check("fresh_roleplay_paraphrase",
+                ValidateLocalSightingSpeech(TestDict("reply", "Well, I heard they were commanding a party near Marunath, just east of it."),
+                    precise, "precise", false).Length > 0);
+            string pickerQuestion = LocalSightingInquiry.PickerQuestion("Lena");
+            var picked = CloneDictionary(precise);
+            picked["questionDigest"] = LocalSightingInquiry.Digest(pickerQuestion);
+            check("picker_contract", LocalSightingInquiry.IsPickerQuestion(pickerQuestion, "Lena")
+                && !LocalSightingInquiry.IsPickerQuestion(pickerQuestion, "Ira")
+                && !LocalSightingInquiry.IsPickerQuestion("I asked: " + pickerQuestion, "Lena")
+                && LocalSightingSpeech(payload, picked, pickerQuestion, campaign, speaker, "player", 15, out _,
+                    pickedSubject: target).Contains("Marunath")
+                && !LocalSightingSpeech(payload, picked, pickerQuestion, campaign, speaker, "player", 15, out _,
+                    pickedSubject: "another_lena").Contains("Marunath"));
+            check("partial_cannot_add_speaker_ownership",
+                ValidateLocalSightingSpeech(TestDict("reply", "I heard they were leading a company. I command their party."),
+                    partial, "partial", false).Length == 0);
+            check("author_boundary", ValidateLocalSightingSpeech(TestDict("reply", "Aye, friend. " + fact), precise, "precise", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "Aye, friend, she is in Pravend. " + fact), precise, "precise", false).Length == 0
+                && ValidateLocalSightingSpeech(TestDict("reply", fact + " She is heading toward Pravend."), precise, "precise", false).Length == 0
+                && ValidateLocalSightingSpeech(TestDict("reply", fact, "action", "move"), precise, "precise", false).Length == 0
+                && ValidateLocalSightingSpeech(TestDict("reply", fact.Replace("Marunath", "Pravend")), precise, "precise", false).Length == 0);
+            check("natural_low_tier_phrasing",
+                ValidateLocalSightingSpeech(TestDict("reply", "Honestly, I’ve no reliable news for you."), null, "unknown", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "Nothing reliable has reached my ears."), null, "unknown", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "Which clan do they belong to?"), null, "unclear", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "I know the name, but nothing more."), familiar, "familiar", false).Length > 0
+                && ValidateLocalSightingSpeech(TestDict("reply", "Увы, до меня никаких вестей не дошло."), null, "unknown", true).Length > 0);
+            Dictionary<string, object> Writer(string reply) =>
+                TestDict("ok", true, "content", Json.Serialize(TestDict("reply", reply)));
+            const string natural = "I’ve no reliable news for you.";
+            check("successful_natural_reply_preserved",
+                SelectLocalSightingReply(Writer(natural), unknown, null, "unknown", false, "same-turn") == natural);
+            check("failed_transport_does_not_render", SelectLocalSightingReply(
+                TestDict("ok", false, "content", "{\"reply\":\"No word.\"}"), unknown, null, "unknown", false, "same-turn").Length == 0);
+            var failedUnknown = Writer("No word. They were there in Pravend.");
+            var unknownVariants = Enumerable.Range(0, 32).Select(i => SelectLocalSightingReply(
+                failedUnknown, unknown, null, "unknown", false, "turn_" + i)).Distinct().ToList();
+            check("invalid_author_renders_varied_safe_unknown", unknownVariants.Count >= 3
+                && unknownVariants.All(x => ValidateLocalSightingSpeech(TestDict("reply", x), null, "unknown", false).Length > 0)
+                && !unknownVariants.Any(x => x.Contains("Pravend") || x.Contains("were there")));
+            var badPrecise = Writer(fact.Replace("Marunath", "Pravend"));
+            var preciseVariants = Enumerable.Range(0, 32).Select(i => SelectLocalSightingReply(
+                badPrecise, fact, precise, "precise", false, "turn_" + i)).Distinct().ToList();
+            check("invalid_author_renders_same_precise_facts", preciseVariants.Count >= 3
+                && preciseVariants.All(x => x.Contains("leading a company") && x.Contains("east of Marunath")
+                    && !x.Contains("Pravend") && ValidateLocalSightingSpeech(TestDict("reply", x), precise, "precise", false).Length > 0)
+                && SelectLocalSightingReply(badPrecise, fact, precise, "precise", false, "same-turn") ==
+                    SelectLocalSightingReply(badPrecise, fact, precise, "precise", false, "same-turn"));
+            var laterPayload = CloneDictionary(payload);
+            laterPayload["worldDay"] = (minute + 100) / 1440d;
+            laterPayload["sceneTurnId"] = "later";
+            var laterPartial = CloneDictionary(partial);
+            laterPartial["sceneTurnId"] = "later";
+            laterPartial["sampleMinute"] = NobleReports.Minute(ReadDouble(laterPayload, "worldDay", -1));
+            string laterFact = LocalSightingSpeech(laterPayload, laterPartial, questionText, campaign, speaker, "player", 15, out _);
+            string laterReply = SelectLocalSightingReply(Writer("I heard they were leading a company in Pravend."),
+                laterFact, laterPartial, "partial", false, "later");
+            check("same_day_partial_stays_partial", laterFact == Speak(partial) && laterReply.Contains("leading a company")
+                && !laterReply.Contains("Pravend") && !laterReply.Contains("Marunath"));
+            check("deterministic_three_way_distribution", Enumerable.Range(0, 30000)
+                .GroupBy(i => LocalSightingInquiry.Draw(campaign, "witness_" + i, target, minute))
+                .Select(g => g.Count()).OrderBy(x => x).ToArray() is var counts
+                && counts.Length == 3 && counts.All(count => count >= 9600 && count <= 10500)
+                && LocalSightingInquiry.Draw(campaign, Key(2), target, minute + 100) == 2
+                && LocalSightingInquiry.Draw(campaign, "", target, minute) == -1);
         }
     }
 }

@@ -45,6 +45,7 @@ namespace ReignServer
                 ["siteUrl"] = "",
                 ["appTitle"] = "Bannerlord Reign",
                 ["dialogueModel"] = "zai-org/glm-5.2",
+                [LocalSightingDistanceKey] = DefaultLocalSightingDistance,
                 ["personalGossip"] = DialogueService.DefaultPersonalGossipSettings(),
                 ["personalGossipEnabled"] = true,
                 ["personalGossipShareAdjustment"] = 0,
@@ -296,6 +297,8 @@ namespace ReignServer
             if (!string.IsNullOrEmpty(npcLivesError)) return TestDict("ok", false, "error", npcLivesError);
             string correspondenceError = ValidateCorrespondenceOptions(incoming);
             if (!string.IsNullOrEmpty(correspondenceError)) return TestDict("ok", false, "error", correspondenceError);
+            string sightingError = ValidateLocalSightingOptions(incoming);
+            if (!string.IsNullOrEmpty(sightingError)) return TestDict("ok", false, "error", sightingError);
             string approachError = ValidatePlayerApproachOptions(incoming);
             if (!string.IsNullOrEmpty(approachError)) return TestDict("ok", false, "error", approachError);
             string banterError = ValidateBanterOptions(incoming);
@@ -350,6 +353,8 @@ namespace ReignServer
                 }
             }
             List<string> clearKeys = LlmProviderService.MergeProviderSettings(settings, incoming);
+            if (incoming.ContainsKey(LocalSightingDistanceKey))
+                settings[LocalSightingDistanceKey] = LocalSightingDistance(settings);
             settings[NpcReplyMaxCharactersKey] = ReadNpcReplyMaxCharacters(settings);
             foreach (var pair in ReadWarEconomyOptions(settings).Values()) settings[pair.Key] = pair.Value;
             var npcLivesOptions = ReadNpcLivesOptions(settings);
@@ -672,6 +677,7 @@ namespace ReignServer
         {
             Dictionary<string, object> result = new Dictionary<string, object>(settings ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
             result[NpcReplyMaxCharactersKey] = ReadNpcReplyMaxCharacters(settings);
+            result[LocalSightingDistanceKey] = LocalSightingDistance(settings);
             foreach (var pair in SpeechOptionsForClient(result)) result[pair.Key] = pair.Value;
             foreach (var pair in ReadWarEconomyOptions(settings ?? new Dictionary<string, object>()).Values()) result[pair.Key] = pair.Value;
             foreach (string key in SensitiveSettingsKeys())

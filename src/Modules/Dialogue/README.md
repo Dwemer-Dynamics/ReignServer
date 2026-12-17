@@ -98,29 +98,23 @@ the `Data/` stores sit beside them):
 
 Self-test files sit beside the code they test, and split partial files (`Name.*.cs`) stay in the same folder as `Name.cs`.
 
-## Noble whereabouts
+## Local sightings
 
-In individual, Party Chat and social-event dialogue, ask a noble “Where was Lady Lena last seen?”
-or “Do you know where Lena of Clan Hawk went?” A short follow-up such as “When was that?”
-uses the last accepted subject in that conversation for that speaker, with a second check against
-the transcript they can hear. Namesakes require clarification. The model receives one lead in
-the protected live turn, for example “Word reached me that Lena rode into Marunath about two
-days ago. I’d ask at the gates, though she may have moved on.” A missing report gives no basis
-for guessing. Someone plainly in the room takes precedence.
+Ask a conversational NPC about someone’s whereabouts in individual dialogue, Party Chat, a social event or
+an existing private Tavern House conversation.
+The client checks the observer, audible question, target identity and current native state. The local radius is
+configured in web Options and defaults to 15 map units. An eligible observer receives a stable one-in-three
+draw for familiarity, status only, or status with a location. Repeated questions cannot promote an accepted
+answer. Legacy arrival data remains readable for save continuity and cannot supply current sighting leads.
 
-Only actual town and castle arrivals of available adult lords count. The campaign behavior keeps
-the three latest distinct arrivals per noble in an optional native string list. Old saves start
-empty. The nearest settlement, a party’s orders, a fief and the player's encyclopedia are never
-used as evidence. Capture, death and changes of allegiance invalidate earlier leads. Both nobles
-must still belong to the same real kingdom. A prisoner or hostile audience cannot obtain a lead.
-
-* Clanmates have an 85% chance per arrival after six campaign hours. Other nobles in the kingdom
-  have a 55% chance after twelve hours, allowing news to travel more slowly outside the household.
-* A stable hash of campaign, listener, traveler, settlement and entry minute decides receipt.
-  A missed or pending report leaves an older heard one usable. A newer heard report replaces it.
-* The speaker gives an approximate age, cautions that news is old from day three, and stops
-  offering it at seven days. No additional model request, background polling or server migration
-  is needed. Save/load preserves the reports. Conversation focus is session-only.
+Recognized inquiries use a one-turn author with the validated information and speaking style. The request
+contains no campaign history, other speakers’ answers, native IDs or raw map facts. The server checks the
+final speech before accepting it to the transcript. If a successful provider reply fails that check, the server
+renders the same admitted meaning in locally varied wording without calling the provider again. Transport
+failures leave the contribution unanswered for retry. Accepted follow-ups require the same conversation and recipient, the most recent matching accepted source,
+unchanged admitted descriptors and a new client sample within two campaign hours. No synthetic world claim
+or conversation action follows from a sighting reply. Tavern House sighting replies do not enter visit
+terms or recruitment extraction, including on saved-turn recovery.
 
 ## Routes
 

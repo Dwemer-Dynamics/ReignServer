@@ -561,7 +561,8 @@ namespace ReignServer
             priorLines = ProjectConversationLinesForObserver(priorLines, heroId, turnPayload);
             playerText = ProjectCurrentPlayerPromptText(playerText, heroId, turnPayload);
             turnPayload["playerText"] = playerText ?? "";
-            string whereabout = TakeNobleInquiry(turnPayload, heroId, playerText, priorLines, ref selectedContextPulls, ref contextBundles);
+            const string whereabout = "Give no inferred current or last-seen location, present custody, destination or travel lead for a third party. Earlier conversations and rumors are historical statements.";
+
             turnPayload["currentConversationCorrection"] = ActiveConversationCorrection(playerText, priorLines);
             if (UsesCastleRoomAttireContext(turnPayload))
             {
@@ -829,7 +830,8 @@ namespace ReignServer
                 ?? ProjectConversationLinesForObserver(eventLines, heroId, eventPayload);
             playerText = ProjectCurrentPlayerPromptText(playerText, heroId, eventPayload);
             eventPayload["playerText"] = playerText ?? "";
-            string whereabout = TakeNobleInquiry(eventPayload, heroId, playerText, eventLines, ref selectedContextPulls, ref contextBundles);
+            const string whereabout = "Give no inferred current or last-seen location, present custody, destination or travel lead for a third party. Earlier conversations and rumors are historical statements.";
+
             eventPayload["currentConversationCorrection"] = ActiveConversationCorrection(playerText, eventLines);
             if (UsesCastleRoomAttireContext(eventPayload))
             {

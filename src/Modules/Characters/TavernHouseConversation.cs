@@ -124,15 +124,22 @@ namespace ReignServer
                     if (string.IsNullOrWhiteSpace(requestId)) return TavernHouseError("A stable requestId is required for each speaker turn.");
                     var responses = ReadDictionaryList(state, "responses");
                     var previous = responses.FirstOrDefault(x => ReadString(x, "requestId", "") == requestId);
-                    string requestHash = TavernHouseHash(Json.Serialize(new[] { ReadString(payload, "playerText", ""), ReadString(payload, "speakerHeroStringId", ""), ReadString(payload, "playerTurnId", "") })
+                    string source = TavernHousePlayerSource(payload);
+                    string sourceHash = TavernHouseHash(source);
+                    string turnPlanHash = TavernHouseHash(source
                         + (DialogueService.UsesStructuredActions(payload) ? Json.Serialize(ReadDictionary(payload, "structuredActionContext")) : ""));
+                    bool hasPicked = payload.TryGetValue("pickedLocalSightingSubjectId", out var picked);
+                    string requestHash = !planOnly && hasPicked
+                        ? TavernHouseHash(Json.Serialize(new[] { turnPlanHash, Json.Serialize(picked) })) : turnPlanHash;
                     if (previous != null)
                     {
+                        bool savedSighting = !hasPicked && ReadString(previous, "sightingSourceHash", "") == sourceHash;
                         if (planOnly)
-                            return ReadString(previous, "requestHash", "") == requestHash
+                            return savedSighting || ReadString(previous, "turnPlanHash", ReadString(previous, "requestHash", "")) == turnPlanHash
                                 ? TestDict("ok", true, "completedReplay", true, "providerCalls", 0)
                                 : TavernHouseError("The completed request has different input.");
-                        return ReplayTavernHouseCompletedTurn(state, previous, requestHash,
+                        return ReplayTavernHouseCompletedTurn(state, previous,
+                            savedSighting ? ReadString(previous, "requestHash", "") : requestHash,
                             replay => FinalizeTavernHouseTerms(state, replay, ReadString(previous, "speakerId", ""), requestId, ReadBool(previous, "visiting", false)),
                             () => { state["responses"] = responses; SaveTavernHouseSession(path, state); });
                     }
@@ -164,7 +171,7 @@ namespace ReignServer
                     chat["eventId"] = "tavern_house_" + TavernHouseHash(phaseSession);
                     chat["sceneTurnId"] = FirstNonEmpty(ReadString(payload, "playerTurnId", ""), requestId);
                     chat["turnId"] = chat["sceneTurnId"];
-                    var phaseTranscript = ReadDictionaryList(state, "transcript").Where(x => ReadString(x, "phase", "") == phase).ToList();
+                    var phaseTranscript = TavernHousePromptTranscript(state, phase);
                     chat["groupTranscript"] = phaseTranscript.Select((line, index) => new Dictionary<string, object> {
                         ["sequence"] = index + 1, ["sessionId"] = phaseSession, ["exchangeId"] = ReadFirstString(line, "playerTurnId", "requestId"),
                         ["speakerHeroStringId"] = ReadString(line, "heroId", ""), ["speaker"] = ReadString(line, "name", ""),
@@ -180,36 +187,93 @@ namespace ReignServer
                     if (!visiting && DialogueService.UsesStructuredActions(chat)) state["visitActionProtocolVersion"] = 1;
                     using var tavernActionScope = new TavernActionScopeLease(visiting ? null : TavernVisitContext(state));
                     ApplyTavernHouseOpening(state, chat);
-                    if (planOnly) return DialogueService.GroupConversationFloorApi(chat);
+                    if (planOnly)
+                    {
+                        chat.Remove("pickedLocalSightingSubjectId");
+                        chat.Remove("localSightingInquiries");
+                        return DialogueService.GroupConversationFloorApi(chat);
+                    }
+                    bool sightingTurn = DialogueService.IsLocalSightingTurn(chat);
+                    string sightingSourceHash = hasPicked && sightingTurn ? sourceHash : "";
                     var response = DispatchTavernHouseDialogue(state, requestId, requestHash, chat,
                         () => DialogueService.PartyChatRespond(chat), pending => RecoverTavernHouseDialogue(state, pending),
-                        () => SaveTavernHouseSession(path, state));
+                        () => SaveTavernHouseSession(path, state), sightingSourceHash);
                     if (!ReadBool(response, "ok", false)) return response;
-                    if (!DialogueService.IsDelimitedSpeechOnlyResponse(response)) PrepareTavernVisitAction(state, chat, response);
-                    var transcript = ReadDictionaryList(state, "transcript");
+                    sightingTurn |= ReadBool(response, "localSightingTranscriptOnly", false);
+                    bool allowsTerms = !sightingTurn && TavernHouseDialogueAllowsTerms(response);
+                    if (allowsTerms) PrepareTavernVisitAction(state, chat, response);
                     string playerTurn = ReadString(payload, "playerTurnId", requestId);
-                    string playerText = ReadString(payload, "playerText", "");
-                    if (!string.IsNullOrWhiteSpace(playerText) && !transcript.Any(x => ReadString(x, "playerTurnId", "") == playerTurn && ReadString(x, "role", "") == "player"))
-                        transcript.Add(new Dictionary<string, object> { ["role"] = "player", ["heroId"] = ReadString(state, "playerHeroStringId", ""), ["name"] = ReadString(ReadDictionary(state, "player"), "name", "Player"), ["text"] = playerText, ["playerTurnId"] = playerTurn, ["phase"] = visiting ? "visit" : "negotiation" });
-                    if (!string.IsNullOrWhiteSpace(ReadString(response, "reply", "")))
-                        transcript.Add(new Dictionary<string, object> { ["role"] = "npc", ["heroId"] = speakerId, ["name"] = ReadString(speaker, "name", ""), ["text"] = ReadString(response, "reply", ""), ["requestId"] = requestId, ["phase"] = visiting ? "visit" : "negotiation" });
-                    state["transcript"] = transcript; state["transcriptRevision"] = ReadInt(state, "transcriptRevision", 0) + 1;
+                    AppendTavernHouseTranscript(state, phase, playerTurn, requestId, speaker, ReadString(payload, "playerText", ""), response, sightingTurn);
+                    var pending = ReadDictionary(state, "pendingDialogue");
+                    if (sightingSourceHash.Length == 0 && ReadBool(response, "recoveredDialogue", false)
+                        && ReadString(pending, "sightingSourceHash", "") == sourceHash)
+                    {
+                        sightingSourceHash = sourceHash;
+                        requestHash = ReadString(pending, "requestHash", requestHash);
+                    }
+                    state["transcriptRevision"] = ReadInt(state, "transcriptRevision", 0) + 1;
                     response["transcriptRevision"] = state["transcriptRevision"];
-                    if (!visiting) state.Remove("quote");
-                    var completed = new Dictionary<string, object> { ["requestId"] = requestId, ["requestHash"] = requestHash, ["response"] = response,
-                        ["speakerId"] = speakerId, ["visiting"] = visiting, ["termsPending"] = true };
+                    if (!visiting && !sightingTurn) state.Remove("quote");
+                    var completed = new Dictionary<string, object> { ["requestId"] = requestId, ["requestHash"] = requestHash,
+                        ["turnPlanHash"] = turnPlanHash, ["response"] = response,
+                        ["speakerId"] = speakerId, ["visiting"] = visiting, ["termsPending"] = allowsTerms };
+                    if (sightingSourceHash.Length > 0) completed["sightingSourceHash"] = sightingSourceHash;
                     responses.Add(completed);
                     state["responses"] = responses;
                     state.Remove("pendingDialogue");
                     // Checkpoint the completed dialogue before auxiliary extraction. Its retries cannot repeat the NPC turn.
                     SaveTavernHouseSession(path, state);
-                    FinalizeTavernHouseTerms(state, response, speakerId, requestId, visiting);
-                    completed["termsPending"] = false;
-                    SaveTavernHouseSession(path, state);
+                    if (allowsTerms)
+                    {
+                        FinalizeTavernHouseTerms(state, response, speakerId, requestId, visiting);
+                        completed["termsPending"] = false;
+                        SaveTavernHouseSession(path, state);
+                    }
                     return response;
                 }
             }
             catch (Exception ex) { return TavernHouseError(ex.Message); }
+        }
+
+        private static string TavernHousePlayerSource(Dictionary<string, object> payload) =>
+            Json.Serialize(new[] { ReadString(payload, "playerText", ""), ReadString(payload, "speakerHeroStringId", ""),
+                ReadString(payload, "playerTurnId", "") });
+
+        internal static List<Dictionary<string, object>> TavernHousePromptTranscript(Dictionary<string, object> state, string phase = "") =>
+            ReadDictionaryList(state, "transcript").Where(line => (phase.Length == 0 || ReadString(line, "phase", "") == phase)
+                && !ReadBool(line, "localSightingTranscriptOnly", false)
+                && ReadString(line, "privateAudienceHeroStringId", "").Length == 0).ToList();
+
+        internal static void AppendTavernHouseTranscript(Dictionary<string, object> state, string phase,
+            string playerTurn, string requestId, Dictionary<string, object> speaker, string playerText,
+            Dictionary<string, object> response, bool sightingTurn)
+        {
+            var transcript = ReadDictionaryList(state, "transcript");
+            string audience = ReadString(response, "privateAudienceHeroStringId", "");
+            if (!string.IsNullOrWhiteSpace(playerText))
+            {
+                var playerLine = transcript.FirstOrDefault(line => ReadString(line, "playerTurnId", "") == playerTurn
+                    && ReadString(line, "role", "") == "player");
+                if (playerLine == null)
+                {
+                    playerLine = TestDict("role", "player", "heroId", ReadString(state, "playerHeroStringId", ""),
+                        "name", ReadString(ReadDictionary(state, "player"), "name", "Player"), "text", playerText,
+                        "playerTurnId", playerTurn, "phase", phase);
+                    transcript.Add(playerLine);
+                }
+                if (sightingTurn) playerLine["localSightingTranscriptOnly"] = true;
+                if (audience.Length > 0) playerLine["privateAudienceHeroStringId"] = audience;
+            }
+            string reply = ReadString(response, "reply", "");
+            if (!string.IsNullOrWhiteSpace(reply))
+            {
+                var npcLine = TestDict("role", "npc", "heroId", CampaignFileService.CharacterIdFrom(speaker),
+                    "name", ReadString(speaker, "name", ""), "text", reply, "requestId", requestId, "phase", phase);
+                if (sightingTurn) npcLine["localSightingTranscriptOnly"] = true;
+                if (audience.Length > 0) npcLine["privateAudienceHeroStringId"] = audience;
+                transcript.Add(npcLine);
+            }
+            state["transcript"] = transcript;
         }
 
         internal static void BindTavernHouseSceneParticipants(Dictionary<string, object> state,
@@ -236,12 +300,15 @@ namespace ReignServer
 
         internal static Dictionary<string, object> DispatchTavernHouseDialogue(Dictionary<string, object> state, string requestId, string requestHash,
             Dictionary<string, object> chat, Func<Dictionary<string, object>> dispatch,
-            Func<Dictionary<string, object>, Dictionary<string, object>> recover, Action saveState)
+            Func<Dictionary<string, object>, Dictionary<string, object>> recover, Action saveState, string sightingSourceHash = "")
         {
             var pending = ReadDictionary(state, "pendingDialogue");
             if (pending != null && pending.Count > 0)
             {
-                if (ReadString(pending, "requestId", "") != requestId || ReadString(pending, "requestHash", "") != requestHash)
+                bool sameRestoredSighting = !chat.ContainsKey("pickedLocalSightingSubjectId")
+                    && ReadString(pending, "sightingSourceHash", "") == TavernHouseHash(TavernHousePlayerSource(chat));
+                if (ReadString(pending, "requestId", "") != requestId
+                    || ReadString(pending, "requestHash", "") != requestHash && !sameRestoredSighting)
                     return TavernHouseError("A previous dialogue request must be recovered or this visit closed before sending another message.", "pending_dialogue");
                 var recovered = recover(pending);
                 return recovered ?? TavernHouseError("The previous reply has no completed saved exchange yet. Its provider request was not repeated. Retry to check recovery, or close this visit before beginning another conversation.", "uncertain_dialogue");
@@ -253,6 +320,8 @@ namespace ReignServer
                 ["townId"] = ReadString(state, "townId", ""), ["conversationSessionId"] = ReadString(state, "conversationSessionId", ""),
                 ["speakerId"] = ReadString(chat, "speakerHeroStringId", ""), ["playerText"] = ReadString(chat, "playerText", ""),
                 ["transcriptRevision"] = ReadInt(state, "transcriptRevision", 0) };
+            if (sightingSourceHash.Length > 0)
+                ReadDictionary(state, "pendingDialogue")["sightingSourceHash"] = sightingSourceHash;
             // A durable dispatch marker precedes every provider call. Unknown outcomes must never be blindly replayed.
             saveState();
             var response = dispatch();
@@ -290,28 +359,52 @@ namespace ReignServer
             using (var connection = ReignDatabase.OpenCampaignConnection(ReadString(state, "campaignId", "")))
             {
                 DialogueService.EnsureAcceptedConversationUnitSchema(connection);
-                var row = CharactersStore.SelectConversationTurns8(connection, new Dictionary<string, object> { ["session"] = phaseSession, ["exchange"] = turn, ["speaker"] = speaker,
-                        ["turn"] = turn + "_npc_" + DialogueService.SafeMemoryKey(speaker) }).FirstOrDefault();
-                return RecoverTavernHouseDialogueRow(state, pending, row);
+                string key = DialogueService.SafeMemoryKey(speaker);
+                var row = CharactersStore.SelectConversationTurns8(connection, TestDict("session", phaseSession,
+                    "exchange", turn, "speaker", speaker, "turn", turn + "_npc_" + key)).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(ReadString(row, "text", "")))
+                    return RecoverTavernHouseDialogueRow(state, pending, row);
+                string privateSession = phaseSession + "_whisper_" + key + "_" + DialogueService.SafeMemoryKey(turn);
+                string privateExchange = turn + "_whisper_" + key;
+                var whisper = CharactersStore.SelectConversationTurns8(connection, TestDict("session", privateSession,
+                    "exchange", privateExchange, "speaker", speaker, "turn", privateExchange + "_npc_" + key)).FirstOrDefault();
+                return ReadString(whisper, "accepted_output_contract", "") == DialogueService.LocalSightingTranscriptContract
+                    ? RecoverTavernHouseDialogueRow(state, pending, whisper, privateSession, privateExchange) : null;
             }
         }
 
-        internal static Dictionary<string, object> RecoverTavernHouseDialogueRow(Dictionary<string, object> state, Dictionary<string, object> pending, Dictionary<string, object> row)
+        internal static Dictionary<string, object> RecoverTavernHouseDialogueRow(Dictionary<string, object> state,
+            Dictionary<string, object> pending, Dictionary<string, object> row, string privateSession = "", string privateTurn = "")
         {
             if (row == null || string.IsNullOrWhiteSpace(ReadString(row, "text", ""))) return null;
             var source = TryParseJsonObject(ReadString(row, "payload_json", ""));
+            bool privateSighting = privateSession.Length > 0;
+            string outputContract = ReadString(row, "accepted_output_contract", "");
+            string phaseSession = ReadString(pending, "phaseSessionId", ""), turn = ReadString(pending, "sceneTurnId", "");
+            string speaker = ReadString(pending, "speakerId", "");
             if (ReadString(source, "campaignId", "") != ReadString(state, "campaignId", "")
                 || ReadString(source, "timelineId", "") != ReadString(state, "timelineId", "")
-                || ReadString(source, "conversationSessionId", "") != ReadString(pending, "phaseSessionId", "")
-                || ReadString(source, "sceneTurnId", "") != ReadString(pending, "sceneTurnId", "")
-                || ReadString(source, "speakerHeroStringId", "") != ReadString(pending, "speakerId", ""))
+                || ReadString(source, "conversationSessionId", "") != (privateSighting ? privateSession : phaseSession)
+                || ReadString(source, "sceneTurnId", "") != (privateSighting ? privateTurn : turn)
+                || ReadString(source, "speakerHeroStringId", "") != speaker
+                || privateSighting && outputContract != DialogueService.LocalSightingTranscriptContract)
                 throw new InvalidDataException("The completed dialogue exchange belongs to another request identity.");
-            var exchange = TestDict("sessionId", ReadString(pending, "phaseSessionId", ""), "exchangeId", ReadString(pending, "sceneTurnId", ""));
-            if (ReadString(row, "accepted_output_contract", "") == DialogueService.OllamaDelimitedSpeechContract)
-                exchange["acceptedUnit"] = TestDict("outputContract", DialogueService.OllamaDelimitedSpeechContract);
-            return new Dictionary<string, object> { ["ok"] = true, ["reply"] = ReadString(row, "text", ""), ["mode"] = "party_chat",
-                ["campaignId"] = ReadString(state, "campaignId", ""), ["heroStringId"] = ReadString(pending, "speakerId", ""),
-                ["recoveredDialogue"] = true, ["conversationExchange"] = exchange };
+            var exchange = TestDict("sessionId", phaseSession, "exchangeId", turn);
+            var response = TestDict("ok", true, "reply", ReadString(row, "text", ""), "mode", "party_chat",
+                "campaignId", ReadString(state, "campaignId", ""), "heroStringId", ReadString(pending, "speakerId", ""),
+                "recoveredDialogue", true, "conversationExchange", exchange);
+            if (outputContract == DialogueService.OllamaDelimitedSpeechContract || outputContract == DialogueService.LocalSightingTranscriptContract)
+                exchange["acceptedUnit"] = TestDict("ok", true, "outputContract", outputContract);
+            if (outputContract == DialogueService.LocalSightingTranscriptContract)
+            {
+                response["localSightingTranscriptOnly"] = true;
+                if (privateSighting) response["privateAudienceHeroStringId"] = speaker;
+                var acceptance = TryParseStrictJsonObject(ReadString(row, "local_sighting_acceptance", ""));
+                if (acceptance != null && ReadString(acceptance, "receiptId", "") == ReadString(row, "event_id", "")
+                    && ReadString(acceptance, "sceneTurnId", "") == ReadString(pending, "sceneTurnId", ""))
+                    response["localSightingAcceptance"] = acceptance;
+            }
+            return response;
         }
 
         private static string TavernHouseVisitDialogueBrief(Dictionary<string, object> receipt)
@@ -351,7 +444,9 @@ namespace ReignServer
             {
                 var historical = new Dictionary<string, object>(replay);
                 historical.Remove("quote"); historical.Remove("recruitmentAgreement"); historical.Remove("preparedVisit");
-                historical.Remove("structuredActionDecision"); historical["historicalReplay"] = true;
+                historical.Remove("structuredActionDecision");
+                historical.Remove("localSightingAcceptance");
+                historical["historicalReplay"] = true;
                 return historical;
             }
             if (ReadBool(previous, "termsPending", false))
@@ -374,9 +469,12 @@ namespace ReignServer
                 ?? throw new InvalidDataException("A private conversation participant is missing.")).ToList();
         }
 
+        internal static bool TavernHouseDialogueAllowsTerms(Dictionary<string, object> response) =>
+            !DialogueService.IsDelimitedSpeechOnlyResponse(response) && !ReadBool(response, "localSightingTranscriptOnly", false);
+
         private static void FinalizeTavernHouseTerms(Dictionary<string, object> state, Dictionary<string, object> response, string speakerId, string requestId, bool visiting)
         {
-            if (DialogueService.IsDelimitedSpeechOnlyResponse(response)) return;
+            if (!TavernHouseDialogueAllowsTerms(response)) return;
             try
             {
                 if (!visiting && !DialogueService.UsesStructuredActions(state))
@@ -558,7 +656,7 @@ namespace ReignServer
                 || ReadString(pending, "phaseSessionId", "") != ReadString(state, "conversationSessionId", "") + "_visit"
                 || ReadInt(pending, "transcriptRevision", -1) != ReadInt(state, "transcriptRevision", 0)
                 || !ReadStringList(receipt, "participantHeroIds").Contains(speakerId, StringComparer.Ordinal)
-                || ReadString(pending, "requestHash", "") != TavernHouseHash(Json.Serialize(new[] { playerText, speakerId, playerTurnId })))
+                || !TavernHousePendingSourceMatches(pending, playerText, speakerId, playerTurnId))
                 throw new InvalidDataException("The saved pending turn does not match this exact confirmed visit and revision.");
             foreach (string scope in new[] { "campaignId", "timelineId", "townId", "conversationSessionId" })
                 if (pending.ContainsKey(scope) && ReadString(pending, scope, "") != ReadString(state, scope, ""))
@@ -569,6 +667,16 @@ namespace ReignServer
             result["pendingTurn"] = new Dictionary<string, object> { ["requestId"] = requestId, ["playerTurnId"] = playerTurnId,
                 ["sceneTurnId"] = sceneTurnId, ["speakerHeroStringId"] = speakerId, ["playerText"] = playerText, ["playerRecordedInTranscript"] = recorded };
             return result;
+        }
+
+        private static bool TavernHousePendingSourceMatches(Dictionary<string, object> pending,
+            string playerText, string speakerId, string playerTurnId)
+        {
+            string sourceHash = TavernHouseHash(Json.Serialize(new[] { playerText, speakerId, playerTurnId }));
+            string pickedSourceHash = ReadString(pending, "sightingSourceHash", "");
+            return pickedSourceHash.Length > 0 ? pickedSourceHash == sourceHash
+                && ReadString(pending, "requestHash", "").Length > 0
+                : ReadString(pending, "requestHash", "") == sourceHash;
         }
 
         internal static bool TavernHouseReceiptMatches(Dictionary<string, object> a, Dictionary<string, object> b)
