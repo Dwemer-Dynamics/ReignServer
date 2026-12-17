@@ -126,19 +126,38 @@ namespace ReignServer
 
         private static void CheckLocalSighting(Action<string, bool> check)
         {
-            foreach (string question in new[] { "Seen Lena lately?", "Where's Lena?", "Where’s Lena?", "I’m trying to find Lady Lena",
-                "Has anyone heard of Lena around here?", "Did Lena pass through?", "Is Lena still at Marunath?",
-                "Any word where she went?", "Вы не видели Лену?" })
-                check("intent_" + LocalSightingInquiry.Digest(question).Substring(0, 8), LocalSightingInquiry.IsSearch(question));
-            foreach (string text in new[] { "Tell me about Lena", "I saw Lena yesterday", "Where was Lena born?",
-                "Where is Lena’s horse?", "Where is the army?", "Where are we?", "Who told you?", "Are you sure?", "Summon Lena.", "I said \"Where is Lena?\"", "*Where is Lena?*" })
-                check("ordinary_" + LocalSightingInquiry.Digest(text).Substring(0, 8), !LocalSightingInquiry.IsSearch(text));
-            check("accents_and_spans", LocalSightingInquiry.Mentions("Ira, where is Le\u0301na?", "Léna")
-                && !LocalSightingInquiry.Mentions("Lena, where is Marilena?", "Lena"));
-            check("follow_up_intent", LocalSightingInquiry.IsFollowUp("Any word where she went?")
-                && LocalSightingInquiry.IsFollowUp("Где именно?"));
-
-            const string questionText = "Where is Lena?";
+            const string questionText = "Have you seen Lena lately?";
+            const string roleplay = "*I take a breath.* They have some clue as to what is going on. I dropped the seal in the fire. *I step back.*";
+            var ordinary = new[]
+            {
+                roleplay, "We discussed her whereabouts before supper.", "If I needed to find Lena, I would ask her sister.",
+                "Where is Lena?", questionText, "Any word where she went?", "Who told you?",
+                "Edric is still staying with us.",
+                "I said \"Have you seen Lena lately?\"", "*Have you seen Lena lately?*", "Welcome to town."
+            };
+            for (int index = 0; index < ordinary.Length; index++)
+            {
+                var turn = TestDict("playerText", ordinary[index], "viewInsertionReceipt", "reign-individual-view-insertion-v1",
+                    "conversationMode", "in_person", "channel", "in_person", "heroStringId", "npc", "playerHeroStringId", "player");
+                check("ordinary_dialogue_route_" + index, !IsLocalSightingTurn(turn));
+                if (index == 0 || index == 4 || index == ordinary.Length - 1)
+                    check("ordinary_preview_" + index, CanPreviewIndividualDialogue(turn, ordinary[index]));
+            }
+            var formerAntecedent = TestDict("npc", TestDict("subjectId", "lena", "antecedentReceiptId", "prior"));
+            check("typed_follow_up_with_record_is_ordinary",
+                !IsLocalSightingTurn(TestDict("playerText", "Where exactly?", "localSightingInquiries", formerAntecedent)));
+            check("typed_picker_with_record_is_ordinary",
+                !IsLocalSightingTurn(TestDict("playerText", questionText, "localSightingInquiries", formerAntecedent)));
+            check("attached_picker_routes_without_fact",
+                IsLocalSightingTurn(TestDict("playerText", questionText, PickedLocalSightingSubjectField, "lena")));
+            check("attached_localized_picker_routes",
+                IsLocalSightingTurn(TestDict("playerText", LocalSightingInquiry.PickerQuestion("Лена", russian: true),
+                    PickedLocalSightingSubjectField, "lena")));
+            check("attachment_does_not_authorize_follow_up_quotes_or_malformed_id",
+                !IsLocalSightingTurn(TestDict("playerText", "Where exactly?", PickedLocalSightingSubjectField, "lena"))
+                && !IsLocalSightingTurn(TestDict("playerText", "\"" + questionText + "\"", PickedLocalSightingSubjectField, "lena"))
+                && !IsLocalSightingTurn(TestDict("playerText", "*" + questionText + "*", PickedLocalSightingSubjectField, "lena"))
+                && !IsLocalSightingTurn(TestDict("playerText", questionText, PickedLocalSightingSubjectField, 42)));
             const long minute = 14402;
             const string campaign = "sighting_test", speaker = "npc", target = "lena";
             var payload = TestDict("worldDay", minute / 1440d, "sceneTurnId", "turn", "timelineId", "main");
@@ -150,7 +169,7 @@ namespace ReignServer
                 "questionDigest", LocalSightingInquiry.Digest(questionText), "timelineId", "main", "sceneTurnId", "turn",
                 "subjectId", target, "witnessKey", Key(tier), "name", "Lena");
             string Speak(Dictionary<string, object> record, int radius = 15, string question = questionText) =>
-                LocalSightingSpeech(payload, record, question, campaign, speaker, "player", radius, out _);
+                LocalSightingSpeech(payload, record, question, campaign, speaker, "player", radius, out _, pickedSubject: target);
             var familiar = Record("familiar", 0);
             var partial = Record("partial", 1);
             partial["status"] = "leading_party";
@@ -233,7 +252,7 @@ namespace ReignServer
             var laterPartial = CloneDictionary(partial);
             laterPartial["sceneTurnId"] = "later";
             laterPartial["sampleMinute"] = NobleReports.Minute(ReadDouble(laterPayload, "worldDay", -1));
-            string laterFact = LocalSightingSpeech(laterPayload, laterPartial, questionText, campaign, speaker, "player", 15, out _);
+            string laterFact = LocalSightingSpeech(laterPayload, laterPartial, questionText, campaign, speaker, "player", 15, out _, pickedSubject: target);
             string laterReply = SelectLocalSightingReply(Writer("I heard they were leading a company in Pravend."),
                 laterFact, laterPartial, "partial", false, "later");
             check("same_day_partial_stays_partial", laterFact == Speak(partial) && laterReply.Contains("leading a company")

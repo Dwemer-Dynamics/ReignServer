@@ -194,6 +194,8 @@ namespace ReignServer
                         return DialogueService.GroupConversationFloorApi(chat);
                     }
                     bool sightingTurn = DialogueService.IsLocalSightingTurn(chat);
+                    if (hasPicked && !sightingTurn)
+                        return TavernHouseError("The selected local sighting action is invalid.");
                     string sightingSourceHash = hasPicked && sightingTurn ? sourceHash : "";
                     var response = DispatchTavernHouseDialogue(state, requestId, requestHash, chat,
                         () => DialogueService.PartyChatRespond(chat), pending => RecoverTavernHouseDialogue(state, pending),
