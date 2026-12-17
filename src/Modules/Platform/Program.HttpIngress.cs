@@ -281,6 +281,7 @@ namespace ReignServer
             {
                 Method = requestLine[0].ToUpperInvariant(),
                 AllowNanoStream = headers.TryGetValue("X-Reign-Nano-Stream", out string offer) && offer == "1",
+                AllowDialoguePreview = headers.TryGetValue("X-Reign-Dialogue-Stream", out string previewOffer) && previewOffer == "1",
                 ReignProtocol = headers.TryGetValue(Reign.Core.Contracts.Platform.ReignProtocolHandler.HeaderName, out string reignProtocol) ? reignProtocol : "",
                 Path = requestPath,
                 Query = ParseQuery(rawTarget),
@@ -486,6 +487,71 @@ namespace ReignServer
             byte[] headerBytes = Encoding.ASCII.GetBytes(header);
             stream.Write(headerBytes, 0, headerBytes.Length);
             stream.Write(body, 0, body.Length);
+        }
+
+        internal sealed class DialoguePreviewStream(Stream stream)
+        {
+            private int sequence;
+            private string last = "";
+            private bool finished;
+            internal bool Started { get; private set; }
+
+            internal Action<string> Bind(Func<string, bool> filter)
+            {
+                if (filter == null) return null;
+                return text =>
+                {
+                    PersistenceService.ThrowIfCampaignRequestReplaced();
+                    if (filter(text)) WritePreview(text);
+                };
+            }
+
+            internal void WritePreview(string preview)
+            {
+                if (finished || sequence >= 32 || preview.Length <= last.Length || preview.Length > 4096
+                    || !preview.StartsWith(last, StringComparison.Ordinal)) return;
+                int previousTimeout = stream.CanTimeout ? stream.WriteTimeout : -1;
+                try
+                {
+                    if (stream.CanTimeout) stream.WriteTimeout = 2000;
+                    if (!Started)
+                    {
+                        Started = true;
+                        stream.Write(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\n"
+                            + "Content-Type: application/x-ndjson; charset=utf-8\r\n"
+                            + "Cache-Control: no-store, no-transform\r\nConnection: close\r\n\r\n"));
+                    }
+                    WriteFrame(new { type = "preview", seq = ++sequence, text = preview });
+                    last = preview;
+                }
+                catch (IOException)
+                {
+                    // A partial frame cannot be followed by an authoritative frame.
+                    finished = true;
+                    throw;
+                }
+                finally
+                {
+                    if (stream.CanTimeout) stream.WriteTimeout = previousTimeout;
+                }
+            }
+
+            internal void WriteFinal(int status, object body)
+            {
+                if (!Started || finished) return;
+                finished = true;
+                WriteFrame(new { type = "final", status, body });
+            }
+
+            private void WriteFrame(object frame)
+            {
+                const int maximumFrameBytes = 16 * 1024 * 1024;
+                string line = Json.Serialize(frame);
+                if (Encoding.UTF8.GetByteCount(line) >= maximumFrameBytes)
+                    throw new InvalidDataException("Dialogue response frame exceeded its size limit.");
+                stream.Write(Encoding.UTF8.GetBytes(line + "\n"));
+                stream.Flush();
+            }
         }
 
         private static void WriteHtml(NetworkStream stream, string html)

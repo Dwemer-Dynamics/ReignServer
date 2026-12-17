@@ -304,7 +304,14 @@ namespace ReignServer
                         TestDict("source", "player", "characterIds", new[] { "player", "ira" }, "quote", p) } : new Dictionary<string, object>[0]), rows, "ira");
                 }
                 var request = TestDict("campaignId", campaign, "sessionId", "clothes", "playerId", "player", "timelineId", "main", "worldDay", 4d);
-                var window = DialogueService.ReadChatViewWindow(c, request);
+                request["throughExchangeId"] = "e6"; request["throughNpcCount"] = 1;
+                var session = DialogueService.ReadChatViewWindow(c, request);
+                check("full_session_preserves_clothing_and_answer", () => require(session.Count == 12
+                    && ReadString(session[0], "text", "").Contains("rougher clothes") && ReadString(session[1], "text", "").Contains("Agreed")
+                    && ReadChatViewCoverageEvidence(c, "clothes", session, TestDict("sources", new object[0])).Count == 1,
+                    "The full input lost an earlier clothing exchange or its coverage evidence."));
+                // Exercise the historical nomination-only reader separately from new full-session jobs.
+                var window = session.Skip(4).ToList();
                 var history = ReadChatViewWardrobeHistory(c, request, window);
                 var old = ReadDictionaryList(history, "sources");
                 check("coverage_database_retains_original_player_hints_and_current_window", () => {
@@ -383,7 +390,9 @@ namespace ReignServer
                             StoreChatViewWardrobeEvidence(c, payload, TestDict("viewWardrobeEvidence", n == 7 ? new[] {
                                 TestDict("source", "player", "characterIds", new[] { "player", "ira" }, "quote", text) } : new Dictionary<string, object>[0]), rows, "ira");
                         }
-                        var later = DialogueService.ReadChatViewWindow(c, request);
+                        request["throughExchangeId"] = "e11";
+                        var later = DialogueService.ReadChatViewWindow(c, request).TakeLast(8).ToList();
+                        request["throughExchangeId"] = "e6";
                         var context = ReadDictionaryList(ReadChatViewWardrobeHistory(c, request, later), "sources");
                         require(context.Any(t => ReadString(t, "turnId", "") == "n7" && ReadString(t, "text", "") == "No, I will keep my current clothes.")
                             && context.Any(t => ReadString(t, "turnId", "") == "p7" && ReadString(t, "text", "").Contains("red suits")), "A clothing proposal lost its actual refusal.");
