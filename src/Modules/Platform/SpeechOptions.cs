@@ -54,7 +54,7 @@ namespace ReignServer
         <p class='xpHelp' id='narratorHelp'>The narrator reads visible NPC actions. Choose Off to hear only dialogue.</p>
         <div class='speechStream'>
           <label class='xpRow'><input type='checkbox' id='streamNanoDialogue' disabled aria-describedby='streamNanoHelp'> Stream NanoGPT dialogue</label>
-          <p class='xpHelp' id='streamNanoHelp'>Receive NanoGPT replies in parts, even with voices off. Only complete, approved replies appear and play. Retry interrupted replies manually.</p>
+          <p class='xpHelp' id='streamNanoHelp'>Show eligible direct NanoGPT replies as they arrive, even with voices off. Voice playback starts after the final reply. Retry interrupted replies manually.</p>
         </div>
         <div class='speechCommit'>
           <button type='button' id='saveSpeechOptions' disabled onclick='saveSpeechOptions()'>Save speech options</button>

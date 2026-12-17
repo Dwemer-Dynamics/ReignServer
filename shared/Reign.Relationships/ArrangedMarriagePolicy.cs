@@ -46,6 +46,17 @@ namespace Reign.Relationships
         public const double WeddingNoticeDays = 7d;
         public const double WeddingWindowDays = 1d;
 
+        public static bool PlayerOfferIsOutstanding(string state, double delivered, double now) =>
+            state == "courier" || state == "reply_courier" || state == "open" && PlayerReplyWindow(delivered, now);
+
+        public static bool PlayerOfferIsCooling(string state, double response, double expires, double now)
+        {
+            double closed = state == "refused" ? response
+                : state == "expired" || state == "open" && now >= expires ? expires
+                : double.PositiveInfinity;
+            return now >= closed && now - closed < PlayerOfferPairCooldownDays;
+        }
+
         public static bool PlayerReplyWindow(double delivered, double reply) =>
             reply >= delivered && reply < delivered + PlayerReplyDays;
 

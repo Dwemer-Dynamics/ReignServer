@@ -127,13 +127,16 @@ namespace ReignServer
 
             Dictionary<string, object> requestBody = BuildChatRequestBody(settings, payload, messages, model, out bool ollamaConversation);
             NanoDialogueStream receiver = null;
+            bool speechFirstWriter = false;
             if (offerStream && captureServingAttempt == null && contentDelta == null && !ollamaConversation
                 && !codexSubscription && !ploofy && DialogueService.IsNanoGptApiUrl(apiUrl)
                 && apiUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 && new Uri(apiUrl).AbsolutePath.TrimEnd('/').EndsWith("/chat/completions", StringComparison.Ordinal)
                 && requestType is "dialogue" or "social_event" or "party_chat")
             {
-                receiver = new NanoDialogueStream();
+                Action<string> preview = requestType == "dialogue" ? Program.GetDialoguePreviewWriter() : null;
+                speechFirstWriter = preview != null && UseSpeechFirstWriterOrder(ReadDictionaryList(requestBody, "messages"));
+                receiver = new NanoDialogueStream(speechFirstWriter ? preview : null);
                 contentDelta = receiver.Observe;
                 singleAttempt = true;
                 requestBody["stream_options"] = TestDict("include_usage", true);
@@ -161,7 +164,7 @@ namespace ReignServer
             if (codexContext != null && ReadBool(continuityPreflight, "capacityVerified", false))
                 codexContext["contextInputLimitTokens"] = ReadInt(continuityPreflight, "inputAllowance", 0);
             int totalRequestChars = outboundJson.Length;
-            var countedMessages = ollamaConversation ? ReadDictionaryList(requestBody, "messages") : messages;
+            var countedMessages = ollamaConversation || speechFirstWriter ? ReadDictionaryList(requestBody, "messages") : messages;
             int messageChars = countedMessages.Sum(message => ReadString(message, "content", "").Length);
             int warningCharacterLimit = ReadInt(settings, "promptWarningCharacterLimit", 100000);
             int hardCharacterLimit = DialogueService.ConversationPromptHardCharacterLimit(settings, continuityPreflight);

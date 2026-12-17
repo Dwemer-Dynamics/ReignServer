@@ -16,23 +16,32 @@ VALUES($turn,$session,$exchange,$timeline,$frame);", parameters, transaction);
             return ReignDatabase.QuerySql(connection, "SELECT * FROM conversation_sessions WHERE session_id=$session AND player_id=$player;", parameters, transaction);
         }
 
-        internal static List<Dictionary<string, object>> SelectConversationTurns(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        // One statement freezes the accepted prefix. Hidden turns are filtered in
+        // the same timeline/audience gate as the archived image, before projection.
+        internal static List<Dictionary<string, object>> SelectChatViewSession(ReignDbConnection connection, Dictionary<string, object> parameters)
         {
-            return ReignDatabase.QuerySql(connection, "SELECT MAX(turn_order) AS boundary FROM conversation_turns WHERE session_id=$session AND exchange_id=$exchange AND status='active';", parameters, transaction);
+            return ReignDatabase.QuerySql(connection, @"SELECT t.*, f.frame_json, f.timeline_id FROM conversation_turns t
+LEFT JOIN chat_view_frames f ON f.turn_id=t.turn_id AND f.session_id=t.session_id AND f.exchange_id=t.exchange_id
+WHERE t.session_id=$session AND t.status='active' AND t.role IN ('player','npc')
+AND t.turn_order <= (SELECT MAX(turn_order) FROM conversation_turns
+    WHERE session_id=$session AND exchange_id=$exchange AND role='npc' AND status='active')
+ORDER BY t.turn_order LIMIT 4097;", parameters);
         }
 
-        internal static List<Dictionary<string, object>> SelectConversationTurns2(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
+        internal static List<Dictionary<string, object>> SelectChatViewOriginals(ReignDbConnection connection,
+            string session, string player, IEnumerable<string> ids)
         {
-            return ReignDatabase.QuerySql(connection, @"SELECT exchange_id,MAX(turn_order) AS last_order FROM conversation_turns
-WHERE session_id=$session AND status='active' GROUP BY exchange_id HAVING MAX(turn_order)<=$boundary
-ORDER BY last_order DESC LIMIT 64;", parameters, transaction);
-        }
-
-        internal static List<Dictionary<string, object>> SelectConversationTurns3(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)
-        {
-            return ReignDatabase.QuerySql(connection, @"SELECT t.*,f.frame_json,f.timeline_id FROM conversation_turns t
-LEFT JOIN chat_view_frames f ON f.turn_id=t.turn_id WHERE t.session_id=$session AND t.exchange_id=$exchange
-AND t.status='active' ORDER BY t.turn_order;", parameters, transaction);
+            var parameters = TestDict("session", session, "player", player);
+            var slots = new List<string>();
+            foreach (string id in ids)
+            {
+                string key = "source" + slots.Count;
+                parameters[key] = id;
+                slots.Add("$" + key);
+            }
+            return slots.Count == 0 ? new List<Dictionary<string, object>>() : ReignDatabase.QuerySql(connection,
+                "SELECT * FROM conversation_turns WHERE session_id=$session AND speaker_id=$player AND status='source_only' AND turn_id IN ("
+                + string.Join(",", slots) + ");", parameters);
         }
 
         internal static List<Dictionary<string, object>> SelectConversationTurns4(ReignDbConnection connection, Dictionary<string, object> parameters = null, ReignDbTransaction transaction = null)

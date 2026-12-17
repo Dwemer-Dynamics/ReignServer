@@ -1066,6 +1066,22 @@ namespace ReignServer
         }
 
         [ThreadStatic] internal static bool AllowNanoStream;
+        [ThreadStatic] private static DialoguePreviewStream activeDialoguePreview;
+        [ThreadStatic] internal static Func<string, bool> DialoguePreviewFilter;
+
+        internal static bool HasDialoguePreview => activeDialoguePreview != null;
+
+        internal static object ProjectDialogueStreamFinal(object response)
+        {
+            if (response is not Dictionary<string, object> result) return response;
+            var final = new Dictionary<string, object>(result);
+            final.Remove("decisionBrief");
+            final.Remove("llm");
+            return final;
+        }
+
+        internal static Action<string> GetDialoguePreviewWriter() =>
+            activeDialoguePreview?.Bind(DialoguePreviewFilter);
 
         private static void HandleClient(TcpClient client)
         {
@@ -1091,6 +1107,8 @@ namespace ReignServer
                         throw new InvalidDataException("Reign and ReignServer use different protocols. Install the matching Reign package.");
                     AllowNanoStream = request.AllowNanoStream && request.Method == "POST"
                         && request.Path is "/dialogue/respond" or "/party-chat/respond";
+                    if (AllowNanoStream && request.AllowDialoguePreview && request.Path == "/dialogue/respond")
+                        activeDialoguePreview = new DialoguePreviewStream(stream);
                     campaignAccess = EnterCampaignRequestAccess(request.Path);
                     diagnosticRequest = new ConversationResponseService.ConversationDiagnosticRequest(request.Path, request.JsonBody);
 
@@ -1108,7 +1126,11 @@ namespace ReignServer
                         response = new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown route." };
                     }
 
-                    WriteJson(stream, status, response, request.Method, request.Path);
+                    if (activeDialoguePreview?.Started == true)
+                        activeDialoguePreview.WriteFinal(status,
+                            DialogueService.ConversationReferenceTransportPayload(ProjectDialogueStreamFinal(response), request.Method, request.Path));
+                    else
+                        WriteJson(stream, status, response, request.Method, request.Path);
                     diagnosticRequest?.Delivered(status);
                     OperationsService.LogRequest(request, status);
                     if (routeContext.DeleteAllResponsePending) DeleteAllCampaignResponseSent.Set();
@@ -1121,7 +1143,8 @@ namespace ReignServer
                         ["path"] = DialogueService.LimitText(ex.RequestPath, 200),
                         ["reason"] = ex.Reason
                     });
-                    WriteIngressRejection(client, stream, ex.Status, ex.Message);
+                    if (activeDialoguePreview?.Started != true)
+                        WriteIngressRejection(client, stream, ex.Status, ex.Message);
                 }
                 catch (DirectoryNotFoundException ex)
                 {
@@ -1139,6 +1162,7 @@ namespace ReignServer
                     });
                     try
                     {
+                        if (activeDialoguePreview?.Started == true) return;
                         WriteJson(stream, 500, new Dictionary<string, object>
                         {
                             ["ok"] = false,
@@ -1182,6 +1206,7 @@ namespace ReignServer
                     OperationsService.LogOperational("server.error", new Dictionary<string, object> { ["error"] = ex.ToString() });
                     try
                     {
+                        if (activeDialoguePreview?.Started == true) return;
                         WriteJson(stream, 500, new Dictionary<string, object> { ["ok"] = false, ["error"] = ex.Message });
                     }
                     catch (IOException writeException)
@@ -1199,6 +1224,8 @@ namespace ReignServer
                 finally
                 {
                     AllowNanoStream = false;
+                    activeDialoguePreview = null;
+                    DialoguePreviewFilter = null;
                     diagnosticRequest?.Dispose();
                     ExitCampaignRequestAccess(campaignAccess);
                     // The import route consumes its upload; any upload left by a refused or failed request is removed here,
@@ -1310,6 +1337,7 @@ namespace ReignServer
         internal sealed class HttpRequest
         {
             public bool AllowNanoStream;
+            public bool AllowDialoguePreview;
             public string ReignProtocol;
             public string Method;
             public string Path;

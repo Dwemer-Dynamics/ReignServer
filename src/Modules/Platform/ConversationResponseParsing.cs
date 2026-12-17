@@ -127,8 +127,10 @@ namespace ReignServer
                     result.Error = "incomplete_outer_property";
                 result.Truncated = true;
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
+                // Decoding a property name with an unmatched escaped UTF-16
+                // surrogate can throw even after the reader recognized its token.
                 result.Error = "invalid_json_structure";
             }
             return result;
