@@ -197,7 +197,7 @@ namespace ReignServer
                         "Accepted opening speech and the heard/contact receipt commit together with no empty player source.");
                     Check("individual_heard_opening_cannot_restart", !PrepareIndividualNpcOpening(campaign, "npc", CloneDictionary(individualOpening)),
                         "A heard invitation cannot reauthorize an empty NPC-first opening.");
-                    const string lordQuestion = "Where is Lena?";
+                    const string lordQuestion = "Have you seen Lena lately?";
                     var lordReply = CloneDictionary(individualOpening);
                     lordReply["playerText"] = lordQuestion;
                     lordReply["approachOpening"] = false;
@@ -213,7 +213,7 @@ namespace ReignServer
                         "witnessKey", witness, "name", "Lena", "status", "leading_party");
                     bool allowedSighting = AcceptsApproachSightingReply(campaign, "npc", lordReply);
                     string fieldLead = DialogueService.LocalSightingSpeech(lordReply, sample, lordQuestion, campaign, "npc",
-                        "player", allowedSighting ? 15 : -1, out var seal);
+                        "player", allowedSighting ? 15 : -1, out var seal, pickedSubject: "lena");
                     Check("accepted_lord_reply_retains_approach_id_and_current_sighting", allowedSighting
                         && seal != null && fieldLead.Contains("leading a company") && !AcceptsApproachSightingReply(campaign, "other", lordReply),
                         "The exact heard invitation may retain its ID on a player reply, but may not authorize a different speaker.");

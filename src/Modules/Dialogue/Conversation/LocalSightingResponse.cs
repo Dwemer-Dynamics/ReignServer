@@ -8,18 +8,21 @@ namespace ReignServer
 {
     internal static partial class DialogueService
     {
-        internal static bool IsLocalSightingTurn(Dictionary<string, object> payload)
-        {
-            string original = OriginalPlayerInput(payload);
-            return LocalSightingInquiry.IsSearch(original) || LocalSightingInquiry.IsFollowUp(original)
-                && ReadDictionary(payload, "localSightingInquiries")?.Count > 0;
-        }
+        internal const string PickedLocalSightingSubjectField = "pickedLocalSightingSubjectId";
+
+        private static string PickedLocalSightingSubject(Dictionary<string, object> payload) =>
+            payload.TryGetValue(PickedLocalSightingSubjectField, out var selected) ? selected as string ?? "" : "";
+
+        internal static bool IsLocalSightingTurn(Dictionary<string, object> payload) =>
+            LocalSightingInquiry.HasPickerSelection(PickedLocalSightingSubject(payload), OriginalPlayerInput(payload));
 
         internal static Dictionary<string, object> RespondToLocalSighting(Dictionary<string, object> payload,
             string campaign, string hero, string eventId = "", bool partyChat = false, bool allowLead = true)
         {
-            string projected = ProjectCurrentPlayerPromptText(OriginalPlayerInput(payload), hero, payload);
-            bool audible = LocalSightingInquiry.IsSearch(projected) || LocalSightingInquiry.IsFollowUp(projected);
+            string original = OriginalPlayerInput(payload);
+            string pickedSubject = PickedLocalSightingSubject(payload);
+            string projected = ProjectCurrentPlayerPromptText(original, hero, payload);
+            bool audible = string.Equals(projected, original, StringComparison.Ordinal);
             bool grouped = partyChat || eventId.Length > 0;
             string correlation = OperationsService.EnsureCorrelationId(payload);
             if (!audible && !grouped)
@@ -28,9 +31,7 @@ namespace ReignServer
             var records = ReadDictionary(payload, "localSightingInquiries");
             payload.Remove("localSightingInquiries");
             payload.Remove("nobleInquiry");
-            string pickedSubject = "";
-            if (payload.Remove("pickedLocalSightingSubjectId", out var picked))
-                pickedSubject = picked is string id && LocalSightingInquiry.IsKey(id) ? id : "\0";
+            payload.Remove(PickedLocalSightingSubjectField);
             string player = ReadFirstString(payload, "playerHeroStringId", "mainHeroStringId", "playerId");
             if (player.Length == 0 || hero.Length == 0 || player == hero || string.IsNullOrWhiteSpace(_playerActionGeneration))
                 return TestDict("ok", false, "error", "The conversation is no longer current.", "correlationId", correlation);
@@ -292,42 +293,14 @@ namespace ReignServer
         private static readonly string[] LocalSightingBearings = { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" };
         private static readonly string[] RussianSightingBearings = { "к северу", "к северо-востоку", "к востоку", "к юго-востоку", "к югу", "к юго-западу", "к западу", "к северо-западу" };
 
-        private static long ReadSightingAntecedent(string campaign, string hero, string unitId, string descriptor, long minute)
-        {
-            if (!Regex.IsMatch(unitId, @"\Aaccepted_[a-f0-9]{32}\z") || string.IsNullOrWhiteSpace(_playerActionGeneration))
-                return -1;
-            using var connection = ReignDatabase.OpenCampaignConnection(campaign);
-            var row = DialogueStore.SelectConversationAcceptedUnits2(connection, TestDict("unit", unitId)).SingleOrDefault();
-            if (ReadString(row, "restore_generation", "") != _playerActionGeneration) return -1;
-            var accepted = TryParseStrictJsonObject(ReadString(row, "receipt_json", ""));
-            var seal = ReadDictionary(accepted, "localSightingSeal");
-            long first = ReadLong(seal, "firstMinute", -1);
-            if (first < 0 || first > minute || minute - first >= 120
-                || ReadString(seal, "descriptorHash", "") != descriptor) return -1;
-
-            var sources = ReadStringList(accepted, "sourceIds").SelectMany(id =>
-                DialogueStore.SelectConversationTurns6(connection, TestDict("id", id))).ToList();
-            var last = sources.LastOrDefault(x => ReadString(x, "role", "") == "npc" && ReadString(x, "speaker_id", "") == hero);
-            string session = ReadString(last, "session_id", "");
-            if (session.Length == 0 || ReadString(last, "status", "") != "active") return -1;
-            var latest = DialogueStore.SelectConversationTurns50(connection, TestDict("id", session)).LastOrDefault(x =>
-                ReadString(x, "role", "") == "player" || ReadString(x, "speaker_id", "") == hero);
-            return ReadString(latest, "turn_id", "") == ReadString(last, "turn_id", "") ? first : -1;
-        }
-
         internal static string LocalSightingSpeech(Dictionary<string, object> payload, Dictionary<string, object> record,
-            string question, string campaign, string hero, string player, int distance, out Dictionary<string, object> seal, string pickedSubject = "")
+            string question, string campaign, string hero, string player, int distance, out Dictionary<string, object> seal, string pickedSubject)
         {
             seal = null;
             bool ru = Regex.IsMatch(question, @"\b(?:где|видели|видел|видела|ищу|плену|кто|уверены)\b", RegexOptions.IgnoreCase);
             string turn = ReadFirstString(payload, "sceneTurnId", "turnId", "contributionId");
             string digest = LocalSightingInquiry.Digest(question);
             string unknown = ru ? "Свежих вестей у меня нет." : "I haven’t heard anything certain of late.";
-            string clarify = ru ? "О ком именно речь?" : "Who do you mean? Can you give me a name or a clan?";
-            bool followUp = LocalSightingInquiry.IsFollowUp(question);
-            if (pickedSubject.Length > 0 && (followUp || !LocalSightingInquiry.IsPickerQuestion(question, ReadString(record, "name", ""))))
-                return clarify;
-
             long minute = NobleReports.Minute(ReadDouble(payload, "worldDay", -1));
             if (record == null || turn.Length == 0 || minute < 0 || distance < 5
                 || ReadInt(record, "version", -1) != LocalSightingInquiry.Version
@@ -336,14 +309,12 @@ namespace ReignServer
                 || ReadString(record, "observerId", "") != hero || ReadString(record, "campaignId", "") != campaign
                 || ReadString(record, "timelineId", "") != ContinuityTimeline(payload)
                 || ReadString(record, "sceneTurnId", "") != turn || ReadString(record, "questionDigest", "") != digest)
-                return followUp ? clarify : unknown;
+                return unknown;
 
             string result = ReadString(record, "result", "");
             var keys = new HashSet<string>(new[] { "observerId", "campaignId", "version", "distance", "sampleMinute",
                 "questionDigest", "timelineId", "sceneTurnId", "result" }, StringComparer.Ordinal);
-            if (result == "unclear") return keys.SetEquals(record.Keys) ? clarify : unknown;
             if (result == "unknown") return unknown;
-            if (followUp) keys.Add("antecedentReceiptId");
             keys.UnionWith(new[] { "subjectId", "witnessKey", "name" });
             if (result == "partial" || result == "precise") keys.Add("status");
             if (result == "precise")
@@ -356,23 +327,18 @@ namespace ReignServer
             string name = ReadString(record, "name", "");
             string subject = ReadString(record, "subjectId", "");
             string witness = ReadString(record, "witnessKey", "");
-            if (!LocalSightingInquiry.IsSafeLabel(name) || !followUp && !LocalSightingInquiry.Mentions(question, name)
+            if (!LocalSightingInquiry.IsPickerQuestion(question, name)
                 || !LocalSightingInquiry.IsKey(subject) || !LocalSightingInquiry.IsKey(witness)
-                || subject == player || subject == hero || pickedSubject.Length > 0 && pickedSubject != subject) return unknown;
+                || subject == player || subject == hero || pickedSubject != subject) return unknown;
             string descriptor = LocalSightingInquiry.Digest(Json.Serialize(new[] { campaign, ContinuityTimeline(payload),
                 ReadFirstString(payload, "conversationSessionId", "sessionId", "conversationId"), hero, player,
                 ReadBool(payload, "privatePlayerInputForSpeaker", false) ? "private" : "public",
                 subject, witness, name, result, ReadString(record, "status", ""), ReadString(record, "relation", ""),
                 ReadString(record, "landmark", ""), ReadString(record, "bearing", "") }));
-            long firstMinute = followUp
-                ? ReadSightingAntecedent(campaign, hero, ReadString(record, "antecedentReceiptId", ""), descriptor, minute)
-                : minute;
-            if (firstMinute < 0) return clarify;
-            int draw = LocalSightingInquiry.Draw(campaign, witness, subject, firstMinute);
-            Dictionary<string, object> accepted = TestDict("descriptorHash", descriptor, "firstMinute", firstMinute);
+            int draw = LocalSightingInquiry.Draw(campaign, witness, subject, minute);
+            Dictionary<string, object> accepted = TestDict("descriptorHash", descriptor, "firstMinute", minute);
             if (result == "present")
             {
-                if (followUp) return clarify;
                 seal = accepted;
                 return ru ? "Да вот же, прямо здесь." : "Why, they’re standing right here with us.";
             }
