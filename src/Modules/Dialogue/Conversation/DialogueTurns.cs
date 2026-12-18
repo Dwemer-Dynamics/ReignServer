@@ -163,7 +163,8 @@ namespace ReignServer
             bool localSighting = !npcOpening && DialogueService.IsLocalSightingTurn(payload);
             if (!npcOpening && !localSighting && payload.ContainsKey(DialogueService.PickedLocalSightingSubjectField))
                 return TestDict("ok", false, "error", "The selected local sighting action is invalid.");
-            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId, allowInterpretation: !localSighting);
+            DialogueService.ApplyPlayerInputAudienceToPayload(payload, heroId,
+                allowInterpretation: !localSighting && playerPromptLabel != "pull_out");
             playerText = ReadString(payload, "playerText", "");
             if (officialAmbassador)
             {
@@ -211,9 +212,8 @@ namespace ReignServer
                 ["guardedPromptOverride"] = guardedPromptOverrideEvidence
             });
 
-            string promptPlayerText = CharactersService.IsNpcLifeApproach(payload) ? CharactersService.NpcLifeArrivalCue : npcOpening ? RelationshipsService.IndividualNpcOpeningCue : playerPromptLabel == "pull_out"
-                ? PromptService.LoadPromptTemplate("pull_out.txt")
-                : playerText;
+            string promptPlayerText = CharactersService.IsNpcLifeApproach(payload) ? CharactersService.NpcLifeArrivalCue : npcOpening ? RelationshipsService.IndividualNpcOpeningCue : playerText;
+            bool pullOutFollowUp = !npcOpening && playerPromptLabel == "pull_out";
             payload["playerPromptLabel"] = playerPromptLabel;
 
             phaseTimer.Restart();
@@ -389,7 +389,7 @@ namespace ReignServer
                 if (LlmProviderService.ActiveCodexConversationScope.Value != null) payload["codexParallelPreparation"] = new Dictionary<string, object>
                 { ["consistentSnapshot"] = true, ["characterInitialized"] = true, ["requiredStateUpdatesComplete"] = true };
                 promptEnvelope = DialogueService.BuildDialoguePromptEnvelope(campaignId, heroId, heroName, promptPlayerName, playerName, promptPlayerText, sceneContext, profile, characteristics, state, relationships, summary, priorLines, selectedContextPulls, contextBundles, compactActionCatalog, identityView, payload,
-                    replyCharacterLimit: replyCharacterLimit);
+                    replyCharacterLimit: replyCharacterLimit, pullOutFollowUp: pullOutFollowUp);
                 promptTrace.Set("promptChars", promptEnvelope.TotalChars);
             }
             Dictionary<string, object> motiveDecision = ReadDictionary(promptEnvelope.Diagnostics, "motiveDecision") ?? new Dictionary<string, object>();

@@ -495,6 +495,28 @@ namespace ReignServer
                 check("jealousy_guidance_reaches_individual_generation", wire.Contains("RECENT EXPRESSION EVIDENCE")
                     && wire.Contains("saved intensity") && wire.Contains("individual witnessed counts") && wire.Contains(answer)
                     && !request.ContainsKey(JealousyOpeningHashes), null);
+                string PullOutWriter(string text, bool followUp)
+                {
+                    var input = new Dictionary<string, object>(current) { ["playerText"] = text };
+                    CapturePlayerInput(input);
+                    var writer = BuildDialoguePromptEnvelope(campaign, "npc", "Temurtai", "Player", "Player",
+                        text, "A meeting.", profile, TestDict(), TestDict(), TestDict(), TestDict(),
+                        new(), new(), new(), new(), identity, input, precomputedMemoryPacket: "",
+                        precomputedGroupConversationPrompt: "", pullOutFollowUp: followUp);
+                    return string.Join("\n", writer.Messages.Select(m => ReadString(m, "content", "")));
+                }
+
+                const string actionText = "*I pull out before finishing, spending myself on them instead of inside.*";
+                const string directive = "The latest player input is an in-scene action.";
+                string currentAction = PullOutWriter(actionText, true);
+                string legacyAction = PullOutWriter("Pull Out", true);
+                string ordinaryText = PullOutWriter("Pull Out", false);
+                check("pull_out_writer_keeps_narration_and_instruction_separate", currentAction.Contains(actionText)
+                    && currentAction.Contains(directive)
+                    && legacyAction.Contains("*I pull out before finishing.*")
+                    && legacyAction.Contains(directive)
+                    && ordinaryText.Contains("Pull Out") && !ordinaryText.Contains(directive), null);
+
                 int calls = 0;
                 var response = GenerateSinglePassConversation(TestDict("messages", envelope.Messages), request, "dialogue",
                     responder: _ => { calls++; return TestDict("ok", true, "content", Json.Serialize(TestDict("reply", saddle))); });
