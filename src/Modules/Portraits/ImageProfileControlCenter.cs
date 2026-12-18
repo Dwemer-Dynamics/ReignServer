@@ -17,6 +17,7 @@ namespace ReignServer
           <label>Image provider
             <select id='@PROFILE@Provider' onchange='updateImageProfileUi()'>@PROVIDERS@</select>
           </label>
+          @PROVIDER_USAGE@
           @CODEX@
           <div id='@PROFILE@LocalModelProfileSettings' style='display:none'>
             <label>Local image model <input id='@PROFILE@LocalModelImageModel' value='@LOCAL_MODEL@' readonly></label>
@@ -78,6 +79,9 @@ namespace ReignServer
                 .Replace("@PROVIDERS@", ImageProfileOptions(new[] { "NanoGPT", "AtlasCloud", "OpenRouter" })
                     + "<option value='LocalModel'>Local Model</option>"
                     + (prefix.StartsWith("adult") ? "" : "<option value='Codex'>Codex SDK (ChatGPT)</option>"))
+                .Replace("@PROVIDER_USAGE@", prefix == "portrait"
+                    ? "<p id='portraitConfiguredProviderHint' class='hint' hidden>These provider settings apply to Text based and Image based portraits. Local Text Based uses the Local Model settings below.</p>"
+                    : "")
                 .Replace("@LOCAL_MODEL@", DefaultLocalModelImageModel)
                 .Replace("@LOCAL_SIZE@", prefix == "scenery" || prefix == "adultScenery" ? "1536x1024" : "1024x1536")
                 .Replace("@LOCAL_SAMPLERS@", ImageProfileOptions(LocalModelImageSamplers))
