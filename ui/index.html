@@ -2363,8 +2363,10 @@
     function updateImageProfileUi() {
       const localText = document.getElementById('portraitGenerationMethod')?.value === 'local_text';
       imageProfiles.forEach(profile => {
-        const configuredProvider = document.getElementById(profile + 'Provider')?.value || 'NanoGPT';
-        const provider = localText && profile === 'portrait' ? 'LocalModel' : configuredProvider;
+        const provider = document.getElementById(profile + 'Provider')?.value || 'NanoGPT';
+        const usesLocalText = localText && profile === 'portrait';
+        const providerHint = document.getElementById(profile + 'ConfiguredProviderHint');
+        if (providerHint) providerHint.hidden = !usesLocalText || provider === 'LocalModel';
         const nano = document.getElementById(profile + 'NanoGptProfileSettings');
         const atlas = document.getElementById(profile + 'AtlasProfileSettings');
         const openrouter = document.getElementById(profile + 'OpenRouterProfileSettings');
@@ -2375,7 +2377,7 @@
         if (nano) nano.style.display = provider === 'NanoGPT' ? '' : 'none';
         if (atlas) atlas.style.display = provider === 'AtlasCloud' ? '' : 'none';
         if (codex) codex.style.display = provider === 'Codex' ? '' : 'none';
-        if (local) local.style.display = provider === 'LocalModel' ? '' : 'none';
+        if (local) local.style.display = provider === 'LocalModel' || usesLocalText ? '' : 'none';
         if (request) request.style.display = provider === 'NanoGPT' ? '' : 'none';
       });
       updateImagePresetHints();

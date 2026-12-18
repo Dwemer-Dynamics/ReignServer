@@ -548,7 +548,7 @@ namespace ReignServer
             Dictionary<string, object> turnPayload,
             string precomputedMemoryPacket = null,
             string precomputedGroupConversationPrompt = null,
-            int replyCharacterLimit = 0)
+            int replyCharacterLimit = 0, bool pullOutFollowUp = false)
         {
             characteristics = CharactersService.ScopeReportedCharacteristicSpeech(campaignId, characteristics, heroId,
                 ReadFirstString(turnPayload, "playerHeroStringId", "mainHeroStringId", "playerId"),
@@ -560,7 +560,11 @@ namespace ReignServer
                 campaignId, turnPayload, heroId);
             priorLines = ProjectConversationLinesForObserver(priorLines, heroId, turnPayload);
             playerText = ProjectCurrentPlayerPromptText(playerText, heroId, turnPayload);
-            turnPayload["playerText"] = playerText ?? "";
+            // Older clients sent the button caption. Keep their exact receipt source
+            // intact while supplying the writer with an in-scene action.
+            if (pullOutFollowUp && string.Equals(playerText, "Pull Out", StringComparison.OrdinalIgnoreCase))
+                playerText = "*I pull out before finishing.*";
+            if (!pullOutFollowUp) turnPayload["playerText"] = playerText ?? "";
             const string whereabout = "Give no inferred current or last-seen location, present custody, destination or travel lead for a third party. Earlier conversations and rumors are historical statements.";
 
             turnPayload["currentConversationCorrection"] = ActiveConversationCorrection(playerText, priorLines);
@@ -670,6 +674,8 @@ namespace ReignServer
             string conversationScenePrompt = ReadString(turnPayload, "conversationScenePrompt", "");
             string roleAttribution = BuildInteractionRoleAttribution(turnPayload, heroId, heroName, playerName);
             roleAttribution += BuildDialogueAcknowledgedCorrectionLedger(turnPayload, priorLines, heroId);
+            if (pullOutFollowUp)
+                roleAttribution += "\n\nThe latest player input is an in-scene action.\n" + PromptService.LoadPromptTemplate("pull_out.txt");
             string npcApproachInstructions = CharactersService.NpcApproachInstructions(turnPayload);
             if (npcApproachInstructions.Length > 0) roleAttribution += "\n\n" + npcApproachInstructions;
             string guestPromptBlock = BuildTemporaryGuestDialoguePromptBlock(turnPayload, heroId);

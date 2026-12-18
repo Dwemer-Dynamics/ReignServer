@@ -55,6 +55,58 @@ try {
   if (await page.locator('#portraitGenerationMethod').inputValue() !== 'text') throw new Error('Legacy settings did not default to text');
   if (await page.locator('#portraitVisionNanoGptModel').inputValue() !== 'deepseek/deepseek-v4.1-flash') throw new Error('Legacy NanoGPT vision settings did not default to DeepSeek V4.1 Flash');
   if (await page.locator('#reignGeneratorStatus').count()) throw new Error('Retired local generator status remains visible');
+  const normalModelFields = {
+    AtlasCloud: 'portraitAtlasImageModel',
+    OpenRouter: 'portraitOpenRouterImageModel',
+    NanoGPT: 'portraitNanoGptImageModel',
+    Codex: 'portraitCodexImageModel',
+    LocalModel: 'portraitLocalModelImageModel'
+  };
+  const comparisonFields = ['sceneryNanoGptImageModel', 'adultPortraitAtlasImageModel', 'adultSceneryAtlasImageModel'];
+  const assertNormalProvider = async (method, provider) => {
+    for (const [candidate, field] of Object.entries(normalModelFields)) {
+      const visible = candidate === provider || candidate === 'LocalModel' && method === 'local_text';
+      if (await page.locator('#' + field).isVisible() !== visible)
+        throw new Error(`Unexpected Normal Portraits visibility for ${method}/${provider}: ${field}`);
+    }
+    if (await page.locator('#portraitConfiguredProviderHint').isVisible() !== (method === 'local_text' && provider !== 'LocalModel'))
+      throw new Error('Configured provider usage hint is out of sync');
+    for (const field of comparisonFields) {
+      if (!await page.locator('#' + field).isVisible() || await page.inputValue('#' + field) !== settings[field])
+        throw new Error('Changing Normal Portraits affected ' + field);
+    }
+  };
+  await page.selectOption('#portraitGenerationMethod', 'local_text');
+  await page.fill('#portraitLocalModelSteps', '31');
+  for (const provider of Object.keys(normalModelFields)) {
+    await page.selectOption('#portraitProvider', provider);
+    await assertNormalProvider('local_text', provider);
+  }
+  await page.selectOption('#portraitProvider', 'AtlasCloud');
+  await page.selectOption('#portraitAtlasImageModel', 'xai/grok-imagine-image/edit');
+  await page.evaluate(() => saveSettings());
+  if (saved.portraitGenerationMethod !== 'local_text' || saved.portraitProvider !== 'AtlasCloud'
+      || saved.portraitAtlasImageModel !== 'xai/grok-imagine-image/edit' || Number(saved.portraitLocalModelSteps) !== 31)
+    throw new Error('Local Text Based provider and local settings did not save independently');
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('portraitAtlasImageModel').value === 'xai/grok-imagine-image/edit'
+    && document.getElementById('portraitLocalModelSteps').value === '31');
+  await page.evaluate(() => {
+    document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));
+    document.getElementById('images').classList.add('active');
+  });
+  await assertNormalProvider('local_text', 'AtlasCloud');
+  for (const method of ['image', 'text']) {
+    await page.selectOption('#portraitGenerationMethod', method);
+    await assertNormalProvider(method, 'AtlasCloud');
+    await page.selectOption('#portraitProvider', 'LocalModel');
+    await assertNormalProvider(method, 'LocalModel');
+    await page.selectOption('#portraitProvider', 'AtlasCloud');
+    if (await page.inputValue('#portraitAtlasImageModel') !== 'xai/grok-imagine-image/edit'
+        || await page.inputValue('#portraitLocalModelSteps') !== '31')
+      throw new Error('Switching providers or methods lost a saved model or local setting');
+  }
+  results.push({ passed: true, normalProviderModes: true, persistedProvider: 'AtlasCloud', comparisonCardsIndependent: true });
   await page.evaluate(() => loadSharedPortraitCatalog());
   let rebuildConfirmation = false;
   page.on('dialog', async dialog => {
