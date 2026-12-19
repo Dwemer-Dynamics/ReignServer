@@ -461,7 +461,8 @@ namespace ReignServer
                         Dictionary<string, object> finalResponse =
                             AskRulerToRespond(campaignId, payload, target,
                                 ruler, executionCandidate, mode, true,
-                                deferOnProviderQueueTimeout: true);
+                                deferOnProviderQueueTimeout: true,
+                                tributeInOpening: HasDirectorRecurringTribute(candidate));
                         if (!ReadBool(finalResponse, "ok", false))
                         {
                             return DirectorModelFailure(finalResponse,
@@ -1129,7 +1130,8 @@ namespace ReignServer
             Dictionary<string, object> candidate,
             string mode,
             bool finalCounterDecision,
-            bool deferOnProviderQueueTimeout = false)
+            bool deferOnProviderQueueTimeout = false,
+            bool tributeInOpening = false)
         {
             Dictionary<string, object> traits = LoadDirectorTraits(campaignId, responder);
             Dictionary<string, object> allianceLeverage = BuildAllianceLeverage(world, proposer, responder, candidate);
@@ -1156,7 +1158,7 @@ namespace ReignServer
                 + "\n\nRESPONDER MBTI:\n" + responderMbti
                 + "\n\nRESPONDER COURT VIRTUE GROUPS (0..100):\n" + Json.Serialize(traits)
                 + "\n\nPROPOSER:\n" + DirectorRulerPromptJson(proposer)
-                + "\n\nPROPOSAL:\n" + Json.Serialize(candidate)
+                + DirectorResponseProposalText(candidate, proposer, responder, world, worldDirectorNegotiation, tributeInOpening)
                 + (string.IsNullOrWhiteSpace(ReadString(candidate,
                         "requiredPolarity", ""))
                     ? ""
@@ -1176,7 +1178,11 @@ namespace ReignServer
                 + (worldDirectorNegotiation
                     ? (finalCounterDecision
                         ? "\n\nFor directional peace terms, read actorKingdomStringId and targetKingdomStringId as the executable roles. In an offer of tribute the actor pays the target. In a demand for reparations, settlements, or surrender the target yields the listed terms to the actor."
-                        : "\n\nIf you counter with an offer of tribute, your own realm pays the original proposer. If you counter with a demand for reparations, settlements, or surrender, the original proposer yields those terms to your realm. For recurring tribute, put the positive integer gold per day in terms.dailyTribute and the positive integer number of campaign days in terms.durationDays. Use those exact field names.")
+                        : "\n\nFor a recurring tribute counter, choose the command from the paying realm's identity. "
+                            + "Use offer_tribute_peace if your realm will pay the original proposer. "
+                            + "Use demand_reparations_peace if you require the original proposer to pay your realm, including when you ask them to increase the tribute they already offered. "
+                            + "A demand for settlements or surrender also makes the original proposer yield to your realm. "
+                            + "For recurring tribute, put the positive integer gold per day in terms.dailyTribute and the positive integer number of campaign days in terms.durationDays. Use those exact field names.")
                     : "")
                 + (worldDirectorNegotiation ? "\n\nPUBLIC WORDS FOR THE HERALD:" + DispatchVoicingPrompt : "")
                 + "\n\nReturn {\"response\":\"accept|refuse" + (finalCounterDecision ? "" : "|counter")
@@ -1203,6 +1209,28 @@ namespace ReignServer
                 OperationsService.EnsureCorrelationId(llmRequest), "diplomacy_response", responderHeroId, "",
                 deferOnProviderQueueTimeout: deferOnProviderQueueTimeout);
             return FinishDiplomacyModelOutput(llm, llmRequest, campaignId, responderHeroId, "response", finalCounterDecision);
+        }
+
+        private static string DirectorResponseProposalText(Dictionary<string, object> candidate,
+            Dictionary<string, object> proposer, Dictionary<string, object> responder,
+            Dictionary<string, object> world, bool worldDirectorNegotiation, bool tributeInOpening = false)
+        {
+            if (!worldDirectorNegotiation || (!tributeInOpening && !HasDirectorRecurringTribute(candidate)))
+                return "\n\nPROPOSAL:\n" + Json.Serialize(candidate);
+
+            // The final responder must judge the executable counter, without the previous ruler's
+            // potentially contradictory explanation. The opening response uses the same projection.
+            var proposal = new Dictionary<string, object>
+            {
+                ["command"] = ReadString(candidate, "command", ""),
+                ["actorKingdomStringId"] = ReadString(candidate, "actorKingdomStringId", ""),
+                ["targetKingdomStringId"] = ReadString(candidate, "targetKingdomStringId", ""),
+                ["targetSettlementId"] = ReadString(candidate, "targetSettlementId", ""),
+                ["terms"] = ReadDictionary(candidate, "terms")
+            };
+            string terms = DirectorDispatchTerms(candidate, proposer, responder, world);
+            return "\n\nPROPOSAL:\n" + Json.Serialize(proposal)
+                + (terms.Length == 0 ? "" : "\n\nPROPOSAL TERMS: " + terms + ".");
         }
 
         private static Dictionary<string, object> FinishDiplomacyModelOutput(

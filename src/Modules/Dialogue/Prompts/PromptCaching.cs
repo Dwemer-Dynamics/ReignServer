@@ -527,6 +527,34 @@ namespace ReignServer
                 + string.Join("\n", records.TakeLast(5));
         }
 
+        private static string BuildNativeSpeakerHealthPrompt(Dictionary<string, object> payload, string heroId)
+        {
+            if (string.IsNullOrWhiteSpace(heroId) || ReadString(payload, "conversationMode", "") != "in_person"
+                || ReadString(payload, "channel", "") != "in_person")
+                return "";
+
+            var health = ReadDictionary(payload, "nativeSpeakerHealth");
+            if (health == null || !string.Equals(ReadString(health, "heroStringId", ""), heroId, StringComparison.OrdinalIgnoreCase)
+                || !health.TryGetValue("hitPoints", out object current) || current is not int hitPoints
+                || !health.TryGetValue("maxHitPoints", out object maximum) || maximum is not int maxHitPoints
+                || !health.TryGetValue("isWounded", out object wounded) || wounded is not bool isWounded
+                || maxHitPoints <= 0 || hitPoints < 0 || hitPoints > maxHitPoints)
+                return "";
+
+            bool critical = 10L * hitPoints <= maxHitPoints;
+            string condition = critical ? "at critically low health"
+                : isWounded ? "currently wounded"
+                : hitPoints < maxHitPoints ? "below full health and not flagged as wounded by the game"
+                : "at full health and not flagged as wounded by the game";
+            string delivery = critical
+                ? "When relevant, portray severe weakness through brief or effortful speech and limited exertion. This observation does not establish death or unconsciousness. "
+                : "";
+            return "\n\nCURRENT NATIVE SPEAKER CONDITION: The speaker is " + condition + ". " + delivery
+                + "Use this condition when relevant; it takes precedence over conflicting accounts of current health. "
+                + "Established scars and remembered injuries can remain part of the story. Keep game mechanics out of the reply. "
+                + "Do not infer a wound location, cause, diagnosis, treatment outcome, or recovery from this condition or a player's assumption.";
+        }
+
         internal static PromptEnvelope BuildDialoguePromptEnvelope(
             string campaignId,
             string heroId,
@@ -673,6 +701,7 @@ namespace ReignServer
             };
             string conversationScenePrompt = ReadString(turnPayload, "conversationScenePrompt", "");
             string roleAttribution = BuildInteractionRoleAttribution(turnPayload, heroId, heroName, playerName);
+            roleAttribution += BuildNativeSpeakerHealthPrompt(turnPayload, heroId);
             roleAttribution += BuildDialogueAcknowledgedCorrectionLedger(turnPayload, priorLines, heroId);
             if (pullOutFollowUp)
                 roleAttribution += "\n\nThe latest player input is an in-scene action.\n" + PromptService.LoadPromptTemplate("pull_out.txt");
