@@ -24,17 +24,28 @@ namespace ReignServer
             string targetKingdom = ReadString(target, "name", "another kingdom");
             bool hasCounteroffer = !ReferenceEquals(original, candidate);
             Dictionary<string, object> terms = ReadDictionary(candidate, "terms") ?? new Dictionary<string, object>();
+            // Keep the rulers' payment language tied to the executable proposal.
+            bool reportsTribute = HasDirectorRecurringTribute(original) || HasDirectorRecurringTribute(candidate);
+            string openingTerms = DirectorDispatchTerms(original, actor, target, world);
+            string finalTerms = DirectorDispatchTerms(candidate,
+                counterpartyExecutes ? target : actor, counterpartyExecutes ? actor : target, world);
+            string decisionStatement = accepted ? "I will consent to these terms." : "My seal will not be set to these terms.";
             var dispatchDraft = new Dictionary<string, object>
             {
                 ["originalCommand"] = ReadString(original, "command", ""),
                 ["hasCounteroffer"] = hasCounteroffer,
-                ["openingStatement"] = ReadString(original, "dispatchOpeningStatement", ""),
-                ["targetStatement"] = DirectorDispatchStatement(targetStatement),
-                ["initiatorStatement"] = DirectorDispatchStatement(initiatorStatement),
+                ["openingStatement"] = reportsTribute ? DirectorTributeProposalStatement(original, openingTerms)
+                    : ReadString(original, "dispatchOpeningStatement", ""),
+                ["targetStatement"] = reportsTribute
+                    ? (!hasCounteroffer ? decisionStatement : counterofferFailure.Length == 0
+                        ? DirectorTributeProposalStatement(candidate, finalTerms) : "")
+                    : DirectorDispatchStatement(targetStatement),
+                ["initiatorStatement"] = reportsTribute
+                    ? (counterofferFailure.Length == 0 ? decisionStatement : "")
+                    : DirectorDispatchStatement(initiatorStatement),
                 ["counterofferFailure"] = counterofferFailure,
-                ["openingTerms"] = DirectorDispatchTerms(original, actor, target, world),
-                ["finalTerms"] = DirectorDispatchTerms(candidate,
-                    counterpartyExecutes ? target : actor, counterpartyExecutes ? actor : target, world)
+                ["openingTerms"] = openingTerms,
+                ["finalTerms"] = finalTerms
             };
             Dictionary<string, object> diplomaticEvent = new Dictionary<string, object>
             {
@@ -99,6 +110,25 @@ namespace ReignServer
             }
             TryFinalizeDirectorDispatch(diplomaticEvent);
             return diplomaticEvent;
+        }
+
+        private static bool HasDirectorRecurringTribute(Dictionary<string, object> proposal)
+        {
+            var terms = ReadDictionary(proposal, "terms");
+            return IsDirectionalPeaceCommand(ReadString(proposal, "command", ""))
+                && ReadInt(terms, "dailyTribute", ReadInt(terms, "reparationsDailyTribute", 0)) > 0;
+        }
+
+        private static string DirectorTributeProposalStatement(Dictionary<string, object> proposal, string publicTerms)
+        {
+            if (publicTerms.Length == 0)
+                return "";
+            if (HasDirectorRecurringTribute(proposal))
+                return ReadString(proposal, "command", "") == "offer_tribute_peace"
+                    ? "My realm will pay the tribute if we make peace."
+                    : "If you want peace, your realm must pay the tribute.";
+            return ReadString(proposal, "command", "") == "make_peace"
+                ? "Let there be peace without tribute." : "I offer peace on these terms.";
         }
 
         internal static void QueueDiplomaticEvent(string campaignId, Dictionary<string, object> diplomaticEvent)

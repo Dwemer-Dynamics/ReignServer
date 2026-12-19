@@ -18,6 +18,7 @@ namespace ReignServer
         {
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
             Action<string, bool, string, object> add = (id, passed, summary, data) => results.Add(new Dictionary<string, object> { ["caseId"] = id, ["passed"] = passed, ["summary"] = summary, ["data"] = data });
+            results.AddRange(RunNativeSpeakerHealthPromptAssertions());
             results.AddRange(RunProviderResponseRecoverySelfTests());
             results.AddRange(RunPromptCompositionSelfTests());
             results.AddRange(RunConversationMessageStructureSelfTests());
@@ -436,6 +437,87 @@ namespace ReignServer
             add("decision_brief_normalization", ReadStringList(normalizedBrief, "facts").Count == 5 && ReadStringList(normalizedBrief, "goals").Count == 3 && ReadStringList(normalizedBrief, "constraints").Count == 4 && Math.Abs(ReadDouble(normalizedBrief, "confidence", 0d) - 1d) < 0.001d, "Decision briefs enforce compact collection limits and confidence bounds.", normalizedBrief);
             results.AddRange(CharactersService.RunSkillAwarenessSelfTests());
             return results;
+        }
+        private static IEnumerable<Dictionary<string, object>> RunNativeSpeakerHealthPromptAssertions()
+        {
+            const string speakerId = "fixture_speaker";
+            const string playerText = "The road is quiet tonight.";
+            const string marker = "CURRENT NATIVE SPEAKER CONDITION:";
+            (string Id, string Mode, string Hero, int Hp, int Max, object Wounded, string Expected)[] cases =
+            {
+                ("critical", "in_person", speakerId, 10, 100, true, "at critically low health"),
+                ("critical_without_wounded_flag", "in_person", speakerId, 1, 120, (object)false, "at critically low health"),
+                ("above_critical_wounded", "in_person", speakerId, 11, 100, (object)true, "currently wounded"),
+                ("partly_recovered", "in_person", speakerId, 65, 100, (object)false, "below full health"),
+                ("full_health", "in_person", speakerId, 100, 100, (object)false, "at full health"),
+                ("missing_after_reload", "in_person", speakerId, 0, 0, (object)null, ""),
+                ("another_hero", "in_person", "fixture_other", 1, 100, (object)true, ""),
+                ("out_of_bounds", "in_person", speakerId, 101, 100, (object)false, ""),
+                ("negative_hp", "in_person", speakerId, -1, 100, (object)true, ""),
+                ("invalid_wounded_flag", "in_person", speakerId, 1, 100, (object)"true", ""),
+                ("different_route", "court_life", speakerId, 1, 100, (object)true, "")
+            };
+            const string timeline = "main";
+            string campaign = "__native_health_fixture_" + Guid.NewGuid().ToString("N");
+            string campaignDirectory = CampaignFileService.CampaignDirectory(campaign);
+            var profile = PromptParityProfile();
+            profile["heroStringId"] = speakerId;
+            profile["campaignId"] = campaign;
+            profile["politicalTimelineId"] = timeline;
+            try
+            {
+                var sync = CharactersService.PoliticalProfilesSync(TestDict("campaignId", campaign,
+                    "timelineId", timeline, "worldDay", 20d, "heroes", new[] { profile }));
+                if (!ReadBool(sync, "ok", false) || ReadDictionaryList(sync, "profiles").Count != 1)
+                    throw new InvalidOperationException("The native health wire fixture requires a synchronized speaker profile.");
+
+                foreach (var fixture in cases)
+                {
+                    var payload = PromptParityPayload(fixture.Mode, false);
+                    payload["channel"] = "in_person";
+                    payload["officialMemoryFirewall"] = false;
+                    payload["timelineId"] = timeline;
+                    payload["playerHeroStringId"] = "player";
+                    if (fixture.Wounded != null)
+                        payload["nativeSpeakerHealth"] = TestDict("heroStringId", fixture.Hero,
+                            "hitPoints", fixture.Hp, "maxHitPoints", fixture.Max, "isWounded", fixture.Wounded);
+                    payload = Json.Deserialize<Dictionary<string, object>>(Json.Serialize(payload));
+                    var empty = new Dictionary<string, object>();
+                    var noLines = new List<Dictionary<string, object>>();
+                    var envelope = BuildDialoguePromptEnvelope(campaign, speakerId, "Fixture Speaker",
+                        "Traveler", "Traveler", playerText, "A quiet market street.", profile,
+                        PromptParityCharacteristics(), PromptParityState(), empty, empty, PromptParityLines(),
+                        noLines, noLines, noLines, PromptParityIdentity(), payload, "", "");
+                    var request = BuildConversationGenerationRequest(empty, envelope, campaign,
+                        "health-wire-fixture", speakerId, playerText, false);
+                    var wire = LlmProviderService.BuildChatRequestBody(empty, request,
+                        ReadDictionaryList(request, "messages"), "fixture-model");
+                    var messages = ReadDictionaryList(TryParseJsonObject(Json.Serialize(wire)), "messages");
+                    string condition = string.Join("\n", messages.Select(message => ReadString(message, "content", ""))
+                        .Where(content => content.Contains(marker, StringComparison.Ordinal)));
+                    bool expectedCondition = fixture.Expected.Length == 0 ? condition.Length == 0
+                        : condition.Contains(marker + " The speaker is " + fixture.Expected, StringComparison.Ordinal);
+                    bool criticalGuidance = condition.Contains("brief or effortful speech and limited exertion", StringComparison.Ordinal)
+                        == (fixture.Expected == "at critically low health");
+                    var latestMessages = messages.Where(message => ReadString(message, "role", "") == "user"
+                        && ReadString(message, "content", "").StartsWith(LatestPlayerTurnPrefix, StringComparison.Ordinal)).ToList();
+                    bool playerTurnPreserved = latestMessages.Count == 1
+                        && ReadString(latestMessages[0], "content", "").EndsWith("\n" + playerText, StringComparison.Ordinal);
+                    bool historyPreserved = messages.Any(message => ReadString(message, "content", "")
+                        .Contains("Good evening.", StringComparison.Ordinal));
+                    bool transient = !BuildConversationTurnStoragePayload(payload).ContainsKey("nativeSpeakerHealth");
+                    yield return TestDict("caseId", "native_speaker_health_" + fixture.Id,
+                        "passed", expectedCondition && criticalGuidance && playerTurnPreserved && historyPreserved && transient,
+                        "summary", "The final Individual Chat request preserves the latest and historical words and uses only the transient current speaker snapshot.",
+                        "data", TestDict("expectedCondition", expectedCondition, "criticalGuidance", criticalGuidance,
+                            "playerTurnPreserved", playerTurnPreserved, "historyPreserved", historyPreserved, "transient", transient));
+                }
+            }
+            finally
+            {
+                ReignPostgreSqlStorage.DropCampaign(campaign);
+                PersistenceService.TryDeleteDirectory(campaignDirectory);
+            }
         }
 #endif
     }
