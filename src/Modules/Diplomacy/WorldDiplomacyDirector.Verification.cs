@@ -516,6 +516,7 @@ namespace ReignServer
                 "an empty ransom package is rejected");
 
             AddDirectorPeaceCounterofferSelfTests(add);
+            AddDirectorRecurringTributeDispatchSelfTests(add);
 
             Dictionary<string, object> compactScopeWorld =
                 new Dictionary<string, object>
@@ -873,6 +874,97 @@ namespace ReignServer
 #endif
 
 #if !REIGN_EXCLUDE_VERIFICATION
+        private static void AddDirectorRecurringTributeDispatchSelfTests(Action<string, bool, string> add)
+        {
+            const string openingTerms = "Khuzaits to pay northern Empire 150 denars each day for 360 days";
+            const string demand = "Khuzaits to pay northern Empire 300 denars each day for 360 days";
+            const string offer = "northern Empire to pay Khuzaits 300 denars each day for 360 days";
+            const string inconsistentCounter = "Let him send a richer purse, and I will grant him his silence.";
+            const string inconsistentRefusal = "I will not fill Imperial coffers.";
+            var khuzaits = TestDirectorKingdom("khuzait", false, "empire");
+            khuzaits["name"] = "Khuzaits";
+            khuzaits["leaderName"] = "Monchug";
+            var empire = TestDirectorKingdom("empire", false, "khuzait");
+            empire["name"] = "northern Empire";
+            empire["leaderName"] = "Lucon";
+            var world = new Dictionary<string, object>
+            {
+                ["kingdoms"] = new ArrayList { khuzaits, empire },
+                ["clans"] = new ArrayList
+                {
+                    new Dictionary<string, object> { ["clanId"] = "khuzait_clan", ["kingdomId"] = "khuzait" },
+                    new Dictionary<string, object> { ["clanId"] = "empire_clan", ["kingdomId"] = "empire" }
+                },
+                ["settlements"] = new ArrayList
+                {
+                    new Dictionary<string, object> { ["settlementId"] = "town_khuzait", ["ownerKingdomId"] = "khuzait" }
+                }
+            };
+            var opening = BuildDirectorCandidate(new Dictionary<string, object>
+            {
+                ["command"] = "offer_tribute_peace", ["targetKingdomId"] = "empire",
+                ["terms"] = new Dictionary<string, object> { ["dailyTribute"] = 150, ["durationDays"] = 360 },
+                ["publicReason"] = "Let the Imperials take their silver and their silence."
+            }, khuzaits);
+            ApplyDirectorTargetIdentity(opening, empire);
+            string openingPrompt = DirectorResponseProposalText(opening, khuzaits, empire, world, true);
+            add("peace_tribute_opening_prompt_names_payer_and_excludes_generated_reason",
+                openingPrompt.Contains(openingTerms) && !openingPrompt.Contains("their silence"),
+                "The first responder sees Monchug's exact tribute terms independently of his generated explanation.");
+
+            foreach (var (command, exactTerms, oppositeTerms, actionType, quote) in new[]
+            {
+                ("offer_tribute_peace", offer, demand, "DiplomacyOfferTributePeace", "My realm will pay the tribute if we make peace."),
+                ("demand_reparations_peace", demand, offer, "DiplomacyDemandReparationsPeace", "If you want peace, your realm must pay the tribute."),
+                ("make_peace", "peace without reparations or tribute", offer, "DiplomacyMakePeace", "Let there be peace without tribute.")
+            })
+            {
+                bool tribute = command != "make_peace";
+                var counter = ApplyCounteroffer(opening, new Dictionary<string, object>
+                {
+                    ["command"] = command, ["publicReason"] = inconsistentCounter,
+                    ["terms"] = tribute
+                        ? new Dictionary<string, object> { ["dailyTribute"] = 300, ["durationDays"] = 360 }
+                        : new Dictionary<string, object>()
+                });
+                var issues = ValidateDirectorCounteroffer(counter, khuzaits, empire, world, "", "peace", "empire", out var execution);
+                string replyPrompt = DirectorResponseProposalText(execution, empire, khuzaits, world, true, tributeInOpening: true);
+                var normalized = ActionPipelineService.NormalizeActionCommand(execution, "peace_tribute_dispatch_selftest",
+                    out var normalizationIssues, BuildDirectorNormalizationPayload(world, tribute ? empire : khuzaits), "");
+                var executionTerms = TryParseJsonObject(ReadString(normalized, "termsJson", "{}"));
+                var declined = BuildDiplomaticEvent("test", 91169.68481854862, khuzaits, empire, opening, counter, false,
+                    "counteroffer_refused", inconsistentCounter, "", inconsistentRefusal, "", tribute, inconsistentCounter, inconsistentRefusal, world);
+                var accepted = BuildDiplomaticEvent("test", 91169.68481854862, khuzaits, empire, opening, counter, true,
+                    "counteroffer_accepted", inconsistentCounter, "action", inconsistentRefusal, "", tribute, inconsistentCounter, inconsistentRefusal, world);
+                bool pendingIsPrivate = !IsPublicDirectorAnnouncement(accepted);
+                accepted["executionStatus"] = "completed";
+                accepted["announcementReady"] = true;
+                bool completed = TryFinalizeDirectorDispatch(accepted);
+                string declinedText = JoinDirectorDispatchReport(declined);
+                string acceptedText = JoinDirectorDispatchReport(accepted);
+                add("peace_tribute_response_and_dispatch_" + command,
+                    issues.Count == 0 && normalizationIssues.Count == 0
+                    && ReadString(normalized, "type", "") == actionType
+                    && ReadString(normalized, "actorKingdomStringId", "") == (tribute ? "empire" : "khuzait")
+                    && ReadString(normalized, "targetKingdomStringId", "") == (tribute ? "khuzait" : "empire")
+                    && ReadInt(executionTerms, "dailyTribute", 0) == (tribute ? 300 : 0)
+                    && ReadInt(executionTerms, "durationDays", 0) == (tribute ? 360 : 0)
+                    && replyPrompt.Contains(exactTerms) && !replyPrompt.Contains(inconsistentCounter)
+                    && ReadString(declined, "executionStatus", "") == "not_required"
+                    && ReadString(declined, "actionId", "") == ""
+                    && declinedText.Contains("without an accord") && declinedText.Contains(openingTerms)
+                    && declinedText.Contains("Lucon's counter called for " + exactTerms)
+                    && declinedText.Contains("Lucon answered, \u201c" + quote + "\u201d")
+                    && acceptedText.Contains("Lucon answered, \u201c" + quote + "\u201d")
+                    && pendingIsPrivate && completed && acceptedText.Contains("The agreement calls for " + exactTerms)
+                    && !declinedText.Contains(oppositeTerms) && !acceptedText.Contains(oppositeTerms)
+                    && !declinedText.Contains(inconsistentCounter) && !declinedText.Contains(inconsistentRefusal)
+                    && !acceptedText.Contains(inconsistentCounter) && !acceptedText.Contains(inconsistentRefusal),
+                    string.Join("; ", issues.Concat(normalizationIssues).DefaultIfEmpty(
+                        "The reply, normalized action and Herald use the command's payer and duration; a refusal has no action.")));
+            }
+        }
+
         private static void AddDirectorPeaceCounterofferSelfTests(Action<string, bool, string> add)
         {
             const string openingReason = "The Aserai offer a clean peace.";
@@ -1103,8 +1195,9 @@ namespace ReignServer
                 && !aliasTerms.ContainsKey("dailyGold") && !aliasTerms.ContainsKey("tributeDays")
                 && ReadInt(aliasTerms, "reparationsGold", 0) == 0
                 && ReadString(aliasNotice, "termsText", "").Contains("Rhagaea's counter called for Aserai to pay Southern Empire 600 denars each day for 120 days.")
-                && ReadString(aliasNotice, "summary", "").Contains("Rhagaea answered, \u201c" + counterSpeech + "\u201d")
-                && ReadString(aliasNotice, "summary", "").Contains("Unqid replied, \u201c" + finalReason + "\u201d")
+                && ReadString(aliasNotice, "summary", "").Contains("Rhagaea answered, \u201cIf you want peace, your realm must pay the tribute.\u201d")
+                && ReadString(aliasNotice, "summary", "").Contains("Unqid replied, \u201cMy seal will not be set to these terms.\u201d")
+                && !ReadString(aliasNotice, "summary", "").Contains(counterSpeech)
                 && !ReadString(aliasNotice, "summary", "").Contains(tributeReason)
                 && DirectorDispatchStatement(tributeReason) == "",
                 "The Herald attributes the counter to the responding ruler and reports the executable daily amount and duration.");
@@ -1169,13 +1262,15 @@ namespace ReignServer
                     ReadString(view, "targetName", ""), ReadString(view, "targetPublicReason", ""), false);
             string popupText = RenderView(popup);
             string speech = ReadString(popup, "summary", "");
-            int start = speech.IndexOf(unqid, StringComparison.Ordinal);
-            int answer = speech.IndexOf(rhagaea, StringComparison.Ordinal);
-            int reply = speech.IndexOf(closing, StringComparison.Ordinal);
-            add("herald_dispatch_preserves_distinct_public_voices_across_views",
+            const string openingWords = "Unqid sent word, \u201cLet there be peace without tribute.";
+            const string counterWords = "Rhagaea answered, \u201cIf you want peace, your realm must pay the tribute.";
+            const string refusalWords = "Unqid replied, \u201cMy seal will not be set to these terms.";
+            int start = speech.IndexOf(openingWords, StringComparison.Ordinal);
+            int answer = speech.IndexOf(counterWords, StringComparison.Ordinal);
+            int reply = speech.IndexOf(refusalWords, StringComparison.Ordinal);
+            add("herald_dispatch_uses_consistent_tribute_words_across_views",
                 start >= 0 && answer > start && reply > answer
-                && speech.Contains("Unqid sent word, \u201c" + unqid, StringComparison.Ordinal)
-                && speech.Contains("Rhagaea answered, \u201c" + rhagaea, StringComparison.Ordinal)
+                && !speech.Contains(unqid) && !speech.Contains(rhagaea) && !speech.Contains(closing)
                 && speech.Contains("The envoys departed without an accord.")
                 && popupText.Contains("Rhagaea's counter called for Aserai to pay Southern Empire 600 denars each day for 120 days.")
                 && popupText == RenderView(history)
@@ -1183,7 +1278,7 @@ namespace ReignServer
                 && ReadString(popup, "targetPublicReason", "").Length == 0
                 && !popup.ContainsKey("dispatchDraft") && !popup.ContainsKey("terms")
                 && !popupText.Contains("internal_hero"),
-                "The courier sequence carries each ruler's authored voice. Both surfaces use one report with exact offered terms.");
+                "Both surfaces preserve the sequence of speakers and state the same exact tribute terms.");
 
             var pending = BuildDiplomaticEvent("test", 91120, aserai, empire, initial, counter, true,
                 "counteroffer_accepted", "", "action", "", "", true, rhagaea, closing);
@@ -1213,8 +1308,8 @@ namespace ReignServer
             add("herald_dispatch_uses_public_government_narration",
                 governmentFinalized && !TryFinalizeDirectorDispatch(govt)
                 && governmentText.Contains("No agreement took effect.")
-                && governmentText.Contains(rhagaea, StringComparison.Ordinal)
-                && !governmentText.Contains(closing, StringComparison.Ordinal)
+                && governmentText.Contains(counterWords, StringComparison.Ordinal)
+                && !governmentText.Contains("Unqid replied", StringComparison.Ordinal)
                 && !governmentText.Contains("debugMessage", StringComparison.Ordinal)
                 && !governmentPublic.ContainsKey("governmentResolutionMessage"),
                 "A court's refusal is narrated and earlier counterterms stay proposals; no debug failure or apparent signature is published.");
