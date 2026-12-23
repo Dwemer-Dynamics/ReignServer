@@ -43,13 +43,16 @@
     }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--canvasBlack); color:var(--text); font-family:Segoe UI, Arial, sans-serif; font-size:14px; }
-    .hero { padding:14px 22px 14px; border-bottom:1px solid var(--line2); background:var(--canvasVoid); box-shadow:none; }
-    .logoStage { display:flex; justify-content:center; align-items:center; margin:0 auto 8px; background:var(--canvasVoid); }
-    .brandLogo { display:block; width:min(820px, 92vw); height:400px; object-fit:cover; object-position:center 43%; border:0; outline:0; background:var(--canvasVoid); filter:none; }
-    .headerBar { display:flex; align-items:center; justify-content:space-between; gap:18px; max-width:1500px; margin:0 auto; padding-top:4px; }
-    .headerBar > div { min-width:0; max-width:100%; }
-    h1 { margin:0; font-size:28px; color:var(--gold2); letter-spacing:.02em; text-shadow:none; }
-    .sub { color:var(--muted); margin-top:7px; max-width:760px; line-height:1.45; }
+    .hero { border-bottom:1px solid var(--line2); background:var(--canvasVoid); }
+    .headerBar { display:flex; align-items:center; gap:8px 24px; min-height:60px; max-width:1500px; margin:0 auto; padding:8px 14px; }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .brand img { display:block; width:36px; height:36px; object-fit:contain; }
+    .menuBar { display:flex; gap:4px; flex:1; }
+    .menuButton { padding:6px 14px; border-color:transparent; background:transparent; color:var(--textPrimary); font-family:Georgia,serif; font-size:16px; }
+    .menuButton:hover { border-color:var(--borderBronze); background:var(--panelRaised); }
+    .menuButton.current { border-color:var(--goldAntique); background:var(--panelActive); color:var(--goldHighlight); }
+    #pagesMenuButton { display:none; }
+    h1 { margin:0; font-size:22px; color:var(--gold2); letter-spacing:.02em; text-shadow:none; }
     .topActions { display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap; max-width:100%; min-width:0; }
     .supportDialog { width:min(720px,calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; color:var(--textPrimary); background:var(--panelStandard); border:1px solid var(--goldAntique); border-radius:6px; padding:22px; }
     .supportDialog::backdrop { background:var(--canvasVoid); }
@@ -57,11 +60,16 @@
     .supportDialog label { grid-template-columns:170px 1fr; }
     .supportDialog .actions { justify-content:flex-end; margin-bottom:0; }
     .supportDialog .supportStatus { min-height:20px; color:var(--textSecondary); }
-    .settingsInfo { flex-basis:100%; width:100%; color:var(--muted); font-size:12px; text-align:right; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .settingsInfo { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
     .pill { padding:10px 14px; border:1px solid var(--goldAntique); border-radius:6px; color:var(--good); background:var(--panelRaised); box-shadow:none; }
-    main { padding:14px; max-width:1500px; margin:0 auto; }
+    html { scroll-padding-bottom:80px; }
+    main { padding:12px 14px 88px; max-width:1500px; margin:0 auto; }
+    #mainNavigation { gap:8px; }
+    .navGroup { display:none; flex-wrap:wrap; align-items:center; gap:4px; padding:5px 8px; border:1px solid var(--borderBronze); border-radius:8px; background:var(--panelSmoke); }
+    .navGroup.current { display:flex; }
+    .navGroupLabel { padding:0 6px 0 2px; color:var(--goldHighlight); font-size:12px; font-weight:600; }
     .tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
-    .tab { border:1px solid #352C20FF; background:#1A1917FF; color:#C5BDAFFF; padding:10px 14px; border-radius:7px 7px 0 0; cursor:pointer; box-shadow:none; text-shadow:none; }
+    .tab { border:1px solid #352C20FF; background:#1A1917FF; color:#C5BDAFFF; min-height:36px; padding:7px 12px; border-radius:6px; cursor:pointer; box-shadow:none; text-shadow:none; }
     .tab:hover { background:#1A1917FF; border-color:#7E6A4DFF; color:#A88A54FF; box-shadow:none; }
     .tab.active { background:#232323FF; border-color:#7E6A4DFF; color:#A88A54FF; }
     .tab:focus-visible { outline:2px solid #A88A54FF; outline-offset:2px; }
@@ -70,8 +78,7 @@
     .diagnosticNavigation h2 { margin:0 0 6px; color:#A88A54FF; font-size:18px; }
     .diagnosticNavigation p { margin:0 0 12px; color:#8A8883FF; }
     .diagnosticNavigation .tabs { margin:0; }
-    .diagnosticNavigation .tab { border-radius:4px; }
-    .page { display:none; border:1px solid var(--line); background:var(--canvasBlack); border-radius:0 9px 9px 9px; padding:14px; box-shadow:none; }
+    .page { display:none; border:1px solid var(--line); background:var(--canvasBlack); border-radius:9px; padding:14px; box-shadow:none; }
     .page.active { display:block; }
     .card { border:1px solid var(--borderBronze); background:var(--panelSmoke); border-radius:6px; padding:12px; margin-bottom:12px; box-shadow:none; }
     .card h2 { margin:0 0 10px; font-size:17px; color:var(--gold2); }
@@ -79,15 +86,18 @@
     label { display:grid; grid-template-columns:190px 1fr; align-items:center; gap:10px; margin:8px 0; color:var(--textPrimary); }
     input, select, textarea { width:100%; min-width:0; background:var(--inputBlack); color:var(--text); border:1px solid var(--borderBronze); border-radius:4px; padding:9px 10px; font:inherit; outline:none; }
     input:focus, select:focus, textarea:focus { border-color:var(--gold); box-shadow:none; }
-    input[type=checkbox] { appearance:none; width:18px; height:18px; padding:0; justify-self:start; display:inline-grid; place-content:center; vertical-align:middle; cursor:pointer; border-radius:3px; }
-    input[type=checkbox]::before { content:''; width:4px; height:8px; border:solid var(--textPrimary); border-width:0 2px 2px 0; transform:rotate(45deg) scale(0); }
-    input[type=checkbox]:checked { background:var(--panelActive); border-color:var(--goldAntique); }
-    input[type=checkbox]:checked::before { transform:rotate(45deg) scale(1); }
-    input[type=checkbox]:disabled::before { border-color:var(--disabledNeutral); }
+    input[type=checkbox] { appearance:none; flex:none; width:38px; height:22px; padding:0; justify-self:start; display:inline-flex; align-items:center; vertical-align:middle; cursor:pointer; border-radius:11px; background:var(--panelActive); border-color:var(--goldAntique); }
+    input[type=checkbox]::before { content:''; width:14px; height:14px; margin-left:3px; border-radius:50%; background:var(--textSecondary); }
+    input[type=checkbox]:checked { background:var(--goldAntique); border-color:var(--goldHighlight); }
+    input[type=checkbox]:checked::before { margin-left:19px; background:var(--textPrimary); }
+    input[type=checkbox]:disabled::before { background:var(--disabledNeutral); }
+    input:focus-visible { outline:2px solid var(--goldHighlight); outline-offset:2px; }
+    label:has(> input[type=checkbox]) { grid-template-columns:auto 1fr; }
+    label:has(> input[type=checkbox]:not(:first-child)) { grid-template-columns:1fr auto; }
     textarea { min-height:90px; resize:vertical; }
     textarea.promptEditor { min-height:540px; font-family:Consolas, 'Courier New', monospace; line-height:1.42; }
     .promptDescription { color:var(--muted); min-height:20px; margin:4px 0 10px; }
-    button { background:var(--panelRaised); color:var(--gold2); border:1px solid var(--goldAntique); border-radius:6px; padding:9px 13px; cursor:pointer; font:inherit; box-shadow:none; }
+    button { background:var(--panelRaised); color:var(--gold2); border:1px solid var(--goldAntique); border-radius:6px; min-height:36px; padding:7px 13px; cursor:pointer; font:inherit; box-shadow:none; }
     button:hover { background:var(--panelActive); border-color:var(--gold); }
     button.danger { background:var(--panelRaised); border-color:var(--semanticDanger); color:var(--semanticDanger); }
     h1,h2,h3,h4 { font-family:Georgia,serif; font-weight:600; color:var(--goldHighlight); }
@@ -283,13 +293,13 @@
     .worldTestRumorReceipt { border-top:1px solid var(--borderBronze); padding:7px 0; font-size:12px; }
     @media (max-width:1050px) { .characterEditorShell { grid-template-columns:1fr; } .characterRoster { border-right:0; border-bottom:1px solid var(--line); padding:0 0 12px; } .characterRosterList { max-height:260px; grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media (max-width:720px) { .editorFields,.traitEditorGrid { grid-template-columns:1fr; } .characterRosterList { grid-template-columns:1fr; } .editorHeader { grid-template-columns:90px minmax(0,1fr); } .editorPortrait { width:90px; } .editorTimelineRow { grid-template-columns:1fr; } }
-    @media (max-width:980px) { .headerBar { flex-direction:column; align-items:flex-start; } .topActions { justify-content:flex-start; } .brandLogo { height:350px; } }
-    @media (max-width:800px) { .worldTestHeader { position:static; } label, .grid2, .campaignGrid,.worldTestRumorBrowser,.socialStandingGrid { grid-template-columns:1fr; } .worldTestRumorList,.worldTestRumorDetail { height:300px; } .campaignStats { grid-template-columns:repeat(2,minmax(0,1fr)); } main { padding:10px; } .hero { padding:12px; } }
+    @media (max-width:800px) { .worldTestHeader { position:static; } label, .grid2, .campaignGrid,.worldTestRumorBrowser,.socialStandingGrid { grid-template-columns:1fr; } .worldTestRumorList,.worldTestRumorDetail { height:300px; } .campaignStats { grid-template-columns:repeat(2,minmax(0,1fr)); } main { padding:10px 10px 88px; } }
     .quickInstallGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
     .quickInstallPreset { margin:0; display:flex; flex-direction:column; }
     .quickInstallPreset.recommended { border-color:var(--goldAntique); }
     .quickInstallPresetHead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .quickInstallPresetHead h3 { margin:0; color:var(--gold2); }
+    .quickInstallPreset .actions { align-items:center; }
     .quickInstallPresetHead .pill, .quickInstallKey { padding:3px 8px; font-size:12px; }
     .quickInstallKey.missing { color:var(--muted); }
     .quickInstallPreset dl { margin:10px 0; flex:1; }
@@ -297,44 +307,118 @@
     .quickInstallPreset dd { margin:2px 0 0; overflow-wrap:anywhere; }
     .quickInstallNote { margin:4px 0 0; }
     .quickInstallChoice { display:inline-flex; grid-template-columns:auto auto; align-items:center; gap:8px; margin:0; } .quickInstallChoice input { width:auto; }
+    .pageHead { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin:0 0 12px; padding:0 2px; }
+    .pageHead h2 { margin:0; font-size:22px; }
+    .pageHead p { margin:0; color:var(--muted); }
+    .cardGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; margin-bottom:12px; }
+    .cardGrid > .card { margin:0; }
+    .moreSettings { margin-top:12px; padding-top:10px; border-top:1px solid var(--borderBronze); }
+    .moreSettings > summary, details.card > summary { padding:4px 0; }
+    .saveBar { position:fixed; z-index:20; left:0; right:0; bottom:0; border-top:1px solid var(--goldAntique); background:var(--panelSmoke); }
+    .saveBarInner { display:flex; align-items:center; gap:8px 12px; max-width:1500px; margin:0 auto; padding:10px 14px; }
+    #serverPowerStatus { margin:0; }
+    #status { flex:1; min-width:0; color:var(--textSecondary); overflow-wrap:anywhere; }
+    #unsavedIndicator { color:var(--goldBright); }
+    .saveBar.dirty #saveChangesButton:enabled { background:var(--goldHighlight); border-color:var(--goldHighlight); color:var(--canvasBlack); font-weight:600; }
+    .saveBar.dirty #saveChangesButton:enabled:hover { background:var(--goldBright); }
+    .optionsGroup { display:none; }
+    .optionsGroup.current { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+    .optionsGroup > .pageHead, .optionsGroup > #warEconomyOptions, .optionsGroup > #rulerOptions { grid-column:1/-1; margin-bottom:0; }
+    .optionsGroup:is([data-options-group=options],[data-options-group=options-lives]) > .xpOptions:nth-of-type(2) { grid-row:span 2; }
+    #options .optionsGroup > .xpOptions { max-width:none; min-width:0; margin:0 !important; padding:14px 16px; border-radius:8px; }
+    #options .xpOptions h3 { margin:0 0 6px; font-size:17px; text-transform:capitalize; }
+    #options .optionsGroup .xpRow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin:0; padding:9px 0; border-top:1px solid var(--borderBronze); }
+    #options .optionsGroup .xpRow > input[type=checkbox] { order:2; margin-left:auto; }
+    #options .optionsGroup .xpRow > label { display:block; flex:1 1 180px; min-width:0; margin:0; }
+    #options .optionsGroup .xpRow > input[type=range] { flex:0 1 150px; padding:0; }
+    #options .optionsGroup .xpRow > input[type=text], #options .optionsGroup .xpRow > select { flex:0 1 220px; }
+    #options .optionsGroup .xpRow > input[type=number] { flex:0 0 90px; }
+    #options .optionsGroup .xpRow > output { min-width:70px; text-align:right; }
+    #options .optionsGroup :is(.xpRow,.xpRow label,legend,summary,button), .imageProfileCard :is(label,summary) { text-transform:capitalize; }
+    #options .optionsGroup output { text-transform:none; }
+    #options .optionsGroup details[open] > summary { margin-bottom:8px; }
+    #images .imageProfileCard { font-family:inherit; }
+    #imagePromptEditor { min-height:260px; }
+    #options .optionsGroup .xpHelp { margin:0 0 9px; font-size:13px; line-height:1.45; }
+    #options .optionsGroup button { color:var(--textPrimary); border-color:var(--borderBronze); }
+    #options .optionsGroup button:disabled { color:var(--disabledNeutral); }
+    #backToCharacters { display:none; margin-bottom:10px; }
+    .characterRosterTools { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px 12px; align-items:end; }
+    .characterRosterItem { display:grid; grid-template-columns:48px minmax(0,1fr); gap:10px; align-items:center; border-color:var(--borderBronze); background:var(--panelSmoke); }
+    .characterThumb { width:48px; height:60px; border-radius:6px; overflow:hidden; }
+    .characterThumb img { display:block; width:100%; height:100%; object-fit:cover; }
+    .characterEditorShell:not(.editing) { grid-template-columns:minmax(0,1fr); min-height:0; }
+    .characterEditorShell:not(.editing) .characterRoster { border:0; padding:0; }
+    .characterEditorShell:not(.editing) .characterRosterList { grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); max-height:none; }
+    .characterEditorShell.editing #backToCharacters { display:block; }
+    .characterEditorShell.editing .characterRosterTools { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .characterEditorShell.editing .characterRosterTools > :nth-child(-n+2) { grid-column:1/-1; }
+    @media (max-width:1050px) { .characterEditorShell.editing .characterRoster > :not(#backToCharacters) { display:none; } }
+    @media (max-width:1050px) { .headerBar { flex-wrap:wrap; } }
+    @media (max-width:799px) {
+      .menuBar { display:none; }
+      #pagesMenuButton { display:block; margin-left:auto; }
+      .topActions { flex-basis:100%; justify-content:flex-start; }
+      #mainNavigation { display:none; }
+      #mainNavigation.open { display:grid; }
+      #mainNavigation.open .navGroup { display:flex; }
+      .navGroupLabel { flex-basis:100%; padding:2px; }
+      #options .optionsGroup .xpRow:has(> input[type=checkbox]) { flex-wrap:nowrap; }
+      .cardGrid, .optionsGroup.current { grid-template-columns:minmax(0,1fr); }
+      .saveBarInner { flex-wrap:wrap; }
+      .characterRosterTools { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
   </style>
 </head>
 <body>
   <header class='hero'>
-    <div class='logoStage'>
-      <img class='brandLogo' src='/assets/ReignLogo.png' alt='Mount and Blade II Bannerlord Reign'>
-    </div>
     <div class='headerBar'>
-      <div>
-        <h1>Bannerlord Reign Control Center</h1>
-        <div class='sub'>Settings, model routing, character memory, diplomacy controls, and troubleshooting logs for the local AI world server.</div>
+      <div class='brand'><img src='/assets/reign-icon.webp' alt=''><h1>Reign</h1></div>
+      <div class='menuBar' role='group' aria-label='Menus'>
+        <button type='button' class='menuButton' data-menu='campaign'>Campaign</button>
+        <button type='button' class='menuButton' data-menu='settings'>Settings</button>
+        <button type='button' class='menuButton current' data-menu='control'>Control Panel</button>
       </div>
+      <button type='button' id='pagesMenuButton' aria-controls='mainNavigation' aria-expanded='false'>Pages</button>
       <div class='topActions'>
-        <button type='button' onclick='openSupportBundle()'>Download Logs</button>
-        <button onclick='loadSettings()'>Reload</button>
-        <button id='saveChangesButton' onclick='saveSettings()'>Save Changes</button>
-        <button id='serverPowerButton' type='button' role='switch' aria-checked='false' disabled onclick='toggleServerPower()'>Checking Server...</button>
         <span id='serverPowerStatus' class='hint' role='status' aria-live='polite'></span>
-        <div id='status' class='pill'>Checking...</div>
-        <div id='settingsInfo' class='settingsInfo'>Settings path: loading...</div>
+        <button type='button' onclick='openSupportBundle()'>Download Logs</button>
+        <button id='serverPowerButton' type='button' role='switch' aria-checked='false' disabled onclick='toggleServerPower()'>Checking Server...</button>
       </div>
     </div>
   </header>
   <main>
     <nav id='mainNavigation' class='tabs' aria-label='Main pages'>
-      <button class='tab active' data-tab='general'>General</button>
-      <button class='tab' data-tab='options'>Options</button>
-      <button class='tab' data-tab='campaigns'>Campaign Backups</button>
-      <button class='tab' data-tab='llm'>LLM Backend</button>
-      <button class='tab' data-tab='models'>Models</button>
-      <button class='tab' data-tab='router'>Action Router</button>
-      <button class='tab' data-tab='images'>AI Image Generation</button>
-      <button class='tab' data-tab='characters'>Characters</button>
-      <button class='tab' data-tab='memory'>Character Memory</button>
-      <button class='tab' data-tab='prompting'>Prompting</button>
-      <button class='tab' data-tab='castlechat'>Castle Chat</button>
-      <button class='tab' data-tab='diagnostic-tools' aria-controls='diagnosticNavigation' aria-expanded='false'>Diagnostics</button>
-      <button class='tab' data-tab='quickinstall'>Quick Install</button>
+      <div class='navGroup' data-menu='campaign'>
+        <button class='tab' data-tab='characters'>Characters</button>
+        <button class='tab' data-tab='campaigns'>Backups</button>
+      </div>
+      <div class='navGroup' data-menu='settings'>
+        <span class='navGroupLabel'>Gameplay</span>
+        <button class='tab' data-tab='options'>Conversations</button>
+        <button class='tab' data-tab='options-lives'>NPC Lives</button>
+        <button class='tab' data-tab='options-rulers'>Rulers &amp; War</button>
+        <button class='tab' data-tab='options-experience'>Experience</button>
+      </div>
+      <div class='navGroup' data-menu='settings'>
+        <span class='navGroupLabel'>AI</span>
+        <button class='tab' data-tab='quickinstall'>Quick Setup</button>
+        <button class='tab' data-tab='llm'>Provider</button>
+        <button class='tab' data-tab='models'>Models</button>
+        <button class='tab' data-tab='images'>Images</button>
+        <button class='tab' data-tab='memory'>Memory</button>
+        <button class='tab' data-tab='prompting'>Prompts</button>
+      </div>
+      <div class='navGroup current' data-menu='control'>
+        <span class='navGroupLabel'>System</span>
+        <button class='tab active' data-tab='general'>Server</button>
+        <button class='tab' data-tab='diagnostic-tools' aria-controls='diagnosticNavigation' aria-expanded='false'>Diagnostics</button>
+      </div>
+      <div class='navGroup current' data-menu='control'>
+        <span class='navGroupLabel'>Advanced</span>
+        <button class='tab' data-tab='router'>Action Router</button>
+        <button class='tab' data-tab='castlechat'>Castle Chat</button>
+      </div>
     </nav>
     <div id='diagnosticNavigation' class='diagnosticNavigation' hidden>
       <h2>Diagnostics</h2>
@@ -356,11 +440,19 @@
       <button class='tab' data-tab='verification'>Verification Lab</button>
       </nav>
     </div>
+    <div class='saveBar' role='group' aria-label='Save changes'>
+      <div class='saveBarInner'>
+        <div id='status' role='status'>Checking...</div>
+        <span id='unsavedIndicator' hidden>Unsaved changes</span>
+        <button onclick='loadSettings()'>Reload</button>
+        <button id='saveChangesButton' onclick='saveSettings()'>Save Changes</button>
+      </div>
+    </div>
 
     <section id='quickinstall' class='page'>
+      <div class='pageHead'><h2>Quick Setup</h2><p>Pick a provider, then Save to set every AI model.</p></div>
       <div class='card'>
-        <h2>Quick Install</h2>
-        <p class='hint'>Pick a provider, then Save to set every AI model. Reign uses your DwemerDistro Global API Keys; it never asks for a key here. You can fine-tune everything later in LLM Backend, Models and AI Image Generation.</p>
+        <p class='hint'>Reign uses your DwemerDistro Global API Keys and never asks for a key here. You can fine-tune everything later in Provider, Models and Images.</p>
         <div id='quickInstallKeys'>Checking your API keys...</div>
         <div class='actions'><button type='button' onclick='loadQuickInstall()'>Check Keys Again</button></div>
       </div>
@@ -369,9 +461,11 @@
     </section>
 
     <section id='general' class='page active'>
+      <div class='pageHead'><h2>Server</h2><p>Check that Reign is running and see where it listens.</p></div>
+      <div class='cardGrid'>
       <div class='card'>
-        <h2>Server</h2>
-        <p class='hint'>Host and port used by the local server. Port changes take effect after restarting the server.</p>
+        <h2>Connection</h2>
+        <p class='hint'>Restart the server after changing the port.</p>
         <label>Host <input id='host'></label>
         <label>Port <input id='port' type='number' min='1' max='65535'></label>
         <label>Unified Control Center is always attached <input id='autoOpenBrowser' type='checkbox' checked disabled></label>
@@ -381,35 +475,43 @@
         <h2>Status</h2>
         <div id='healthText' class='hint'>Not checked yet.</div>
         <div class='actions'><button onclick='checkHealth()'>Check Server</button><button type='button' onclick='testQuickInstallConnection()'>Test Connection</button><span id='quickInstallTestResult' class='hint' role='status' aria-live='polite'></span></div>
+        <div id='settingsInfo' class='settingsInfo'>Settings path: loading...</div>
+        <details class='moreSettings'><summary>Technical Details</summary><pre id='healthDetails'>Not checked yet.</pre></details>
+      </div>
       </div>
     </section>
 
     @REIGN_XP_OPTIONS@
     <section id='campaigns' class='page'>
+      <div class='pageHead'><h2>Backups</h2><p>Export, import and tidy up your campaigns.</p></div>
       <div class='card'>
-        <h2>Campaign Backups</h2>
-        <p class='hint'>Each version-3 archive is a portable, load-ready diagnostic bundle for one campaign: it contains every matching native Bannerlord .sav file together with PostgreSQL world memory, Save Sync history, character files, relationships, actions, events, generated portraits, source images, and the external portrait cache. Import restores the native saves into Bannerlord's save folder after hash verification. Global API keys are never included; replacing a different local .sav with the same name requires its own confirmation.</p>
-        <label style='display:inline-flex;grid-template-columns:auto auto;gap:10px;margin:10px 0'><input id='saveSyncEnabled' type='checkbox' onchange='setSaveSyncEnabled(this.checked)'> <span><strong>Save Sync</strong> — automatically return Reign to the exact temporal snapshot carried by a loaded Bannerlord save. Enabled by default.</span></label>
-        <div class='actions'>
-          <button onclick='loadCampaignManager()'>Refresh Campaigns</button>
-          <label style='display:inline-flex;grid-template-columns:auto;gap:8px;margin:0'>Import archive <input id='campaignImportFile' type='file' accept='.reignbackup,.zip,application/zip' style='width:auto'></label>
-          <label style='display:inline-flex;grid-template-columns:auto auto;gap:8px;margin:0'><input id='campaignImportReplace' type='checkbox'> Replace an existing campaign with the same ID</label>
-          <label style='display:inline-flex;grid-template-columns:auto auto;gap:8px;margin:0'><input id='campaignImportReplaceNative' type='checkbox'> Replace conflicting native Bannerlord save files</label>
-          <button onclick='importCampaignBackup()'>Import Selected Backup</button>
-          <button class='danger' onclick='cleanupZeroSaveCampaigns()'>Delete Campaigns With No Saves</button>
-          <button class='danger' onclick='deleteAllCampaignBackups()'>Delete All Campaigns</button>
-        </div>
+        <label><input id='saveSyncEnabled' type='checkbox' onchange='setSaveSyncEnabled(this.checked)'> <span><strong>Save Sync</strong> — when you load a Bannerlord save, Reign returns to the same moment.</span></label>
+        <div class='actions'><button onclick='loadCampaignManager()'>Refresh Campaigns</button></div>
         <div id='campaignBackupStatus' class='editorStatus'>Campaign list not loaded yet.</div>
-        <div id='campaignStorageAudit' class='hint'></div>
+        <details class='moreSettings'>
+          <summary>Import A Backup</summary>
+          <p class='hint' style='margin-top:6px'>A backup holds one campaign: its Bannerlord saves, memories, characters and portraits. API keys are never included.</p>
+          <label>Backup File <input id='campaignImportFile' type='file' accept='.reignbackup,.zip,application/zip'></label>
+          <label><input id='campaignImportReplace' type='checkbox'> Replace an existing campaign with the same ID</label>
+          <label><input id='campaignImportReplaceNative' type='checkbox'> Replace different Bannerlord saves with the same name</label>
+          <div class='actions'><button onclick='importCampaignBackup()'>Import Selected Backup</button></div>
+        </details>
+        <details class='moreSettings'>
+          <summary>Storage And Cleanup</summary>
+          <div id='campaignStorageAudit' class='hint' style='margin-top:6px'></div>
+          <div class='actions'>
+            <button class='danger' onclick='cleanupZeroSaveCampaigns()'>Delete Campaigns With No Saves</button>
+            <button class='danger' onclick='deleteAllCampaignBackups()'>Delete All Campaigns</button>
+          </div>
+        </details>
       </div>
       <div id='campaignBackupList' class='campaignGrid'></div>
     </section>
 
     <section id='llm' class='page'>
+      <div class='pageHead'><h2>Provider</h2><p>Choose the service that writes dialogue. Each one keeps its own models.</p></div>
       <div class='card'>
-        <h2>LLM Backend</h2>
-        <p class='hint'>Choose NanoGPT, OpenRouter, Ollama Cloud, Ploofy, a custom API or your ChatGPT Codex subscription. Each keeps its own model selections. Changes apply after saving.</p>
-        <label>Chat provider
+        <label>Chat Provider
           <select id='llmProvider' onchange='changeChatProvider()'>
             <option value='nanogpt'>NanoGPT</option>
             <option value='openrouter'>OpenRouter</option>
@@ -436,8 +538,8 @@
           <label>App Title <input id='appTitle'></label>
         </div>
         <div id='codexSubscriptionSettings'>
-          <h3>Official Codex app-server</h3>
-          <p class='hint'>Reign talks to OpenAI's published app-server over local JSON-RPC. Authentication stays in the official Codex runtime; Reign never receives or stores your ChatGPT token.</p>
+          <h3>ChatGPT Codex Subscription</h3>
+          <p class='hint'>You sign in through the official Codex app. Reign never receives or stores your ChatGPT token.</p>
           <label>Codex executable <input id='codexExecutable' placeholder='codex or a full path to the official runtime'></label>
           <label>Optional CODEX_HOME <input id='codexHome' placeholder='blank = use the official runtime default'></label>
           <div class='actions'>
@@ -454,58 +556,64 @@
           <pre id='codexStatus'>Codex app-server has not been started by this page.</pre>
         </div>
         <label>Temperature <input id='temperature' type='number' min='0' max='2' step='0.05'></label>
-        <label>Max Tokens <input id='maxTokens' type='number' min='64' max='32000'></label>
-        <label>NPC Reply Character Target <input id='npcReplyMaxCharacters' type='number' min='0' max='2147483647' step='1' aria-describedby='npcReplyMaxCharactersHint'></label>
+        <label>NPC Reply Length In Characters <input id='npcReplyMaxCharacters' type='number' min='0' max='2147483647' step='1' aria-describedby='npcReplyMaxCharactersHint'></label>
         <p class='hint' id='npcReplyMaxCharactersHint'>Asks the model to keep new replies within this length. Reign shows the full reply if it runs longer. Enter 0 to use the conversation’s built-in guidance.</p>
-        <label>Character Construction Max Tokens <input id='characterConstructionMaxTokens' type='number' min='1200' max='50000'></label>
-        <label>Prompt warning characters <input id='promptWarningCharacterLimit' type='number' min='20000' max='500000' step='5000'></label>
-        <label>Prompt hard safety characters <input id='promptHardCharacterLimit' type='number' min='50000' max='1000000' step='10000'></label>
-        <p class='hint'>Reign records section sizes before every provider call. The warning highlights unexpectedly large prompts. The hard safety ceiling blocks a pathological request rather than silently truncating conversation evidence; ordinary dialogue is reduced through deduplication before this guard is reached.</p>
-        <hr>
-        <h3>Prompt Caching</h3>
-        <label>Cache routing
-          <select id='promptCacheMode'>
-            <option value='implicit'>Provider implicit caching (subscription safe)</option>
-          </select>
-        </label>
-        <p class='hint'>Reign never sends NanoGPT's explicit <code>caching: true</code>, <code>stickyprovider</code>, or <code>:cache</code> routing controls. NanoGPT may still apply provider-native implicit caching without moving subscription-covered requests to a paid cache provider.</p>
-        <label>Fallback cooldown seconds <input id='promptCacheFallbackCooldownSeconds' type='number' min='30' max='3600' step='30'></label>
+        <details class='moreSettings'>
+          <summary>More Settings</summary>
+          <label>Max Tokens <input id='maxTokens' type='number' min='64' max='32000'></label>
+          <label>Character Creation Max Tokens <input id='characterConstructionMaxTokens' type='number' min='1200' max='50000'></label>
+          <label>Prompt Size Warning (Characters) <input id='promptWarningCharacterLimit' type='number' min='20000' max='500000' step='5000'></label>
+          <label>Prompt Size Limit (Characters) <input id='promptHardCharacterLimit' type='number' min='50000' max='1000000' step='10000'></label>
+          <p class='hint'>Reign logs a warning for unusually large prompts and blocks any above the limit. It never cuts conversation text to fit.</p>
+          <label>Prompt Caching
+            <select id='promptCacheMode'>
+              <option value='implicit'>Provider implicit caching (subscription safe)</option>
+            </select>
+          </label>
+          <p class='hint'>Reign never asks NanoGPT for paid caching, so subscription requests stay on your subscription.</p>
+          <label>Cache Retry Wait (Seconds) <input id='promptCacheFallbackCooldownSeconds' type='number' min='30' max='3600' step='30'></label>
+        </details>
+        <details class='moreSettings'>
+        <summary>Prompt Cache Test</summary>
         <div class='actions'>
           <button id='promptCacheProbeButton' onclick='runPromptCacheProbe()'>Run NanoGPT Cache Probe</button>
           <button onclick='loadPromptCacheStatus()'>Refresh Cache Status</button>
         </div>
         <pre id='promptCacheStatus'>Prompt-cache status not loaded yet.</pre>
+        </details>
       </div>
     </section>
 
     <section id='models' class='page'>
+      <div class='pageHead'><h2>Models</h2><p>Choose a model for each job.</p></div>
       <p id='modelProviderLabel' class='hint'></p>
+      <div class='cardGrid'>
       <div class='card'>
-        <h2>Models By Request Type</h2>
-        <p class='hint'>Different jobs can use different model IDs. Codex models discovered from the signed-in account appear as suggestions.</p>
+        <h2>Models By Job</h2>
         <datalist id='llmModelOptions'></datalist>
         <label>Dialogue <input id='dialogueModel' list='llmModelOptions'></label>
         <label>Character Construction <input id='characterConstructionModel' list='llmModelOptions' placeholder='blank = dialogue model'></label>
         <label>Diplomacy <input id='diplomacyModel' list='llmModelOptions'></label>
         <label>Events <input id='eventsModel' list='llmModelOptions'></label>
-        <label>Fast LLM <input id='fastModel' list='llmModelOptions' placeholder='blank = events model'></label>
-        <p class='hint'>Used for tiny direct helper calls such as Political Pressure trait selection and incident narration. Reasoning is always disabled for these calls.</p>
+        <label>Fast Model <input id='fastModel' list='llmModelOptions' placeholder='blank = events model'></label>
+        <p class='hint'>Small, quick jobs. Never uses reasoning.</p>
         <label>Memory <input id='memoryModel' list='llmModelOptions'></label>
-        <p class='hint'>Memory creates conversation summaries. Recall uses local search and source validation.</p>
+        <p class='hint'>Writes conversation summaries.</p>
         <label>Relationships <input id='relationshipModel' list='llmModelOptions'></label>
         <label>Correspondence <input id='correspondenceModel' list='llmModelOptions'></label>
         <label>Strategy <input id='strategyModel' list='llmModelOptions'></label>
-        <hr>
-        <h3>Reasoning</h3>
-        <p class='hint'>Native reasoning stays private and is excluded from provider output and Reign logs. Reign stores only compact decision briefs. Selective mode reasons for dialogue, events, correspondence, relationships, diplomacy, strategy, action planning, character construction, wilderness generation, and memory consolidation while keeping selectors and repair calls direct.</p>
-        <label>Reasoning mode
+      </div>
+      <div class='card'>
+        <h2>Reasoning</h2>
+        <p class='hint'>Lets a model think before it answers. Its private thoughts are never shown or logged.</p>
+        <label>Reasoning Mode
           <select id='reasoningMode'>
             <option value='selective'>Selective by request type</option>
             <option value='off'>Off</option>
             <option value='all'>All LLM request types</option>
           </select>
         </label>
-        <label>Reasoning effort
+        <label>Reasoning Effort
           <select id='reasoningEffort'>
             <option value='minimal'>Minimal</option>
             <option value='low'>Low</option>
@@ -515,9 +623,12 @@
           </select>
         </label>
         @CODEX_PERFORMANCE_CONTROLS@
-        <label>Unsupported-provider fallback cooldown seconds <input id='reasoningFallbackCooldownSeconds' type='number' min='30' max='3600' step='30'></label>
         <div id='reasoningPolicyHint' class='editorStatus'>Selective reasoning is enabled.</div>
-        <hr>
+        <details class='moreSettings'>
+          <summary>More Settings</summary>
+          <label>Retry Wait When Reasoning Is Unsupported (Seconds) <input id='reasoningFallbackCooldownSeconds' type='number' min='30' max='3600' step='30'></label>
+        </details>
+      </div>
       </div>
     </section>
 
@@ -568,31 +679,11 @@
     </section>
 
     <section id='images' class='page'>
-      <div class='card'>
-        <h2>AI Image Generation</h2>
-        <p class='hint'>Portraits and scenery use independent provider, model, and tuning profiles. Provider connections and API keys are shared and remain on this server.</p>
-      </div>
-      <div class='card'>
-          <h3>Native Identity Source</h3>
-          <p class='hint'>Reign builds a native identity source from the saved character roster. Text based generation describes this source with vision; Image based generation passes it directly to the portrait model. The background worker renders without opening Bannerlord.</p>
-          <label>Native source enforcement
-            <select id='portraitNativeSourceMode'>
-              <option value='required'>Required (recommended)</option>
-              <option value='preferred'>Preferred; allow a contract-valid fallback</option>
-              <option value='off'>External contract source only</option>
-            </select>
-          </label>
-          <label>Development generator override <input id='portraitNativeSourceGeneratorPath' placeholder='Bundled generator is used when blank'></label>
-      </div>
+      <div class='pageHead'><h2>Images</h2><p>Choose how portraits and scenery are made.</p></div>
       @IMAGE_PROFILE_CARDS@
-      <div class='card'>
-        <h2>OpenRouter</h2>
-        <p class='hint'>Uses the OpenRouter key saved in API Settings, independently of your selected chat provider. Character portraits follow the selected generation method; image edits retain their reference. Available matching models: GPT Image 1, Gemini 3 Pro Image, Seedream 4.5, Seedream 5 Pro and Grok Imagine Image Quality.</p>
-      </div>
-      <div class='card'>
-        <h2>Shared Provider Connections</h2>
-        <p class='hint'>All four profiles use these endpoints and credentials. Changing a connection affects that provider in every profile.</p>
-      </div>
+      <details class='card'>
+        <summary>Shared Provider Connections And Advanced Settings</summary>
+        <p class='hint' style='margin-top:6px'>All four image profiles share these connections. OpenRouter uses the key saved in Provider.</p>
       <div class='grid2'>
         <div class='card'>
           <h2>NanoGPT</h2>
@@ -602,7 +693,6 @@
         </div>
         <div class='card'>
           <h2>AtlasCloud</h2>
-          <p class='hint'>Atlas upload, generation, and polling stay server-side.</p>
           <label>Generate API URL <input id='portraitAtlasGenerateImageUrl'></label>
           <label>Upload API URL <input id='portraitAtlasUploadMediaUrl'></label>
           <label>Prediction URL Prefix <input id='portraitAtlasPredictionUrlPrefix'></label>
@@ -611,14 +701,27 @@
       </div>
       <div class='card'>
         <h2>Local Model Connection</h2>
-        <p class='hint'>All Local Model profiles share these endpoints. Use loopback URLs reachable from ReignServer. No API key is required.</p>
+        <p class='hint'>Use addresses on this PC. No API key is needed.</p>
         <label>Text generation URL <input id='localModelImageGenerationsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/generations'></label>
         <label>Reference edits URL <input id='localModelImageEditsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/edits'></label>
       </div>
       <div class='card'>
+        <h2>Face Source</h2>
+        <p class='hint'>Reign draws each character's Bannerlord face without opening the game, then uses it to guide the portrait.</p>
+        <label>Use The Bannerlord Face
+          <select id='portraitNativeSourceMode'>
+            <option value='required'>Required (recommended)</option>
+            <option value='preferred'>Preferred; allow a contract-valid fallback</option>
+            <option value='off'>External contract source only</option>
+          </select>
+        </label>
+        <label>Development Generator Override <input id='portraitNativeSourceGeneratorPath' placeholder='Bundled generator is used when blank'></label>
+      </div>
+      </details>
+      <div class='card'>
         <h2>Portrait Prompt Library</h2>
-		<p class='hint'>All shared portrait prompting is editable here. Provider and model-required request formatting stays protected. Identity templates may use [CHARACTER NAME], [AGE], [CULTURE], [GENDER], [CLAN TIER], and [SOCIAL STATION].</p>
-        <label>Portrait prompt layer <select id='imagePromptSelect' onchange='selectPrompt("image")'></select></label>
+		<p class='hint'>Edit the wording used for portraits. Identity templates may use [CHARACTER NAME], [AGE], [CULTURE], [GENDER], [CLAN TIER], and [SOCIAL STATION].</p>
+        <label>Portrait Prompt Layer <select id='imagePromptSelect' onchange='selectPrompt("image")'></select></label>
         <div id='imagePromptDescription' class='promptDescription'>Image prompts not loaded yet.</div>
         <textarea id='imagePromptEditor' class='promptEditor'></textarea>
         <div class='actions'>
@@ -629,16 +732,16 @@
         </div>
         <div id='imagePromptStatus' class='hint'>Prompt templates not loaded yet.</div>
       </div>
-      <div class='card'>
-        <h2>Portrait Cache Derivatives</h2>
-        <p class='hint'>Scan every shared and campaign portrait-cache folder containing a full-body <code>portrait.png</code>. Missing, incomplete, corrupt, or stale display derivatives will be generated without changing the master portrait.</p>
+      <details class='card'>
+        <summary>Repair Portrait Sizes</summary>
+        <p class='hint' style='margin-top:6px'>Rebuilds missing or damaged smaller copies of each portrait. Your full-size portraits are not changed.</p>
         <div class='actions'><button id='portraitDerivativeBuildButton' onclick='generateMissingPortraitDerivatives()'>Generate Missing Portrait Derivatives</button></div>
         <progress id='portraitDerivativeProgress' max='1' value='0' style='width:100%;height:18px'></progress>
         <pre id='portraitDerivativeStatus'>Portrait derivative cache status has not been loaded.</pre>
-      </div>
+      </details>
       <div class='card'>
-        <h2>AI Character Portrait Generator</h2>
-        <p class='hint'>Uses the Portrait Images profile selected above. Existing shared portraits are rebuilt from their full-body <code>portrait.png</code> and saved native weight/build in <code>portrait_input.json</code>, preserving the face and outfit. First-time portraits use the background native generator. Saved source.png files are not required. Scan &amp; Build All queues missing portraits; Generate Selected rebuilds an existing portrait.</p>
+        <h2>Portrait Generator</h2>
+        <p class='hint'>Uses the Portrait Images settings above. Generate Selected remakes one portrait and keeps the face and outfit. Scan &amp; Build All Missing makes every portrait you don't have yet.</p>
         <div class='actions'>
           <button id='sharedPortraitRefreshButton' onclick='loadSharedPortraitCatalog()'>Scan / Refresh</button>
           <button id='sharedPortraitGenerateButton' onclick='generateSelectedSharedPortrait()'>Generate Selected</button>
@@ -647,8 +750,8 @@
           <button id='sharedPortraitCancelButton' class='danger' onclick='cancelSharedPortraitBuild()' disabled>Stop Batch</button>
           <button id='sharedPortraitOpenFolderButton' onclick='openSharedPortraitCacheFolder()'>Open Cache Folder</button>
         </div>
-        <label>Filter characters <input id='sharedPortraitFilter' oninput='renderSharedPortraitCharacters()' placeholder='Name, ID, culture, or module'></label>
-        <label>Shared-cache character
+        <label>Filter Characters <input id='sharedPortraitFilter' oninput='renderSharedPortraitCharacters()' placeholder='Name, ID, culture, or module'></label>
+        <label>Shared-Cache Character
           <select id='sharedPortraitCharacterSelect' size='14' onchange='renderSharedPortraitSelection()' style='width:100%;min-height:320px'></select>
         </label>
         <pre id='sharedPortraitSelection'>Select a character to inspect its cache state.</pre>
@@ -658,20 +761,21 @@
     </section>
 
     <section id='memory' class='page'>
+      <div class='pageHead'><h2>Memory</h2><p>How characters remember what happened.</p></div>
       <div class='card'>
-        <h2>Character Memory</h2>
         <label><input id='legacyMemoryMode' type='checkbox'> Legacy Memory Mode</label>
-        <p class='hint'>Off by default. The new memory system uses attributed sources, topic tags and linked conversations, defaults to the latest 30 messages, and budgets the full request to 120,000 estimated tokens. Turn this on to use the previous memory retrieval system. Your stored conversations are retained in either mode. Save Changes applies this choice to all campaigns, including older saves.</p>
-        <p class='hint'>World memory is stored per campaign in PostgreSQL with full-text and semantic indexing. Recent NPC-specific conversations remain available as attributed raw turns; older continuity is supplied by scene summaries, middle-term consolidation, rolling arcs, and ranked retrieval. Complete group transcripts are retained when the NPC participated.</p>
-        <p class='hint'>Beliefs, rumors, interpretations, and commitments also enter a time-versioned knowledge graph with source lineage, perspective ownership, validity intervals, and supersession links.</p>
-        <h3>Recent Raw Continuity</h3>
-        <label>Raw conversation turns before summarized memory takes priority <input id='recentRawConversationTurns' type='number' min='2' max='100'></label>
-        <label>Raw continuity character ceiling <input id='recentRawConversationCharBudget' type='number' min='1200' max='50000'></label>
-        <p class='hint'>Default: 30 attributed turns. Included group sessions are kept whole, so the actual count may exceed the target. The character ceiling is a prompt-safety limit; approximately four characters equal one token.</p>
-        <label>Legacy episodic rows exposed in character-stack diagnostics <input id='maxContextMemories' type='number' min='1' max='100'></label>
-        <hr>
-        <h3>Semantic Memory</h3>
-        <label><input id='enableSemanticMemory' type='checkbox'> Enable managed semantic retrieval</label>
+        <p class='hint'>Off by default. Turn on to use the previous memory system in every campaign. Your stored conversations are kept either way.</p>
+        <p class='hint'>Characters remember recent conversations word for word and older ones as summaries. They also track beliefs, rumors and promises over time.</p>
+        <details class='moreSettings'>
+        <summary>Recent Conversations</summary>
+        <label>Recent Messages Kept Word For Word <input id='recentRawConversationTurns' type='number' min='2' max='100'></label>
+        <label>Recent Messages Size Limit (Characters) <input id='recentRawConversationCharBudget' type='number' min='1200' max='50000'></label>
+        <p class='hint'>The default is 30 messages. Group conversations are kept whole, so the real count can be higher.</p>
+        <label>Legacy Memories Shown In Diagnostics <input id='maxContextMemories' type='number' min='1' max='100'></label>
+        </details>
+        <details class='moreSettings'>
+        <summary>Search By Meaning</summary>
+        <label><input id='enableSemanticMemory' type='checkbox'> Find memories by meaning, not only by matching words</label>
         <label>Vector provider <select id='vectorProvider'><option value='local'>Managed local storage</option><option value='qdrant'>External Qdrant</option></select></label>
         <label>Embedding model <input id='embeddingModel' readonly></label>
         <label>Worker URL <input id='vectorWorkerUrl'></label>
@@ -685,33 +789,36 @@
         <label>Qdrant API key <input id='qdrantApiKey' type='password' autocomplete='off'></label>
         <div class='actions'><button onclick='loadEmbeddingStatus()'>Refresh Status</button><button onclick='reindexSemanticMemory()'>Reindex Campaign</button><button onclick='retryFailedEmbeddings()'>Retry Failed</button><button class='danger' onclick="clearKey('qdrantApiKey')">Clear Qdrant Key</button></div>
         <pre id='embeddingStatusOutput'>Semantic-memory status has not been loaded.</pre>
-        <hr>
-        <h3>Middle-Term Consolidation</h3>
-        <label><input id='enableMemoryConsolidation' type='checkbox'> Consolidate completed conversations into middle-term memory</label>
-        <label><input id='useMemoryLlmForConsolidation' type='checkbox'> Use the configured Memory model for consolidation when available</label>
-        <label>Minimum eligible memory rows per group <input id='memoryConsolidationMinItems' type='number' min='2' max='20'></label>
-        <label>Fallback grouping window minutes <input id='memoryConsolidationWindowMinutes' type='number' min='5' max='240'></label>
-        <label>Maximum groups per pass <input id='memoryConsolidationMaxGroups' type='number' min='1' max='10'></label>
-        <label>Maximum source rows <input id='memoryConsolidationMaxSourceItems' type='number' min='4' max='80'></label>
-        <label>Maximum summary characters <input id='memoryConsolidationMaxSummaryChars' type='number' min='500' max='5000'></label>
+        </details>
+        <details class='moreSettings'>
+        <summary>Conversation Summaries</summary>
+        <label><input id='enableMemoryConsolidation' type='checkbox'> Summarize finished conversations</label>
+        <label><input id='useMemoryLlmForConsolidation' type='checkbox'> Use the Memory model to write summaries</label>
+        <label>Minimum Memories Per Summary <input id='memoryConsolidationMinItems' type='number' min='2' max='20'></label>
+        <label>Group Memories Within (Minutes) <input id='memoryConsolidationWindowMinutes' type='number' min='5' max='240'></label>
+        <label>Maximum Summaries At Once <input id='memoryConsolidationMaxGroups' type='number' min='1' max='10'></label>
+        <label>Maximum Memories Per Summary <input id='memoryConsolidationMaxSourceItems' type='number' min='4' max='80'></label>
+        <label>Maximum Summary Length (Characters) <input id='memoryConsolidationMaxSummaryChars' type='number' min='500' max='5000'></label>
+        </details>
       </div>
     </section>
 
     <section id='characters' class='page'>
+      <div class='pageHead'><h2>Characters</h2><p>Pick a character to read or edit everything Reign knows about them.</p></div>
       <div class='characterEditorShell'>
         <aside class='characterRoster'>
-          <h2>Characters</h2>
-		  <label>Campaign <select id='charCampaignId' onchange='onCharacterCampaignChanged()'></select></label>
-          <input id='characterSearch' placeholder='Search names, clans, kingdoms' oninput='renderCharacterRoster()'>
-          <div class='grid2'>
+          <button type='button' id='backToCharacters' onclick='showCharacterRoster()'>All Characters</button>
+          <div class='characterRosterTools'>
+            <label>Campaign <select id='charCampaignId' onchange='onCharacterCampaignChanged()'></select></label>
+            <label>Search <input id='characterSearch' placeholder='Names, clans, kingdoms' oninput='renderCharacterRoster()'></label>
             <label>Type <select id='characterTypeFilter' onchange='renderCharacterRoster()'><option value=''>All</option><option value='lord'>Lords</option><option value='wanderer'>Companions</option><option value='notable'>Notables</option></select></label>
-            <label>Status <select id='characterLifeFilter' onchange='renderCharacterRoster()'><option value=''>All</option><option value='alive'>Alive</option><option value='dead'>Dead</option><option value='pending'>Pending edits</option></select></label>
+            <label>Status <select id='characterLifeFilter' onchange='renderCharacterRoster()'><option value=''>All</option><option value='alive'>Alive</option><option value='dead'>Dead</option><option value='pending'>Pending Edits</option></select></label>
           </div>
           <div class='actions'><button onclick='loadCharacterRoster()'>Refresh</button><button onclick='diagnoseCharacters(false)'>Diagnose</button></div>
           <div id='characterRosterList' class='characterRosterList'></div>
         </aside>
         <div class='editorMain'>
-          <div id='characterEditorEmpty' class='card'><h2>Character Editor</h2><p class='hint'>Select a character to edit their complete Reign and Bannerlord record.</p></div>
+          <div id='characterEditorEmpty'></div>
           <div id='characterEditorWorkspace' style='display:none'>
             <div class='editorHeader'>
               <img id='characterEditorPortrait' class='editorPortrait' alt='Character portrait'>
@@ -726,7 +833,7 @@
             <nav id='characterEditorTabs' class='editorSectionTabs'></nav>
             <div id='characterEditorPanel' class='editorPanel'></div>
           </div>
-          <details class='card'><summary>Diagnostics and repair tools</summary><div class='actions'><button onclick='loadCharacterSchema()'>Load Schema</button><button onclick='diagnoseCharacters(true)'>Diagnose Selected Character</button></div><pre id='characterOutput'>Diagnostics have not been run.</pre></details>
+          <details class='card' style='margin-top:12px'><summary>Diagnostics And Repair Tools</summary><div class='actions'><button onclick='loadCharacterSchema()'>Load Schema</button><button onclick='diagnoseCharacters(true)'>Diagnose Selected Character</button></div><pre id='characterOutput'>Diagnostics have not been run.</pre></details>
         </div>
       </div>
     </section>
@@ -1448,19 +1555,36 @@
 
     const mainTabs = [...document.querySelectorAll('#mainNavigation .tab')];
     const diagnosticTabs = [...document.querySelectorAll('#diagnosticNavigation .tab')];
+    const menuButtons = [...document.querySelectorAll('.menuButton')];
+    const pagesMenuButton = document.getElementById('pagesMenuButton');
+    const lastMenuTab = {};
     let lastDiagnosticTab = 'diagnostics';
+    // On phones every page sits behind one Pages menu; wider screens show the current menu's pages.
+    function setPagesMenuOpen(open) {
+      document.getElementById('mainNavigation').classList.toggle('open', open);
+      pagesMenuButton.setAttribute('aria-expanded', String(open));
+    }
     function selectControlCenterTab(tab) {
       const target = tab === 'diagnostic-tools' ? lastDiagnosticTab : tab;
       const diagnostic = diagnosticTabs.some(button => button.dataset.tab === target);
-      const page = document.getElementById(target);
+      // The Options section holds several short pages, one for each options* tab.
+      const optionsGroup = document.querySelector(`.optionsGroup[data-options-group="${CSS.escape(target)}"]`);
+      const page = document.getElementById(optionsGroup ? 'options' : target);
       if (!page || !page.classList.contains('page')) return;
       document.getElementById('diagnosticNavigation').hidden = !diagnostic;
       document.querySelectorAll('.page').forEach(item => item.classList.toggle('active', item === page));
+      if (optionsGroup) document.querySelectorAll('.optionsGroup').forEach(group => group.classList.toggle('current', group === optionsGroup));
+      const mainTab = diagnostic ? 'diagnostic-tools' : target;
       mainTabs.forEach(button => {
-        const selected = button.dataset.tab === (diagnostic ? 'diagnostic-tools' : target);
+        const selected = button.dataset.tab === mainTab;
         button.classList.toggle('active', selected);
         button.setAttribute('aria-pressed', String(selected));
         if (button.dataset.tab === 'diagnostic-tools') button.setAttribute('aria-expanded', String(diagnostic));
+        if (!selected) return;
+        const menu = button.closest('.navGroup').dataset.menu;
+        lastMenuTab[menu] = mainTab;
+        document.querySelectorAll('[data-menu]').forEach(item => item.classList.toggle('current', item.dataset.menu === menu));
+        menuButtons.forEach(item => item.setAttribute('aria-pressed', String(item.dataset.menu === menu)));
       });
       diagnosticTabs.forEach(button => {
         const selected = diagnostic && button.dataset.tab === target;
@@ -1468,12 +1592,54 @@
         button.setAttribute('aria-pressed', String(selected));
       });
       if (diagnostic) lastDiagnosticTab = target;
+      setPagesMenuOpen(false);
       loadControlCenterPage(target);
     }
     [...mainTabs, ...diagnosticTabs].forEach(button => {
       button.setAttribute('aria-pressed', String(button.classList.contains('active')));
       button.addEventListener('click', () => selectControlCenterTab(button.dataset.tab));
     });
+    // A menu opens on the page last used in it, or its first page.
+    menuButtons.forEach(button => {
+      button.setAttribute('aria-pressed', String(button.classList.contains('current')));
+      button.addEventListener('click', () => selectControlCenterTab(lastMenuTab[button.dataset.menu]
+        || document.querySelector(`.navGroup[data-menu="${button.dataset.menu}"] .tab`).dataset.tab));
+    });
+    pagesMenuButton.addEventListener('click', () => setPagesMenuOpen(pagesMenuButton.getAttribute('aria-expanded') !== 'true'));
+
+    // Tracks edits that Save Changes would write, so the Save bar can say when something is unsaved.
+    const unsavedFields = new Set();
+    function showUnsavedState() {
+      document.getElementById('unsavedIndicator').hidden = !unsavedFields.size;
+      document.querySelector('.saveBar').classList.toggle('dirty', unsavedFields.size > 0);
+    }
+    function markUnsaved(fieldIds) { fieldIds.forEach(id => unsavedFields.add(id)); showUnsavedState(); }
+    function clearUnsaved(fieldIds = [...unsavedFields]) {
+      fieldIds.forEach(id => { unsavedFields.delete(id); unsavedFields.delete(id + 'Number'); });
+      showUnsavedState();
+    }
+    ['input','change'].forEach(type => document.addEventListener(type, event => {
+      const id = event.target.id;
+      if (!id || id === 'saveSyncEnabled') return;
+      if (ids.includes(id) || event.target.closest('#options, #codexPerformanceExperiments')) markUnsaved([id]);
+    }));
+    // Reset buttons change fields without input events.
+    document.getElementById('options')?.addEventListener('click', event => {
+      const button = event.target.closest('button[onclick^="reset"]');
+      if (!button) return;
+      const fields = (button.closest('.xpRow') || button.closest('.xpOptions')).querySelectorAll('input[id], select[id], textarea[id]');
+      markUnsaved([...fields].map(field => field.id));
+    });
+    // Section buttons save only part of a page, so clear just the fields the server accepted.
+    const controlCenterFetch = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await controlCenterFetch(url, options);
+      if (url === '/api/settings' && options?.method === 'POST' && response.ok) {
+        const saved = await response.clone().json().catch(() => ({}));
+        if (saved.ok) clearUnsaved(Object.keys(JSON.parse(options.body)));
+      }
+      return response;
+    };
 
     function loadControlCenterPage(tab) {
       if (tab === 'quickinstall') loadQuickInstall();
@@ -1503,7 +1669,10 @@
         const r = await fetch('/health');
         const j = await r.json();
         document.getElementById('status').textContent = j.ok ? 'Running' : 'Problem';
-        document.getElementById('healthText').textContent = JSON.stringify(j, null, 2);
+        document.getElementById('healthText').textContent = j.ok
+          ? 'Reign ' + (j.serverVersion || '') + ' is running.' + (j.databaseSchemaUpToDate === false ? ' The database needs an update.' : '')
+          : 'Reign reported a problem. See Technical Details.';
+        document.getElementById('healthDetails').textContent = JSON.stringify(j, null, 2);
       } catch (e) {
         document.getElementById('status').textContent = 'Offline';
         document.getElementById('healthText').textContent = e.message;
@@ -1542,6 +1711,7 @@
       displayedChatProvider = s.llmProvider || 'openai_compatible';
       codexPerformanceSetLoadedSettings(s);
       updateSettingsInfo(s);
+      clearUnsaved();
       globalKeyState.savedApiUrl = s.apiUrl || '';
       await loadGlobalKeys();
       updateLlmProviderUi();
@@ -1661,6 +1831,7 @@
         if (input) input.value = model;
       });
       codexPerformanceUpdateReasoningChoices();
+      markUnsaved(chatModelKeys);
       document.getElementById('status').textContent = 'Model selected; save settings to apply';
     }
 
@@ -2042,6 +2213,7 @@
     async function loadCharacterRoster() {
       const campaignId=document.getElementById('charCampaignId')?.value || '';
       editorStatus('Loading characters...');
+      if(!characterEditorState.roster.length)document.getElementById('characterRosterList').textContent='Loading characters...';
       const j=await (await fetch('/character-editor/list',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId})})).json();
       characterEditorState.roster=j.characters||[]; renderCharacterRoster(); editorStatus('');
     }
@@ -2052,19 +2224,37 @@
 	  characterEditorState.heroId='';characterEditorState.data=null;characterEditorState.original=null;characterEditorState.dirty.clear();
 	  document.getElementById('characterEditorEmpty').style.display='block';
 	  document.getElementById('characterEditorWorkspace').style.display='none';
+	  document.querySelector('.characterEditorShell').classList.remove('editing');
 	  await loadCharacterRoster();
 	  if(selectedHero&&characterEditorState.roster.some(x=>x.heroStringId===selectedHero))
 		await loadCharacterEditor(selectedHero,true);
 	}
 
-    function renderCharacterRoster() {
+    const characterRosterPage = 48;
+    let characterRosterShown = characterRosterPage;
+    // Closes the open character and returns to the full roster.
+    function showCharacterRoster() {
+      if(characterEditorState.dirty.size&&!confirm('Discard unsaved character changes?'))return;
+      characterEditorState.heroId='';characterEditorState.data=null;characterEditorState.original=null;characterEditorState.dirty.clear();
+      document.getElementById('characterEditorWorkspace').style.display='none';
+      document.querySelector('.characterEditorShell').classList.remove('editing');
+      renderCharacterRoster(characterRosterShown);editorStatus('');
+    }
+    // Turns ids such as clan_empire_north_1 into readable text; the roster has no clan or kingdom names.
+    function characterGroupName(id, prefix) { return String(id||'').replace(prefix,'').replace(/_/g,' ').replace(/\b[a-z]/g,x=>x.toUpperCase()); }
+
+    // Draws the first page of matches; Show More passes a larger count.
+    function renderCharacterRoster(shown=characterRosterPage) {
+      characterRosterShown=shown;
       const search=(document.getElementById('characterSearch')?.value||'').toLowerCase(); const type=document.getElementById('characterTypeFilter')?.value||''; const life=document.getElementById('characterLifeFilter')?.value||'';
       const rows=characterEditorState.roster.filter(x=>{
         const blob=[x.name,x.title,x.occupation,x.clanId,x.kingdomId].join(' ').toLowerCase();
         if(search&&!blob.includes(search))return false;if(type==='lord'&&!x.isLord)return false;if(type==='wanderer'&&!x.isWanderer)return false;if(type==='notable'&&!x.isNotable)return false;
         if(life==='alive'&&!x.isAlive)return false;if(life==='dead'&&x.isAlive)return false;if(life==='pending'&&!(x.pendingNativeChanges>0))return false;return true;
       });
-      document.getElementById('characterRosterList').innerHTML=rows.map(x=>`<button class='characterRosterItem ${x.heroStringId===characterEditorState.heroId?'active':''}' onclick='loadCharacterEditor("${editorEscape(x.heroStringId)}")'><span class='characterRosterName'>${editorEscape(x.name)}</span><span class='characterRosterMeta'>${editorEscape(x.title||x.occupation||'')}</span><span class='characterRosterMeta'>${editorEscape(x.clanId||'No clan')} | ${editorEscape(x.kingdomId||'No kingdom')}</span>${x.pendingNativeChanges?`<span class='characterRosterMeta'>${x.pendingNativeChanges} pending change(s)</span>`:''}</button>`).join('')||'<div class="hint">No matching characters.</div>';
+      const portrait=x=>`/character-editor/portrait?campaignId=${encodeURIComponent(editorCampaign())}&heroStringId=${encodeURIComponent(x.heroStringId)}&variant=active`;
+      document.getElementById('characterRosterList').innerHTML=(rows.slice(0,shown).map(x=>`<button class='characterRosterItem ${x.heroStringId===characterEditorState.heroId?'active':''}' onclick='loadCharacterEditor("${editorEscape(x.heroStringId)}")'><span class='characterThumb'><img loading='lazy' alt='' src="${editorEscape(portrait(x))}" onerror='this.remove()'></span><span><span class='characterRosterName'>${editorEscape(x.name)}</span><span class='characterRosterMeta'>${editorEscape(x.title||x.occupation||'')}</span><span class='characterRosterMeta'>${editorEscape([characterGroupName(x.clanId,/^clan_/),characterGroupName(x.kingdomId,/^kingdom_/)].filter(Boolean).join(' · ')||'No clan')}</span>${x.pendingNativeChanges?`<span class='characterRosterMeta'>${x.pendingNativeChanges} pending change(s)</span>`:''}</span></button>`).join('')||'<div class="hint">No matching characters.</div>')
+        +(rows.length>shown?`<button type='button' onclick='renderCharacterRoster(${shown+characterRosterPage})'>Show More (${(rows.length-shown).toLocaleString()} left)</button>`:'');
     }
 
     function characterEditorResultKind(result){return !result.ok||result.reconciliationStatus==='failed'||result.historyProjectionIssues?.length||result.recordEditIssues?.length?'error':'good';}
@@ -2073,7 +2263,7 @@
       editorStatus('Loading complete character record...'); const campaignId=editorCampaign();
       const j=await (await fetch('/character-editor/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId,heroStringId:heroId})})).json();
       if(!j.ok){editorStatus(j.error||'Character load failed.','error');return;}characterEditorState.heroId=heroId;characterEditorState.data=j;characterEditorState.original=editorClone(j);characterEditorState.dirty.clear();
-      document.getElementById('characterEditorEmpty').style.display='none';document.getElementById('characterEditorWorkspace').style.display='block';renderCharacterRoster();renderCharacterEditor();
+      document.getElementById('characterEditorEmpty').style.display='none';document.getElementById('characterEditorWorkspace').style.display='block';const shell=document.querySelector('.characterEditorShell');if(!shell.classList.contains('editing')){shell.classList.add('editing');scrollTo(0,0);}renderCharacterRoster(characterRosterShown);renderCharacterEditor();
       if(saveResult)editorStatus(saveResult.message,characterEditorResultKind(saveResult));
       else editorStatus('Character loaded.');
     }
@@ -3037,11 +3227,11 @@
             : c.eligibleForPermanentDeletion
               ? `<div class='editorStatus error'>${editorEscape(c.storageStatusLabel||'No matching Bannerlord save; eligible for permanent deletion.')}</div>`
               : `<div class='editorStatus good'>${editorEscape(c.storageStatusLabel||'Matching Bannerlord save is registered.')}</div>`;
-          return `<div class='campaignCard'><h3>${editorEscape(c.label||campaignId)}</h3><div class='campaignId'>${editorEscape(campaignId)}</div><div class='hint'>${editorEscape([c.mainHeroName,c.playerClanName,c.playerKingdomName].filter(Boolean).join(' | ')||'Campaign metadata not available')}</div>${lifecycleNotice}<div class='campaignStats'><div class='campaignStat'><strong>${Number(c.characterCount||0).toLocaleString()}</strong>characters</div><div class='campaignStat'><strong>${Number(c.memoryCount||0).toLocaleString()}</strong>memories</div><div class='campaignStat'><strong>${Number(c.acquaintanceCount||0).toLocaleString()}</strong>known-person links</div><div class='campaignStat'><strong>${Number(c.eventCount||0).toLocaleString()}</strong>world events</div><div class='campaignStat'><strong>${Number(c.portraitCount||0).toLocaleString()}</strong>portrait files</div><div class='campaignStat'><strong>${campaignBytes(c.totalBytes)}</strong>stored</div></div><div class='hint'>Last updated: ${editorEscape(campaignDate(c.updatedUtc))}${c.hasWorldMemory?' | PostgreSQL memory ready':''}${c.hasPortraitCache?' | portrait cache ready':''}</div><hr><div class='hint'><strong>Save Sync:</strong> ${sync.enabled?'enabled':'disabled'} | ${Number(c.remainingSavePoints||0)} matching physical save(s) | ${Number(c.registeredSavePoints??sync.storedPointCount??0)} stored registration(s) | ${uniqueStates}/${uniqueLimit} unique states<br><strong>Last loaded point:</strong> ${editorEscape(loadedPoint)}<br><strong>Last result:</strong> ${editorEscape(syncResult)}${backup?`<br><strong>Recovery backup:</strong> ${editorEscape(backup)}`:''}</div>${storageNotice}<label>Preview save point <select id='${editorEscape(selectId)}'>${options||`<option value=''>No registered save points</option>`}</select></label><div class='actions'><button ${points.length?'':'disabled'} onclick='previewSaveSync("${editorEscape(campaignId)}","${editorEscape(selectId)}")'>Preview Save Sync</button><button onclick='exportCampaignBackup("${editorEscape(campaignId)}")'>Export Complete Backup</button><button class='danger' onclick='deleteCampaignBackup("${editorEscape(campaignId)}","${editorEscape(c.label||campaignId)}")'>Delete Campaign</button></div></div>`;
+          return `<div class='campaignCard'><h3>${editorEscape(c.label||campaignId)}</h3><div class='hint'>${editorEscape([c.mainHeroName,c.playerClanName,c.playerKingdomName].filter(Boolean).join(' | ')||'Campaign metadata not available')}</div>${lifecycleNotice}<div class='campaignStats'><div class='campaignStat'><strong>${Number(c.characterCount||0).toLocaleString()}</strong>characters</div><div class='campaignStat'><strong>${Number(c.memoryCount||0).toLocaleString()}</strong>memories</div><div class='campaignStat'><strong>${Number(c.acquaintanceCount||0).toLocaleString()}</strong>known-person links</div><div class='campaignStat'><strong>${Number(c.eventCount||0).toLocaleString()}</strong>world events</div><div class='campaignStat'><strong>${Number(c.portraitCount||0).toLocaleString()}</strong>portrait files</div><div class='campaignStat'><strong>${campaignBytes(c.totalBytes)}</strong>stored</div></div><div class='hint'>Last updated: ${editorEscape(campaignDate(c.updatedUtc))}</div>${storageNotice}<div class='actions'><button onclick='exportCampaignBackup("${editorEscape(campaignId)}")'>Export Complete Backup</button></div><details class='moreSettings'><summary>Save Sync And Details</summary><div class='campaignId'>ID: ${editorEscape(campaignId)}</div><div class='hint' style='margin-top:6px'>${c.hasWorldMemory?'World memory ready<br>':''}${c.hasPortraitCache?'Portraits ready<br>':''}<strong>Save Sync:</strong> ${sync.enabled?'enabled':'disabled'} | ${Number(c.remainingSavePoints||0)} matching save(s) | ${Number(c.registeredSavePoints??sync.storedPointCount??0)} stored registration(s) | ${uniqueStates}/${uniqueLimit} unique states<br><strong>Last loaded point:</strong> ${editorEscape(loadedPoint)}<br><strong>Last result:</strong> ${editorEscape(syncResult)}${backup?`<br><strong>Recovery backup:</strong> ${editorEscape(backup)}`:''}</div><label>Save Point <select id='${editorEscape(selectId)}'>${options||`<option value=''>No registered save points</option>`}</select></label><div class='actions'><button ${points.length?'':'disabled'} onclick='previewSaveSync("${editorEscape(campaignId)}","${editorEscape(selectId)}")'>Preview Save Sync</button><button class='danger' onclick='deleteCampaignBackup("${editorEscape(campaignId)}","${editorEscape(c.label||campaignId)}")'>Delete Campaign</button></div></details></div>`;
         }).join('')||`<div class='card'><p class='hint'>No Reign campaign folders were found.</p></div>`;
         const shared=j.sharedPortraitLibrary||{},native=j.nativeSaveInventory||{},orphans=(j.orphanPortraitRoots||[]).length;
         const audit=document.getElementById('campaignStorageAudit');if(audit)audit.textContent=`Storage audit: ${Number(native.physicalSaveCount||0)} physical .sav files | ${Number(j.campaignsWithSaves||0)} campaigns with matching saves | ${Number(j.staleRegisteredSavePoints||0)} stale registrations | ${Number(j.pendingRetirements||0)} pending retirement | ${Number(j.legacyZeroSaveCampaigns||0)} zero-save campaigns | ${orphans} orphan portrait roots | _shared ${shared.exists?'protected ('+Number(shared.productCount||0).toLocaleString()+' products)':'not found'}.`;
-        status.textContent=`${rows.length} campaign${rows.length===1?'':'s'} audited. Export Complete Backup now embeds every matching native Bannerlord save for portable diagnostics.`;
+        status.textContent=`${rows.length} campaign${rows.length===1?'':'s'} found.`;
       }catch(e){status.textContent=e.message;status.className='editorStatus error';}
     }
     async function setSaveSyncEnabled(enabled){

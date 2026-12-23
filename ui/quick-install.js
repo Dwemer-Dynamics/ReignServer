@@ -1,4 +1,4 @@
-    // Quick Install: one-click provider presets that use the player's DwemerDistro Global API Keys. Key status comes from
+    // Quick Setup: one-click provider presets that use the player's DwemerDistro Global API Keys. Key status comes from
     // /api/global-keys (masked metadata only); a preset saves through /api/settings like Save Changes.
     const quickInstallChatSlots = ['dialogueModel', 'characterConstructionModel', 'diplomacyModel', 'eventsModel', 'memoryModel',
       'relationshipModel', 'correspondenceModel', 'strategyModel'];
@@ -107,7 +107,7 @@
       document.getElementById('quickInstallSave').disabled = !quickInstallState.selected;
     }
 
-    // Saves the selected preset (and key choice), marks Quick Install completed, then returns to General.
+    // Saves the selected preset (and key choice), marks Quick Setup completed, then returns to Server.
     async function saveQuickInstall() {
       const preset = quickInstallPresets.find(p => p.id === quickInstallState.selected);
       const status = document.getElementById('quickInstallStatus');
@@ -130,11 +130,11 @@
             const r = await fetch('/api/global-keys/save', { method:'POST', headers:{'Content-Type':'application/json','X-Reign-Keys':'1'},
               body:JSON.stringify({ slot:slotId, mode:'bind', keyId, expectedKeyId:slot.binding?.keyId || '' }) });
             const j = await r.json().catch(() => ({ ok:false }));
-            if (!j.ok) throw new Error(`Settings saved, but the key could not be selected (${(typeof globalKeyMessages !== 'undefined' && globalKeyMessages[j.outcome]) || j.outcome || 'failed'}). Choose it in LLM Backend.`);
+            if (!j.ok) throw new Error(`Settings saved, but the key could not be selected (${(typeof globalKeyMessages !== 'undefined' && globalKeyMessages[j.outcome]) || j.outcome || 'failed'}). Choose it in Provider.`);
           }
         }
       } catch (e) {
-        quickInstallState.message = 'Quick Install failed: ' + e.message;
+        quickInstallState.message = 'Quick Setup failed: ' + e.message;
         await loadQuickInstall();
         return;
       }
@@ -154,8 +154,8 @@
       } catch (e) { output.textContent = 'Test failed: ' + e.message; }
     }
 
-    // Called once after the first settings load: opens Quick Install on a fresh install (never completed and the selected
-    // provider has no usable key). Once saved, the Control Center opens on General.
+    // Called once after the first settings load: opens Quick Setup on a fresh install (never completed and the selected
+    // provider has no usable key). Once saved, the Control Center opens on Server.
     async function quickInstallFirstRunCheck(settings) {
       if (quickInstallState.checked) return;
       quickInstallState.checked = true;

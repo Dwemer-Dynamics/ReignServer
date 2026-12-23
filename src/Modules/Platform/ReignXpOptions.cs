@@ -86,8 +86,20 @@ namespace ReignServer
         :is(#options,#npclivesdiagnostics) button:disabled{color:#4A4945} :is(#options,#npclivesdiagnostics) :focus-visible{outline:2px solid #A88A54;outline-offset:3px}
         :is(#options,#npclivesdiagnostics) .xpError{color:#C35B32} :is(#options,#npclivesdiagnostics) #reignXpStatus{min-height:1.5em;margin-top:12px}
       </style>
-      <h2>Options</h2>
-" + SpeechOptionsHtml() + LocalSightingOptionsHtml() + @"
+      <div class='optionsGroup current' data-options-group='options'>
+        <div class='pageHead'><h2>Conversations</h2><p>How characters talk to you and to each other.</p></div>
+" + SpeechOptionsHtml() + PlayerApproachOptionsHtml() + BanterOptionsHtml() + CorrespondenceOptionsHtml() + LocalSightingOptionsHtml() + @"
+      </div>
+      <div class='optionsGroup' data-options-group='options-lives'>
+        <div class='pageHead'><h2>NPC Lives</h2><p>What characters do and share on their own.</p></div>
+" + NpcLivesOptionsHtml() + PersonalGossipOptionsHtml() + AnnouncementOptionsHtml() + @"
+      </div>
+      <div class='optionsGroup' data-options-group='options-rulers'>
+        <div class='pageHead'><h2>Rulers &amp; War</h2><p>Rulers, captives and the cost of war.</p></div>
+" + RulerOptionsHtml() + WarEconomyOptionsHtml() + @"
+      </div>
+      <div class='optionsGroup' data-options-group='options-experience'>
+        <div class='pageHead'><h2>Experience</h2><p>Skill experience you earn from Reign.</p></div>
       <div class='xpOptions'>
         <h3>Experience gains</h3>
         <label class='xpRow'><input id='reignXpEnabled' type='checkbox' checked onchange='renderReignXpOptions()'> Reign XP Gain</label>
@@ -114,7 +126,8 @@ namespace ReignServer
         <button id='saveReignXpOptions' onclick='saveReignXpOptions()'>Save XP options</button>
         <div id='reignXpStatus' role='status' aria-live='polite'></div>
       </div>
-" + CorrespondenceOptionsHtml() + BanterOptionsHtml() + PlayerApproachOptionsHtml() + NpcLivesOptionsHtml() + WarEconomyOptionsHtml() + RulerOptionsHtml() + AnnouncementOptionsHtml() + PersonalGossipOptionsHtml() + @"    </section>";
+      </div>
+    </section>";
 
         internal static string ReignXpOptionsScript() => @"
     ids.push('reignXpEnabled','reignXpMultiplier');

@@ -210,10 +210,10 @@ async function verifyRumorPolicies(page, width) {
   }
 }
 
-const main = ['general','options','campaigns','llm','models','router','images','characters','memory','prompting','castlechat','diagnostic-tools','quickinstall'];
+const main = ['characters','campaigns','options','options-lives','options-rulers','options-experience','quickinstall','llm','models','images','memory','prompting','general','diagnostic-tools','router','castlechat'];
 const diagnostics = ['diagnostics','conversationdiagnostics','npclivesdiagnostics','logging','logs','audit','dialogueaudit','history','npclab','directorlab','worldtest','testlab','livebridge','verification'];
 const loaders = {
-  quickinstall: ['loadQuickInstall'], general: [], options: [], models: [], router: [], logging: [], npclivesdiagnostics: [], conversationdiagnostics: ['loadConversationDiagnostics'],
+  quickinstall: ['loadQuickInstall'], general: [], options: [], 'options-lives': [], 'options-rulers': [], 'options-experience': [], models: [], router: [], logging: [], npclivesdiagnostics: [], conversationdiagnostics: ['loadConversationDiagnostics'],
   prompting: ['loadPrompts'], castlechat: ['loadCastleChatPrompts'], campaigns: ['loadCampaignManager'],
   images: ['loadPrompts','loadPortraitDerivativeStatus','loadSharedPortraitCatalog','loadSharedPortraitGenerationStatus'],
   memory: ['loadEmbeddingStatus'], llm: ['loadPromptCacheStatus'], logs: ['loadCampaigns','loadLogs'],
@@ -223,6 +223,15 @@ const loaders = {
   verification: ['loadVerificationStatus','loadVerificationResults'], livebridge: ['liveBridgeRuntime','liveBridgeReadiness'],
   diagnostics: ['loadDiagnostics'], characters: ['loadCampaigns','loadCharacterRoster']
 };
+// Shows a main tab the way a person would: through its header menu, or the Pages menu on phones.
+async function showTab(page, tab) {
+  const button = page.locator(`#mainNavigation [data-tab="${tab}"]`);
+  if (await button.isVisible()) return button;
+  const pages = page.locator('#pagesMenuButton');
+  if (await pages.isVisible()) await pages.click();
+  else await page.locator(`.menuButton[data-menu="${await button.evaluate(x => x.closest('.navGroup').dataset.menu)}"]`).click();
+  return button;
+}
 await fs.mkdir(outputDirectory, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.REIGN_BROWSER_CHANNEL || 'msedge', headless: true });
 const results = [], errors = [], requests = [], styleResults = [];
@@ -324,7 +333,7 @@ try {
   assert.equal(logRequests.at(-1).cursor, undefined);
   assert.equal(logRequests.at(-1).campaignId, '');
   assert.match(await page.locator('#logOutput').innerText(), /fixture-second-campaign/);
-  await page.locator('#mainNavigation [data-tab="general"]').click();
+  await (await showTab(page, 'general')).click();
   await page.evaluate(names => {
     window.navigationLoads = [];
     for (const name of names) {
@@ -340,36 +349,37 @@ try {
     for (const target of [...main.filter(tab => tab !== 'diagnostic-tools'), ...diagnostics]) {
       const diagnostic = diagnostics.includes(target);
       if (diagnostic && !(await page.locator('#diagnosticNavigation').isVisible()))
-        await page.locator('#mainNavigation [data-tab="diagnostic-tools"]').click();
+        await (await showTab(page, 'diagnostic-tools')).click();
+      const button = diagnostic ? page.locator(`#diagnosticNavigation [data-tab="${target}"]`) : await showTab(page, target);
       await page.evaluate(() => { window.navigationLoads = []; });
-      const button = page.locator(`${diagnostic ? '#diagnosticNavigation' : '#mainNavigation'} [data-tab="${target}"]`);
-      await button.click();
-      await page.waitForFunction(() => document.querySelectorAll('.page.active').length === 1);
-      assert.deepEqual(await page.evaluate(() => window.navigationLoads), loaders[target]);
-      assert.equal(await page.locator('.page.active').getAttribute('id'), target);
-      assert.equal(await page.locator('#diagnosticNavigation').isVisible(), diagnostic);
-      assert.equal(await page.locator('#mainNavigation .active').getAttribute('data-tab'), diagnostic ? 'diagnostic-tools' : target);
-      assert.equal(await button.getAttribute('aria-pressed'), 'true');
-      const geometry = await page.locator('#mainNavigation .tab, #diagnosticNavigation:not([hidden]) .tab').evaluateAll(buttons => buttons.map(button => {
+      const geometry = await page.locator('#mainNavigation .tab, #diagnosticNavigation:not([hidden]) .tab').evaluateAll(buttons => buttons.filter(button => button.getClientRects().length).map(button => {
         const rect = button.getBoundingClientRect();
         return { label: button.textContent.trim(), left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, height: rect.height };
       }));
+      assert.ok(geometry.length);
+      await button.click();
+      await page.waitForFunction(() => document.querySelectorAll('.page.active').length === 1);
+      assert.deepEqual(await page.evaluate(() => window.navigationLoads), loaders[target]);
+      assert.equal(await page.locator('.page.active').getAttribute('id'), target.startsWith('options-') ? 'options' : target);
+      if (target.startsWith('options')) assert.equal(await page.locator('.optionsGroup:visible').getAttribute('data-options-group'), target);
+      assert.equal(await page.locator('#diagnosticNavigation').isVisible(), diagnostic);
+      assert.equal(await page.locator('#mainNavigation .active').getAttribute('data-tab'), diagnostic ? 'diagnostic-tools' : target);
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
       for (const rect of geometry) assert.ok(rect.left >= 0 && rect.right <= width && rect.height >= 36, JSON.stringify(rect));
       for (let a = 0; a < geometry.length; a++) for (let b = a + 1; b < geometry.length; b++) {
         const x = geometry[a], y = geometry[b];
         assert.ok(x.right <= y.left || y.right <= x.left || x.bottom <= y.top || y.bottom <= x.top, 'Navigation hit targets overlap');
       }
       await auditStyle(`${width}-${target}`);
-      await page.locator('#mainNavigation').scrollIntoViewIfNeeded();
-      await page.evaluate(() => window.scrollTo(0, document.getElementById('mainNavigation').offsetTop - 8));
+      await page.evaluate(() => window.scrollTo(0, 0));
       const screenshot = `${width}-${target}.png`;
       await page.screenshot({ path: path.join(outputDirectory, screenshot) });
       results.push({ width, target, screenshot, loaderDispatch: loaders[target], visibleButtons: geometry.length });
     }
   }
-  await page.locator('#mainNavigation [data-tab="general"]').click();
+  await (await showTab(page, 'general')).click();
   assert.equal(await page.locator('#host').inputValue(), 'unsaved-host');
-  const hub = page.locator('#mainNavigation [data-tab="diagnostic-tools"]');
+  const hub = await showTab(page, 'diagnostic-tools');
   await hub.focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('.page.active').getAttribute('id'), 'verification');
@@ -378,11 +388,12 @@ try {
   assert.equal(await page.locator('#testCaseEditor').inputValue(), 'unsaved replay case');
   await page.evaluate(() => selectControlCenterTab('unknown-page'));
   assert.equal(await page.locator('.page.active').getAttribute('id'), 'testlab');
-  await page.locator('#mainNavigation [data-tab="general"]').click();
+  await (await showTab(page, 'general')).click();
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => !!document.activeElement.closest('#diagnosticNavigation')), false);
   const colors = await hub.evaluate(button => ({ background: getComputedStyle(button).backgroundColor, color: getComputedStyle(button).color }));
   assert.deepEqual(colors, { background: 'rgb(26, 25, 23)', color: 'rgb(197, 189, 175)' });
+  await showTab(page, 'diagnostic-tools');
   await hub.hover();
   const hover = await hub.evaluate(button => ({ background: getComputedStyle(button).backgroundColor,
     image: getComputedStyle(button).backgroundImage, shadow: getComputedStyle(button).boxShadow }));

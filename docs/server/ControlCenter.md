@@ -1,10 +1,26 @@
 # Control Center saves and server power
 
-## Quick Install
+## Page layout
 
-**Quick Install** is the last Control Center tab. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter, Ollama Cloud or Ploofy) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
+The header has three menus. Each one opens on the page last used in it.
 
-The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Save**. Save sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to General. After that the Control Center opens on General. **Test Connection** on General sends one 24-token request through `/api/diagnostics/test-llm`.
+| Menu | Pages |
+|---|---|
+| Campaign | Characters, Backups |
+| Settings | Gameplay: Conversations, NPC Lives, Rulers & War, Experience. AI: Quick Setup, Provider, Models, Images, Memory, Prompts |
+| Control Panel | Server, Diagnostics, Action Router, Castle Chat |
+
+- Below 800 pixels, one **Pages** button lists every page.
+- The four Gameplay pages share the `options` section. Each `.optionsGroup` holds one page's cards.
+- The Save bar stays at the bottom of every page. It says when a setting has changed but has not been saved, and Save Changes turns gold.
+- Rarely changed fields sit under **More Settings** or a similarly named disclosure. Closed fields are still saved.
+- Characters lists 48 people at a time. **Show More** adds the next 48, and search covers everyone.
+
+## Quick Setup
+
+**Quick Setup** is under **Settings → AI**. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter, Ollama Cloud or Ploofy) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
+
+The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Save**. Save sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to Server. After that the Control Center opens on Server. **Test Connection** on Server sends one 24-token request through `/api/diagnostics/test-llm`.
 
 | Preset | Main models | Fast, planner, router | Images |
 |---|---|---|---|
@@ -18,14 +34,14 @@ The OpenRouter, NanoGPT and Ollama Cloud model IDs were checked against their pu
 ## Ploofy text provider
 
 1. Create a key in your [Ploofy account](https://ploofy.ai/portal?join=1). In DwemerDistro **Global API Keys**, save it under Ploofy if listed, or as a custom OpenAI key for the origin `https://ploofy.ai:443`.
-2. In **LLM Backend → Chat provider**, select **Ploofy**. Choose the key if several match. In **Models**, enter lowercase IDs your account can use. The initial selection for all eleven roles is `swift`. Suggestions also include `sage`, `novelist` and `bard`. Save Changes to apply. Quick Install explicitly resets those eleven roles to Swift.
-3. **General → Test Connection** uses your allowance. Confirm the returned provider and model before starting a game. Switching away and back restores your Ploofy selections. Banter and Fast Approach may also select Ploofy separately.
+2. In **Provider → Chat provider**, select **Ploofy**. Choose the key if several match. In **Models**, enter lowercase IDs your account can use. The initial selection for all eleven roles is `swift`. Suggestions also include `sage`, `novelist` and `bard`. Save Changes to apply. Quick Setup explicitly resets those eleven roles to Swift.
+3. **Server → Test Connection** uses your allowance. Confirm the returned provider and model before starting a game. Switching away and back restores your Ploofy selections. Banter and Fast Approach may also select Ploofy separately.
 
 The fixed [chat endpoint](https://ploofy.ai/guides/api/) accepts text and streams. Reign sends the model, messages, output budget and stream flag. It keeps its normal structured reply checks. Model availability, combined input and output limits, and usage windows depend on the account and model. Reign has no verified Ploofy context size and uses its unverified route budget. If the service rejects the context, reduce history or requested output. For HTTP 429, wait for the usage reset in the Ploofy account.
 
 ## Ollama Cloud text provider
 
-In **LLM Backend → Chat provider**, choose **Ollama Cloud**, enter an API key from [Ollama settings](https://ollama.com/settings/keys), choose cloud model IDs under **Models**, then save. The default is `gemma4:31b`; any exact ID from the [cloud library](https://ollama.com/search?c=cloud) can be entered. No local Ollama installation is needed. Reign uses `https://ollama.com/v1/chat/completions` with bearer authentication. Usage follows the player's Ollama plan.
+In **Provider → Chat provider**, choose **Ollama Cloud**, enter an API key from [Ollama settings](https://ollama.com/settings/keys), choose cloud model IDs under **Models**, then save. The default is `gemma4:31b`; any exact ID from the [cloud library](https://ollama.com/search?c=cloud) can be entered. No local Ollama installation is needed. Reign uses `https://ollama.com/v1/chat/completions` with bearer authentication. Usage follows the player's Ollama plan.
 
 The Ollama key and all eleven request-type model selections are saved independently of other providers. Blank or masked key submissions preserve the saved key; **Clear Ollama Cloud Key** removes only that credential. It uses the existing secret vault and UI masking. The same provider can be selected for banter and Fast Approach. This is text support; image profiles retain their existing providers.
 
