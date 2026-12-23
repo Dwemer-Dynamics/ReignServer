@@ -557,8 +557,9 @@ namespace ReignServer
                     .Cast<System.Text.RegularExpressions.Match>().Select(match => match.Groups[1].Value)
                     .SequenceEqual(tabs, StringComparer.Ordinal);
             add("control_center_navigation_contract",
-                NavigationMatches(mainNavigation, "general", "options", "campaigns", "llm", "models", "router",
-                    "images", "characters", "memory", "prompting", "castlechat", "diagnostic-tools", "quickinstall")
+                NavigationMatches(mainNavigation, "characters", "campaigns", "options", "options-lives", "options-rulers",
+                    "options-experience", "quickinstall", "llm", "models", "images", "memory", "prompting", "general",
+                    "diagnostic-tools", "router", "castlechat")
                 && NavigationMatches(diagnosticNavigation, "diagnostics", "conversationdiagnostics", "npclivesdiagnostics",
                     "logging", "logs", "audit", "dialogueaudit", "history", "npclab", "directorlab", "worldtest",
                     "testlab", "livebridge", "verification")
@@ -567,7 +568,7 @@ namespace ReignServer
                 && mainNavigation.Contains("data-tab='options'")
                 && diagnosticNavigation.Contains(" hidden>")
                 && controlCenter.Contains("function selectControlCenterTab(tab)"),
-                "Twelve everyday pages including Options and Quick Install and one Diagnostics entry expose fourteen subordinate diagnostic pages, including the personal story editor.", null);
+                "Three menus of everyday pages, including four Options pages and Quick Setup, and one Diagnostics entry expose fourteen subordinate diagnostic pages, including the personal story editor.", null);
             add("control_center_retired_tools_absent",
                 !controlCenter.Contains("relationshipSimulation") && !controlCenter.Contains("runDirectorSample")
                 && !controlCenter.Contains("/relationships/simulation/") && !controlCenter.Contains(".simulationChart"),

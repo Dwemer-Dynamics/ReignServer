@@ -1,6 +1,6 @@
 # Local Model image profiles
 
-The **AI Image Generation** tab offers **Local Model** independently for Normal Portraits, Adult Portraits, Normal Scenery & Events and Adult Scenery & Events. Local Model uses **qwen-image-2.1-int8**. In Local Model Desk, turn Qwen on before requesting an image. The Desk needs to run on the ReignServer WSL loopback. Its Windows control center can also open the shared loopback at port 18500. Reign requires no image API key for this provider.
+The **Images** page offers **Local Model** independently for Normal Portraits, Adult Portraits, Normal Scenery & Events and Adult Scenery & Events. Local Model uses **qwen-image-2.1-int8**. In Local Model Desk, turn Qwen on before requesting an image. The Desk needs to run on the ReignServer WSL loopback. Its Windows control center can also open the shared loopback at port 18500. Reign requires no image API key for this provider.
 
 The generation URL defaults to http://127.0.0.1:18500/v1/images/generations. The edits URL defaults to http://127.0.0.1:18500/v1/images/edits. Each address needs the matching HTTP loopback route. Image requests use JSON and accept the Desk's PNG response in `data[0].b64_json`. With a reference, Reign sends the reference bytes as an image data URL to the edits route. A Local Model normal portrait passes its native image directly to Qwen. Cloud portrait profiles retain their separate vision conversion.
 

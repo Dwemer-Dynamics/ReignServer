@@ -1694,7 +1694,7 @@ namespace ReignServer
 				// The routes are registered in the route table (Program.PortraitsRoutes.cs), not in Program.cs text.
 				&& Program.ServerRoutes.Value.Resolve("POST", "/portraits/derivatives/build-missing")?.Handler != null
 				&& Program.ServerRoutes.Value.Resolve("POST", "/portraits/derivatives/rebuild-fallback")?.Handler != null
-                && controlCenterSource.Contains("Portrait Cache Derivatives");
+                && controlCenterSource.Contains("Repair Portrait Sizes");
             AddVerificationCheck(checks, "contracts.portrait_derivative_pipeline", "portraits_images", derivativeContractValid,
                 derivativeContractValid ? "Full-body portrait masters feed atomic face-focused vertical and party-wide thumbnails, high-resolution portraits, and on-demand zoom derivatives; the Control Center exposes the cache builder." : "Portrait derivative pipeline, routing, or Control Center contract is incomplete.", null);
 

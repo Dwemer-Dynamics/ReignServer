@@ -104,7 +104,7 @@ namespace ReignServer
         {
             var account = ReadDictionary(rpc("account/read", new Dictionary<string, object> { ["refreshToken"] = false }), "account");
             if (!ReadString(account, "type", "").Equals("chatgpt", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Sign in to ChatGPT using the Codex connection in API Settings. API-key authentication is not used by this provider.");
+                throw new InvalidOperationException("Sign in to ChatGPT using the Codex connection in Provider. API-key authentication is not used by this provider.");
             var capability = rpc("modelProvider/capabilities/read", new Dictionary<string, object>());
             if (!ReadBool(capability, "imageGeneration", false))
                 throw new InvalidOperationException("This Codex runtime/account does not expose built-in image generation. Update Codex or check the account's access.");

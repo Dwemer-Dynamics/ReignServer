@@ -48,11 +48,11 @@ namespace ReignServer
 <p class='xpHelp'>Edit prompts, objectives, locations, rewards and lasting facts. Saved revisions apply to future instances. Current stories retain their accepted content.</p>
 <button type='button' onclick='loadNpcStoryEditor()'>Load catalogue</button>
 <label for='npcStoryFilter'>Find a story</label><input id='npcStoryFilter' placeholder='Title or family' oninput='filterNpcStoryEditor()'>
-<select id='npcStorySelect' aria-label='Personal story definition' onchange='selectNpcStoryEditor()'></select>
+<select id='npcStorySelect' style='margin-top:8px' aria-label='Personal story definition' onchange='selectNpcStoryEditor()'></select>
 <label for='npcStoryJson'>Versioned definition</label><textarea id='npcStoryJson' rows='22' style='width:100%;box-sizing:border-box' spellcheck='false'></textarea>
-<button type='button' onclick='previewNpcStoryEditor()'>Preview prompts</button>
+<div class='actions'><button type='button' onclick='previewNpcStoryEditor()'>Preview prompts</button>
 <button type='button' onclick='saveNpcStoryEditor()'>Validate and save next version</button>
-<button type='button' onclick='exportNpcStoryEditor()'>Export definition</button>
+<button type='button' onclick='exportNpcStoryEditor()'>Export definition</button></div>
 <label>Import definition<input type='file' accept='application/json,.json' onchange='importNpcStoryEditor(this.files[0])'></label>
 <pre id='npcStoryPreview' style='white-space:pre-wrap'></pre><p id='npcStoryEditorStatus' role='status' aria-live='polite'></p></details>";
         internal static string NpcStoryEditorScript() => @"

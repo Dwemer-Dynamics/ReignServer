@@ -92,7 +92,7 @@ namespace ReignServer
             Func<string, Dictionary<string, object>, Dictionary<string, object>> rpc, Func<string, string, string> wait)
         {
             var account = ReadDictionary(rpc("account/read", new Dictionary<string, object> { ["refreshToken"] = false }), "account");
-            if (ReadString(account, "type", "") != "chatgpt") throw new InvalidOperationException("Connect Codex to ChatGPT in API Settings before using text-based portraits.");
+            if (ReadString(account, "type", "") != "chatgpt") throw new InvalidOperationException("Connect Codex to ChatGPT in Provider before using text-based portraits.");
             var models = new List<Dictionary<string, object>>();
             string cursor = "";
             var seen = new HashSet<string>();
@@ -109,7 +109,7 @@ namespace ReignServer
             var selected = models.FirstOrDefault(x => requestedModel == "runtime-default" ? ReadBool(x, "isDefault", false)
                 : ReadString(x, "model", ReadString(x, "id", "")) == requestedModel);
             if (selected == null || !PortraitVisionModelSupportsImages(selected))
-                throw new InvalidOperationException("The selected Codex vision model is unavailable or does not accept images. Refresh Codex models in API Settings and choose a vision model.");
+                throw new InvalidOperationException("The selected Codex vision model is unavailable or does not accept images. Refresh Codex models in Provider and choose a vision model.");
             string model = ReadString(selected, "model", ReadString(selected, "id", ""));
             var config = ReadDictionary(rpc("config/read", new Dictionary<string, object> { ["includeLayers"] = false, ["cwd"] = job }), "config");
             var overrides = BuildCodexImageConfig(config, job);

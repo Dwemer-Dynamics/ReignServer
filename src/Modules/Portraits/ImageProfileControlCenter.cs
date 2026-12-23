@@ -39,7 +39,7 @@ namespace ReignServer
           </div>
           <div id='@PROFILE@OpenRouterProfileSettings' style='display:none'>
             <label>OpenRouter image model <select id='@PROFILE@OpenRouterImageModel'>@OPENROUTER@</select></label>
-            <p class='hint'>Uses your saved OpenRouter key from API Settings. Character portraits follow the selected generation method; image edits retain their reference.</p>
+            <p class='hint'>Uses your saved OpenRouter key from Provider. Character portraits follow the selected generation method; image edits retain their reference.</p>
           </div>
           <div id='@PROFILE@NanoGptProfileSettings'>
             <label>NanoGPT image model
@@ -56,7 +56,7 @@ namespace ReignServer
               <summary>WAN Negative Prompt</summary>
               <label>Prompt preset
                 <select id='@PROFILE@AtlasWanNegativePromptPreset' onchange='applyWanNegativePromptPreset(""@PROFILE@"")'>
-                  <option value=''>Current / custom</option><option value='photoreal'>Strong photorealism</option><option value='antiArt'>Anti-art and CGI only</option><option value='minimal'>Minimal safety and text cleanup</option>
+                  <option value=''>Current / Custom</option><option value='photoreal'>Strong Photorealism</option><option value='antiArt'>Anti-Art And CGI Only</option><option value='minimal'>Minimal Safety And Text Cleanup</option>
                 </select>
               </label>
               <label>Negative prompt <textarea id='@PROFILE@AtlasWanNegativePrompt' rows='6' oninput='markWanNegativePromptCustom(""@PROFILE@"")'></textarea></label>
@@ -73,7 +73,7 @@ namespace ReignServer
 "
                 .Replace("@CODEX@", prefix.StartsWith("adult") ? "" : @"<div id='@PROFILE@CodexProfileSettings' style='display:none'>
             <label>Codex image model <select id='@PROFILE@CodexImageModel' disabled><option value='runtime-default'>Runtime default</option></select></label>
-            <p class='hint'>Uses your signed-in Codex subscription. Connect Codex in API Settings. Normal images only; one generation at a time.</p>
+            <p class='hint'>Uses your signed-in Codex subscription. Connect Codex in Provider. Normal images only; one generation at a time.</p>
           </div>")
                 .Replace("@PROFILE@", prefix).Replace("@TITLE@", title).Replace("@HINT@", hint)
                 .Replace("@PROVIDERS@", ImageProfileOptions(new[] { "NanoGPT", "AtlasCloud", "OpenRouter" })
@@ -105,7 +105,7 @@ namespace ReignServer
                   <p id='portraitLocalModelReferenceHint' class='hint' style='display:none'>Local Model uses the native reference directly. Choose at least 768 x 1024 pixels and a portrait aspect ratio from 2:3 to 3:4.</p>
                   <div id='portraitGenerationMethodSettings'>
                     <label>Generation method <select id='portraitGenerationMethod' onchange='updateImageProfileUi();loadPortraitVisionModels()'>
-                      <option value='text'>Text based (recommended)</option><option value='image'>Image based</option><option value='local_text'>Local Text Based</option></select></label>
+                      <option value='text'>Text Based (Recommended)</option><option value='image'>Image Based</option><option value='local_text'>Local Text Based</option></select></label>
                     <p id='portraitLocalTextHint' class='hint' hidden>Uses Qwen Vision and Qwen Image in Local Model Desk. Enable both models in Desk before generating a portrait.</p>
                     <p class='hint'>Text based describes the native face, then creates a photographic portrait from those traits and current age, weight and build. Image based sends the native source to the normal image provider.</p>
                   </div>

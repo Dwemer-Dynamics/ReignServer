@@ -138,7 +138,8 @@ try {
   assert.match(await page.locator('#status').innerText(),/Save failed: Settings write failed/);
   assert.equal(await page.locator('#saveChangesButton').isDisabled(),false);
   mode='';
-  await page.getByRole('button', {name:'Options',exact:true}).click();
+  await page.getByRole('button', {name:'Settings',exact:true}).click();
+  await page.getByRole('button', {name:'Conversations',exact:true}).click();
   const sighting = page.getByRole('slider', {name:'Local sighting distance'});
   assert.equal(await sighting.inputValue(), '15');
   assert.equal(await sighting.getAttribute('aria-valuetext'), '15 map units');
@@ -159,7 +160,8 @@ try {
   await page.waitForFunction(() => document.getElementById('status').textContent === 'Changes saved.');
   assert.equal(sightingDistance, 50);
   await page.reload();
-  await page.getByRole('button', {name:'Options',exact:true}).click();
+  await page.getByRole('button', {name:'Settings',exact:true}).click();
+  await page.getByRole('button', {name:'Conversations',exact:true}).click();
   await page.waitForFunction(() => document.getElementById('localSightingDistance').value === '50');
   assert.equal(await sighting.getAttribute('aria-valuetext'), '50 map units');
   results.push('Local sightings exposes the exact keyboard-adjustable value, preserves a failed draft and reloads the saved integer.');
@@ -167,10 +169,12 @@ try {
   await page.locator('#serverPowerButton').click();
   await page.waitForFunction(() => document.getElementById('serverPowerButton').textContent === 'Stopping Server...');
   assert.equal(await page.locator('#serverPowerButton').isDisabled(),true);
+  await page.waitForFunction(() => !serverPower.busy);
   state='off'; await page.evaluate(() => refreshServerPower());
   await page.locator('#serverPowerButton').click();
   await page.waitForFunction(() => document.getElementById('serverPowerButton').textContent === 'Starting Server...');
   assert.deepEqual(powerCalls,['stop','start']);
+  await page.waitForFunction(() => !serverPower.busy);
   state='on'; await page.evaluate(() => refreshServerPower());
   assert.equal(await page.locator('#serverPowerButton').getAttribute('aria-checked'),'true');
   mode='power-error'; await page.locator('#serverPowerButton').click();

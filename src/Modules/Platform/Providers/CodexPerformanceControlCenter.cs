@@ -8,7 +8,7 @@ namespace ReignServer
         internal static string CodexPerformanceControlCenterHtml() => @"
         <section id='codexPerformanceControls' class='codexPerformanceControls' hidden aria-label='Codex performance controls'>
           <p id='codexReasoningModelHint' class='hint' aria-live='polite'></p>
-          <label>Fast mode
+          <label>Fast Mode
             <select id='codexFastMode' aria-describedby='codexFastModeHint'>
               <option value='off'>Off</option>
               <option value='on'>On</option>
@@ -18,7 +18,7 @@ namespace ReignServer
           <div id='codexFastModeStatus' class='editorStatus' role='status' aria-live='polite'></div>
 
           <details id='codexPerformanceExperiments'>
-            <summary>Codex performance experiments</summary>
+            <summary>Codex Performance Experiments</summary>
             <p class='hint'>These switches are optional, independent experiments. They apply only to Codex text requests and are shipped off until you enable them. An unsupported capability remains visible with its reported status.</p>
             <label><input id='codexStructuredOutputs' type='checkbox' data-codex-option='structuredOutputs'> Structured output schemas</label>
             <p class='hint'>Request a typed response for supported Reign contracts. Ordinary dialogue uses one generation pass, with separate format, action, source, and acceptance checks.</p>

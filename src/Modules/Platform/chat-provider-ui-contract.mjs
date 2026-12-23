@@ -138,7 +138,7 @@ try {
     await page.evaluate(() => { document.querySelectorAll('.page').forEach(x => x.classList.remove('active')); document.getElementById('llm').classList.add('active'); });
   }
   await page.selectOption('#llmProvider','codex_subscription');
-  assert.deepEqual(await page.locator('#codexLookupMode option').evaluateAll(xs => xs.map(x => x.textContent.trim())),['Auto','Direct lookups']);
+  assert.deepEqual(await page.locator('#codexLookupMode option').evaluateAll(xs => xs.map(x => x.textContent.trim())),['Auto','Direct Lookups']);
   assert.equal(await page.inputValue('#codexLookupMode'),'auto');
   assert.ok(await page.evaluate(() => !!(document.getElementById('llmProvider').compareDocumentPosition(document.getElementById('codexLookupMode')) & 4)));
   await page.evaluate(() => renderCodexModels([]));

@@ -82,12 +82,12 @@ async function main() {
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         assert.equal(url.origin, 'http://reign-xp.local', 'No external requests');
-        if (request.method() === 'GET' && url.pathname === '/assets/ReignLogo.png')
-          return route.fulfill({ contentType: 'image/png', body: fs.readFileSync(path.join(root, 'ReignServer/ui/assets/ReignLogo.png')) });
+        if (request.method() === 'GET' && url.pathname === '/assets/reign-icon.webp')
+          return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(path.join(root, 'ReignServer/ui/assets/reign-icon.webp')) });
         if (request.method() === 'GET' && url.pathname === '/') {
           const html = prefix + "<section id='general' class='page active'></section><section id='diagnostics' class='page'></section>" + markup
             + fixture.diagnosticsMarkup + '</main><script>' + fieldsBeforeOptions + '\n' + script + '\n' + fixture.diagnosticsScript + '\n' + fieldsAfterOptions + '\n' + navigation + '\nfunction loadControlCenterPage(){}\n' + settingsStubs + '\n' + globalSave
-            + '\nloadReignXpOptions(' + JSON.stringify(saved) + ');</script></body></html>';
+            + '\nsettingsLoaded=true;loadReignXpOptions(' + JSON.stringify(saved) + ');</script></body></html>';
           return route.fulfill({ contentType: 'text/html', body: html });
         }
         if (request.method() === 'POST' && url.pathname === '/api/settings') {
@@ -115,13 +115,20 @@ async function main() {
         if (request.method() === 'GET' && url.pathname === '/api/gameplay-options') return route.fulfill({ json: saved });
         return route.fulfill({ status: 404, body: '' });
       });
-      const open = async () => { await page.goto('http://reign-xp.local/'); await page.locator("#mainNavigation [data-tab='options']").click(); };
+      const open = async () => { await page.goto('http://reign-xp.local/'); await page.locator(".menuButton[data-menu='settings']").click(); await page.locator("#mainNavigation [data-tab='options']").click(); await page.addStyleTag({ content: '.optionsGroup{display:block!important}' }); };
       const capture = async name => {
         const file = path.join(output, width + '-' + name + '.png');
         await page.screenshot({ path: file, fullPage: true }); screenshots.push(file);
         assert.ok(await page.locator(name.startsWith('npc-lives-diagnostics') || name === 'npc-lives-editor' ? '#npclivesdiagnostics' : '#options').isVisible());
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No horizontal overflow');
       };
+      await page.goto('http://reign-xp.local/');
+      await page.locator(".menuButton[data-menu='settings']").click();
+      for (const group of ['options', 'options-lives', 'options-rulers', 'options-experience']) {
+        await page.locator(`#mainNavigation [data-tab='${group}']`).click();
+        assert.deepEqual(await page.locator('.optionsGroup:visible').evaluateAll(xs => xs.map(x => x.dataset.optionsGroup)), [group], 'One Options page shows at a time');
+      }
+      // The checks below read settings from every Options page, so all four are shown together from here.
       await open();
       assert.equal(await page.locator('#reignXpMultiplierValue').textContent(), '1×');
       for (const id of categoryIds) assert.equal(await page.locator('#' + id).inputValue(), '1', 'Legacy missing category defaults to 1: ' + id);
@@ -386,6 +393,7 @@ async function main() {
       assert.equal(await page.locator('#options #npcLivesResumeHours').count(), 0);
       assert.equal(await page.locator('#options #npcLivesApproachProvider').count(), 0);
       assert.ok(!('npcLivesResumeHours' in posts.at(-1)), 'Simple save excludes advanced fields');
+      await page.locator(".menuButton[data-menu='control']").click();
       await page.locator('#mainNavigation [data-tab=diagnostic-tools]').click();
       await page.locator('#diagnosticNavigation [data-tab=npclivesdiagnostics]').click();
       assert.ok(await page.locator('#npclivesdiagnostics').isVisible());
@@ -407,18 +415,21 @@ async function main() {
       await open();
       assert.equal(await page.locator('#npcLivesResumeHours').inputValue(), '2');
       assert.equal(await page.locator('#npcLivesApproachModel').inputValue(), 'browser-fixture-model');
+      await page.locator(".menuButton[data-menu='control']").click();
       await page.locator('#mainNavigation [data-tab=diagnostic-tools]').click();
       await page.locator('#diagnosticNavigation [data-tab=npclivesdiagnostics]').click();
       await capture('npc-lives-diagnostics-advanced');
       await page.evaluate(() => resetNpcLivesAdvancedOptions());
       assert.equal(await page.locator('#npcLivesResumeHours').inputValue(), '1');
       assert.equal(await page.locator('#npcLivesApproachModel').inputValue(), '');
+      await page.locator(".menuButton[data-menu='settings']").click();
       await page.locator('#mainNavigation [data-tab=options]').click();
       await page.locator('#saveChangesButton').click();
       await page.locator('#status').filter({hasText:'Changes saved'}).waitFor();
       assert.equal(posts.at(-1).npcLivesResumeHours, 1);
       assert.equal(posts.at(-1).npcLivesApproachModel, '');
       assert.equal(posts.at(-1).npcLivesSummonsTravelTimePercent, 65);
+      await page.locator(".menuButton[data-menu='control']").click();
       await page.locator('#mainNavigation [data-tab=diagnostic-tools]').click();
       await page.locator('#diagnosticNavigation [data-tab=npclivesdiagnostics]').click();
       await page.locator('summary').filter({ hasText: 'Personal story editor' }).click();

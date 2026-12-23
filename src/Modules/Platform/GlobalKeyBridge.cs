@@ -23,7 +23,7 @@ namespace ReignServer
         private const string NanoGptOrigin = "https://nano-gpt.com:443";
         private const string AtlasOrigin = "https://api.atlascloud.ai:443";
         private const string OpenRouterOrigin = "https://openrouter.ai:443";
-        internal const string GlobalKeyUnavailableError = "The selected Global API key is unavailable. No provider request was sent; start DwemerDistro or choose another key in API Settings.";
+        internal const string GlobalKeyUnavailableError = "The selected Global API key is unavailable. No provider request was sent; start DwemerDistro or choose another key in Provider.";
         private const int GlobalKeyRequestLimit = 16 * 1024, GlobalKeyReplyLimit = 256 * 1024;
         private static readonly SemaphoreSlim GlobalKeyWriteGate = new SemaphoreSlim(1, 1);
         // Test seams: an in-process fake transport and a per-thread switch that keeps fixture suites from consulting a real
@@ -442,7 +442,7 @@ namespace ReignServer
             };
         }
 
-        // Masked status for API Settings: each slot's current source and the matching global keys it may be bound to.
+        // Masked status for the Provider page: each slot's current source and the matching global keys it may be bound to.
         internal static Dictionary<string, object> GlobalKeysStatus(string onlySlot = null)
         {
             var settings = LoadSettings();

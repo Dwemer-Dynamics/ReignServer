@@ -828,7 +828,7 @@ namespace ReignServer
             {
                 model = CodexImageModel;
                 error = string.IsNullOrWhiteSpace(ReadString(settings, "codexExecutable", "codex"))
-                    ? "Configure the Codex executable and sign in to ChatGPT in API Settings." : "";
+                    ? "Configure the Codex executable and sign in to ChatGPT in Provider." : "";
                 return string.IsNullOrWhiteSpace(error);
             }
             if (provider == "OpenRouter")
@@ -842,7 +842,7 @@ namespace ReignServer
             {
                 model = DefaultLocalModelImageModel;
                 error = TryGetLocalModelImageEndpoint(settings, true, out _)
-                    ? "" : "Save a Local Model Desk loopback image edits URL in AI Image Generation.";
+                    ? "" : "Save a Local Model Desk loopback image edits URL in Images.";
                 return error.Length == 0;
             }
             bool atlas = IsAtlasProvider(provider);

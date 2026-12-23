@@ -193,9 +193,9 @@ try {
     await page.evaluate(() => { void loadConversationDiagnostics(); });
     await traceWait;
     await page.locator('#cdSearch').fill('missing');
-    await page.waitForFunction(() => document.getElementById('cdConversationTitle').textContent === 'Select a conversation');
+    await page.waitForFunction(() => document.getElementById('cdConversationTitle').textContent === 'Select A Conversation');
     releaseTrace();
-    await page.waitForFunction(() => document.getElementById('cdConversations').textContent.includes('No captures yet'));
+    await page.waitForFunction(() => document.getElementById('cdConversations').textContent.includes('No conversations captured yet'));
     assert.equal(await page.locator('.cdExchange').count(), 0);
     assert.equal(await page.locator('#cdExport').isDisabled(), true);
     assert.equal(await page.locator('#cdClear').isDisabled(), true);
@@ -210,7 +210,7 @@ try {
     await page.locator('#cdConversations .cdConversation').first().click();
     await page.locator('#cdClear').waitFor({ state: 'visible' });
     page.once('dialog', dialog => dialog.accept()); await page.locator('#cdClear').click();
-    await page.waitForFunction(() => document.getElementById('cdConversations').textContent.includes('No captures yet'));
+    await page.waitForFunction(() => document.getElementById('cdConversations').textContent.includes('No conversations captured yet'));
     fail = true; await page.evaluate(() => loadConversationDiagnostics());
     assert.ok((await page.locator('#cdStatusText').textContent()).includes('Fixture storage unavailable'));
     await page.locator('#conversationdiagnostics').screenshot({ path: path.join(out, `${width}-error.png`) });
