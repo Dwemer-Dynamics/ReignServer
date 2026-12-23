@@ -86,13 +86,16 @@
     label { display:grid; grid-template-columns:190px 1fr; align-items:center; gap:10px; margin:8px 0; color:var(--textPrimary); }
     input, select, textarea { width:100%; min-width:0; background:var(--inputBlack); color:var(--text); border:1px solid var(--borderBronze); border-radius:4px; padding:9px 10px; font:inherit; outline:none; }
     input:focus, select:focus, textarea:focus { border-color:var(--gold); box-shadow:none; }
-    input[type=checkbox] { appearance:none; flex:none; width:38px; height:22px; padding:0; justify-self:start; display:inline-flex; align-items:center; vertical-align:middle; cursor:pointer; border-radius:11px; background:var(--panelActive); border-color:var(--goldAntique); }
+    input[type=checkbox] { appearance:none; flex:none; width:38px; height:22px; margin:0; padding:0; justify-self:start; display:inline-flex; align-items:center; vertical-align:middle; cursor:pointer; border-radius:11px; background:var(--panelActive); border-color:var(--goldAntique); }
     input[type=checkbox]::before { content:''; width:14px; height:14px; margin-left:3px; border-radius:50%; background:var(--textSecondary); }
     input[type=checkbox]:checked { background:var(--goldAntique); border-color:var(--goldHighlight); }
     input[type=checkbox]:checked::before { margin-left:19px; background:var(--textPrimary); }
     input[type=checkbox]:disabled::before { background:var(--disabledNeutral); }
     input:focus-visible { outline:2px solid var(--goldHighlight); outline-offset:2px; }
     label:has(> input[type=checkbox]) { grid-template-columns:auto 1fr; }
+    label > input[type=number] { max-width:220px; }
+    input[type=radio] { accent-color:var(--goldAntique); }
+    #autoOpenBrowser { display:none; }
     label:has(> input[type=checkbox]:not(:first-child)) { grid-template-columns:1fr auto; }
     textarea { min-height:90px; resize:vertical; }
     textarea.promptEditor { min-height:540px; font-family:Consolas, 'Courier New', monospace; line-height:1.42; }
@@ -112,7 +115,8 @@
     hr { border:0; border-top:1px solid var(--borderBronze); color:var(--borderBronze); margin:16px 0; }
     progress { accent-color:var(--goldAntique); background:var(--panelSmoke); }
     * { scrollbar-color:var(--goldAntique) var(--panelSmoke); }
-    .actions { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 12px; }
+    .actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 12px; }
+    .actions > .hint { margin:0; }
     .cdWorkspace { display:grid; grid-template-columns:minmax(210px,280px) minmax(0,1fr); gap:14px; }
     .cdRail,.cdTranscript,.cdExchange,.cdResponse,.cdStep,.cdEvidence,.cdField { min-width:0; }
     .cdRail { align-self:start; max-height:80vh; overflow:auto; }
@@ -239,6 +243,7 @@
     .knowledgeGroup[open] > summary { border-bottom:1px solid var(--borderBronze); }
     .knowledgeGroupBody { padding:10px; }
     .editorRecord { border:1px solid var(--borderBronze); padding:9px; border-radius:6px; }
+    #characterEditorPanel > .editorRecord + .editorRecord { margin-top:10px; }
     .editorRecord summary { cursor:pointer; color:var(--gold2); font-weight:700; }
     .socialStandingGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
     .socialStandingColumn { border:1px solid var(--borderBronze); border-radius:4px; background:var(--canvasBlack); padding:11px; min-width:0; }
@@ -321,11 +326,16 @@
     #unsavedIndicator { color:var(--goldBright); }
     .saveBar.dirty #saveChangesButton:enabled { background:var(--goldHighlight); border-color:var(--goldHighlight); color:var(--canvasBlack); font-weight:600; }
     .saveBar.dirty #saveChangesButton:enabled:hover { background:var(--goldBright); }
+    /* These pages save with their own buttons. */
+    body:has(:is(#characters,#campaigns,#castlechat).active) .saveBar:not(.dirty) { display:none; }
+    .navGroupLabel.phoneOnly { display:none; }
     .optionsGroup { display:none; }
     .optionsGroup.current { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
-    .optionsGroup > .pageHead, .optionsGroup > #warEconomyOptions, .optionsGroup > #rulerOptions { grid-column:1/-1; margin-bottom:0; }
-    .optionsGroup:is([data-options-group=options],[data-options-group=options-lives]) > .xpOptions:nth-of-type(2) { grid-row:span 2; }
-    #options .optionsGroup > .xpOptions { max-width:none; min-width:0; margin:0 !important; padding:14px 16px; border-radius:8px; }
+    .optionsGroup > .pageHead { grid-column:1/-1; margin-bottom:0; }
+    .optionsColumn { display:grid; gap:12px; min-width:0; }
+    #options .optionsGroup .xpOptions { max-width:none; min-width:0; margin:0 !important; padding:14px 16px; border-color:var(--borderBronze); border-radius:6px; }
+    #options .optionsGroup .xpOptions:not(#warEconomyOptions) > details { margin:12px 0; }
+    #options #speechOptions .speechStream { border-top:0; margin-top:0; padding-top:0; }
     #options .xpOptions h3 { margin:0 0 6px; font-size:17px; text-transform:capitalize; }
     #options .optionsGroup .xpRow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin:0; padding:9px 0; border-top:1px solid var(--borderBronze); }
     #options .optionsGroup .xpRow > input[type=checkbox] { order:2; margin-left:auto; }
@@ -337,7 +347,13 @@
     #options .optionsGroup :is(.xpRow,.xpRow label,legend,summary,button), .imageProfileCard :is(label,summary) { text-transform:capitalize; }
     #options .optionsGroup output { text-transform:none; }
     #options .optionsGroup details[open] > summary { margin-bottom:8px; }
-    #images .imageProfileCard { font-family:inherit; }
+    #images .imageProfileCard { font-family:inherit; border-color:var(--borderBronze); }
+    #images .imageProfileGrid { margin-bottom:12px; }
+    #images .imageProfileGrid > .card { margin:0; }
+    progress { appearance:none; border:1px solid var(--borderBronze); border-radius:4px; background:var(--inputBlack); overflow:hidden; }
+    progress::-webkit-progress-bar { background:var(--inputBlack); }
+    progress::-webkit-progress-value { background:var(--goldAntique); }
+    progress::-moz-progress-bar { background:var(--goldAntique); }
     #imagePromptEditor { min-height:260px; }
     #options .optionsGroup .xpHelp { margin:0 0 9px; font-size:13px; line-height:1.45; }
     #options .optionsGroup button { color:var(--textPrimary); border-color:var(--borderBronze); }
@@ -346,7 +362,12 @@
     .characterRosterTools { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px 12px; align-items:end; }
     .characterRosterItem { display:grid; grid-template-columns:48px minmax(0,1fr); gap:10px; align-items:center; border-color:var(--borderBronze); background:var(--panelSmoke); }
     .characterThumb { width:48px; height:60px; border-radius:6px; overflow:hidden; }
-    .characterThumb img { display:block; width:100%; height:100%; object-fit:cover; }
+    .characterRosterItem .characterThumb, .editorPortrait { position:relative; display:grid; place-items:center; overflow:hidden; color:var(--goldAntique); }
+    .editorPortrait { font-size:36px; }
+    .characterThumb img, .editorPortrait img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    #characterEditorPending { display:inline-block; padding:3px 8px; font-size:12px; }
+    #characterEditorStatus:empty { display:none; }
+    #characterEditorStatus { position:sticky; top:0; z-index:5; padding:8px 10px; border:1px solid var(--borderBronze); border-radius:6px; background:var(--panelSmoke); }
     .characterEditorShell:not(.editing) { grid-template-columns:minmax(0,1fr); min-height:0; }
     .characterEditorShell:not(.editing) .characterRoster { border:0; padding:0; }
     .characterEditorShell:not(.editing) .characterRosterList { grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); max-height:none; }
@@ -362,7 +383,8 @@
       #mainNavigation { display:none; }
       #mainNavigation.open { display:grid; }
       #mainNavigation.open .navGroup { display:flex; }
-      .navGroupLabel { flex-basis:100%; padding:2px; }
+      .navGroupLabel, .navGroupLabel.phoneOnly { display:block; flex-basis:100%; padding:2px; }
+      #status:not(:empty) { flex-basis:100%; }
       #options .optionsGroup .xpRow:has(> input[type=checkbox]) { flex-wrap:nowrap; }
       .cardGrid, .optionsGroup.current { grid-template-columns:minmax(0,1fr); }
       .saveBarInner { flex-wrap:wrap; }
@@ -390,6 +412,7 @@
   <main>
     <nav id='mainNavigation' class='tabs' aria-label='Main pages'>
       <div class='navGroup' data-menu='campaign'>
+        <span class='navGroupLabel phoneOnly'>Campaign</span>
         <button class='tab' data-tab='characters'>Characters</button>
         <button class='tab' data-tab='campaigns'>Backups</button>
       </div>
@@ -426,7 +449,7 @@
       <nav class='tabs' aria-label='Diagnostic pages'>
       <button class='tab' data-tab='diagnostics'>Overview</button>
       <button class='tab' data-tab='conversationdiagnostics'>Conversation Diagnostics</button>
-      <button class='tab' data-tab='npclivesdiagnostics'>NPC Lives and Story Editor</button>
+      <button class='tab' data-tab='npclivesdiagnostics'>NPC Lives And Story Editor</button>
       <button class='tab' data-tab='logging'>Logging</button>
       <button class='tab' data-tab='logs'>Log Viewer</button>
       <button class='tab' data-tab='audit'>Audit Viewer</button>
@@ -450,14 +473,14 @@
     </div>
 
     <section id='quickinstall' class='page'>
-      <div class='pageHead'><h2>Quick Setup</h2><p>Pick a provider, then Save to set every AI model.</p></div>
+      <div class='pageHead'><h2>Quick Setup</h2><p>Pick a provider, then choose Use This Setup to set every AI model.</p></div>
       <div class='card'>
         <p class='hint'>Reign uses your DwemerDistro Global API Keys and never asks for a key here. You can fine-tune everything later in Provider, Models and Images.</p>
         <div id='quickInstallKeys'>Checking your API keys...</div>
         <div class='actions'><button type='button' onclick='loadQuickInstall()'>Check Keys Again</button></div>
       </div>
       <div id='quickInstallPresets' class='quickInstallGrid'></div>
-      <div class='actions' style='margin-top:12px'><button type='button' id='quickInstallSave' onclick='saveQuickInstall()' disabled>Save</button><span id='quickInstallStatus' role='status' aria-live='polite'></span></div>
+      <div class='actions' style='margin-top:12px'><button type='button' id='quickInstallSave' onclick='saveQuickInstall()' disabled>Use This Setup</button><span id='quickInstallStatus' role='status' aria-live='polite'></span></div>
     </section>
 
     <section id='general' class='page active'>
@@ -522,7 +545,7 @@
           </select>
         </label>
         <div id='codexLookupSettings' hidden>
-          <label>Character memory lookups
+          <label>Character Memory Lookups
             <select id='codexLookupMode'>
               <option value='auto'>Auto</option>
               <option value='direct'>Direct lookups</option>
@@ -540,19 +563,19 @@
         <div id='codexSubscriptionSettings'>
           <h3>ChatGPT Codex Subscription</h3>
           <p class='hint'>You sign in through the official Codex app. Reign never receives or stores your ChatGPT token.</p>
-          <label>Codex executable <input id='codexExecutable' placeholder='codex or a full path to the official runtime'></label>
+          <label>Codex Executable <input id='codexExecutable' placeholder='codex or a full path to the official runtime'></label>
           <label>Optional CODEX_HOME <input id='codexHome' placeholder='blank = use the official runtime default'></label>
           <div class='actions'>
-            <button onclick='startCodexAppServer()'>Start / Check account</button>
-            <button onclick='startCodexLogin()'>Sign in with ChatGPT</button>
-            <button id='codexModelsRefreshButton' onclick='refreshCodexModels()'>Refresh all GPT models</button>
-            <button class='danger' onclick='logoutCodex()'>Sign out</button>
+            <button onclick='startCodexAppServer()'>Start / Check Account</button>
+            <button onclick='startCodexLogin()'>Sign In With ChatGPT</button>
+            <button id='codexModelsRefreshButton' onclick='refreshCodexModels()'>Refresh All GPT Models</button>
+            <button class='danger' onclick='logoutCodex()'>Sign Out</button>
           </div>
           @CODEX_MODEL_AVAILABILITY@
-          <label>Available GPT model
+          <label>Available GPT Model
             <select id='codexModelPicker'><option value=''>Refresh models after signing in</option></select>
           </label>
-          <div class='actions'><button onclick='applyCodexModelToAll()'>Use selected model for every request type</button></div>
+          <div class='actions'><button onclick='applyCodexModelToAll()'>Use Selected Model For Every Request Type</button></div>
           <pre id='codexStatus'>Codex app-server has not been started by this page.</pre>
         </div>
         <label>Temperature <input id='temperature' type='number' min='0' max='2' step='0.05'></label>
@@ -633,32 +656,29 @@
     </section>
 
     <section id='router' class='page'>
+      <div class='pageHead'><h2>Action Router</h2><p>Decides when dialogue becomes a game action.</p></div>
       <div class='card'>
-        <h2>Action Router</h2>
         <p class='hint'>Normal dialogue now uses a hidden action gate and planner before resolver, validation, and execution. The older router remains available for diagnostics, @ overrides, and fallback.</p>
-        <label><input id='enableHiddenActionPlanner' type='checkbox'> Enable hidden action planner for normal dialogue/events</label>
+        <label><input id='enableHiddenActionPlanner' type='checkbox'> Enable Hidden Action Planner For Normal Dialogue/Events</label>
         <label>Action Planner Model <input id='actionPlannerModel' list='llmModelOptions' placeholder='blank = Strategy model'></label>
         <label>Planner Max Tokens <input id='actionPlannerMaxTokens' type='number' min='128' max='6000' step='64'></label>
-        <label><input id='showActionGateDebug' type='checkbox'> Show action gate debug in server/test output</label>
+        <label><input id='showActionGateDebug' type='checkbox'> Show Action Gate Debug In Server/Test Output</label>
         <hr>
         <label>Action Router Model <input id='actionRouterModel' list='llmModelOptions' placeholder='blank = Strategy model'></label>
-        <label><input id='enableActionRouterLlm' type='checkbox'> Enable action router LLM fallback</label>
-        <label><input id='enableActionRouterRepair' type='checkbox'> Enable one-pass action JSON repair</label>
-        <label><input id='actionRouterAlwaysRun' type='checkbox'> Always run router LLM after accepted dialogue</label>
+        <label><input id='enableActionRouterLlm' type='checkbox'> Enable Action Router LLM Fallback</label>
+        <label><input id='enableActionRouterRepair' type='checkbox'> Enable One-Pass Action JSON Repair</label>
+        <label><input id='actionRouterAlwaysRun' type='checkbox'> Always Run Router LLM After Accepted Dialogue</label>
         <label>Router Candidate Count <input id='actionRouterCandidateCount' type='number' min='3' max='30' step='1'></label>
         <label>Router Max Tokens <input id='actionRouterMaxTokens' type='number' min='128' max='4000' step='64'></label>
       </div>
-      <div class='card'>
-        <h2>LLM Action Test Mode</h2>
-        <p class='hint'>When enabled, normal individual conversations get a test prompt that makes the NPC agree to player requests and emit suggestedActions. This deliberately does not use @ override, so it tests the normal LLM-to-router path.</p>
-      </div>
+      <p class='hint'>LLM Action Test Mode: when enabled, normal individual conversations get a test prompt that makes the NPC agree to player requests and emit suggestedActions. This deliberately does not use @ override, so it tests the normal LLM-to-router path.</p>
       <div class='card'>
         <h2>Router Preview</h2>
         <p class='hint'>Quickly test action detection without entering the game. This preview uses server-side routing; full game execution still depends on live game resolver data.</p>
-        <label>Player text <textarea id='routerPreviewPlayerText' placeholder='Give me Onira.'></textarea></label>
-        <label>NPC reply <textarea id='routerPreviewNpcReply' placeholder='Onira is yours. I cede the city to your kingdom.'></textarea></label>
-        <label>Action gate intent <textarea id='plannerPreviewIntent' placeholder='The NPC agrees to cede Onira to the player kingdom.'></textarea></label>
-        <label>Action gate commitment
+        <label>Player Text <textarea id='routerPreviewPlayerText' placeholder='Give me Onira.'></textarea></label>
+        <label>NPC Reply <textarea id='routerPreviewNpcReply' placeholder='Onira is yours. I cede the city to your kingdom.'></textarea></label>
+        <label>Action Gate Intent <textarea id='plannerPreviewIntent' placeholder='The NPC agrees to cede Onira to the player kingdom.'></textarea></label>
+        <label>Action Gate Commitment
           <select id='plannerPreviewCommitment'>
             <option value='accepted'>accepted</option>
             <option value='commanded'>commanded</option>
@@ -668,7 +688,7 @@
             <option value='roleplay_only'>roleplay_only</option>
           </select>
         </label>
-        <label><input id='routerPreviewUseLlm' type='checkbox'> Allow router LLM fallback for this preview</label>
+        <label><input id='routerPreviewUseLlm' type='checkbox'> Allow Router LLM Fallback For This Preview</label>
         <div class='actions'>
           <button onclick='testActionRouter()'>Preview Route</button>
           <button onclick='testActionPlanner()'>Preview Hidden Planner</button>
@@ -702,8 +722,8 @@
       <div class='card'>
         <h2>Local Model Connection</h2>
         <p class='hint'>Use addresses on this PC. No API key is needed.</p>
-        <label>Text generation URL <input id='localModelImageGenerationsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/generations'></label>
-        <label>Reference edits URL <input id='localModelImageEditsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/edits'></label>
+        <label>Text Generation URL <input id='localModelImageGenerationsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/generations'></label>
+        <label>Reference Edits URL <input id='localModelImageEditsUrl' type='url' autocomplete='off' spellcheck='false' placeholder='http://127.0.0.1:18500/v1/images/edits'></label>
       </div>
       <div class='card'>
         <h2>Face Source</h2>
@@ -741,7 +761,7 @@
       </details>
       <div class='card'>
         <h2>Portrait Generator</h2>
-        <p class='hint'>Uses the Portrait Images settings above. Generate Selected remakes one portrait and keeps the face and outfit. Scan &amp; Build All Missing makes every portrait you don't have yet.</p>
+        <p class='hint'>Uses the Normal Portraits settings above. Generate Selected remakes one portrait and keeps the face and outfit. Scan &amp; Build All Missing makes every portrait you don't have yet.</p>
         <div class='actions'>
           <button id='sharedPortraitRefreshButton' onclick='loadSharedPortraitCatalog()'>Scan / Refresh</button>
           <button id='sharedPortraitGenerateButton' onclick='generateSelectedSharedPortrait()'>Generate Selected</button>
@@ -751,7 +771,7 @@
           <button id='sharedPortraitOpenFolderButton' onclick='openSharedPortraitCacheFolder()'>Open Cache Folder</button>
         </div>
         <label>Filter Characters <input id='sharedPortraitFilter' oninput='renderSharedPortraitCharacters()' placeholder='Name, ID, culture, or module'></label>
-        <label>Shared-Cache Character
+        <label>Character
           <select id='sharedPortraitCharacterSelect' size='14' onchange='renderSharedPortraitSelection()' style='width:100%;min-height:320px'></select>
         </label>
         <pre id='sharedPortraitSelection'>Select a character to inspect its cache state.</pre>
@@ -765,35 +785,35 @@
       <div class='card'>
         <label><input id='legacyMemoryMode' type='checkbox'> Legacy Memory Mode</label>
         <p class='hint'>Off by default. Turn on to use the previous memory system in every campaign. Your stored conversations are kept either way.</p>
-        <p class='hint'>Characters remember recent conversations word for word and older ones as summaries. They also track beliefs, rumors and promises over time.</p>
+        <p class='hint'>Characters remember recent conversations word for word and older ones as summaries. They also track beliefs, rumors and promises over time. The new system limits each full request to about 120,000 tokens.</p>
         <details class='moreSettings'>
         <summary>Recent Conversations</summary>
         <label>Recent Messages Kept Word For Word <input id='recentRawConversationTurns' type='number' min='2' max='100'></label>
         <label>Recent Messages Size Limit (Characters) <input id='recentRawConversationCharBudget' type='number' min='1200' max='50000'></label>
-        <p class='hint'>The default is 30 messages. Group conversations are kept whole, so the real count can be higher.</p>
+        <p class='hint'>The default is 30 messages. Group conversations are kept whole, so the real count can be higher. The size limit keeps prompts safe; about four characters equal one token.</p>
         <label>Legacy Memories Shown In Diagnostics <input id='maxContextMemories' type='number' min='1' max='100'></label>
         </details>
         <details class='moreSettings'>
         <summary>Search By Meaning</summary>
-        <label><input id='enableSemanticMemory' type='checkbox'> Find memories by meaning, not only by matching words</label>
-        <label>Vector provider <select id='vectorProvider'><option value='local'>Managed local storage</option><option value='qdrant'>External Qdrant</option></select></label>
-        <label>Embedding model <input id='embeddingModel' readonly></label>
+        <label><input id='enableSemanticMemory' type='checkbox'> Find Memories By Meaning, Not Only By Matching Words</label>
+        <label>Vector Provider <select id='vectorProvider'><option value='local'>Managed local storage</option><option value='qdrant'>External Qdrant</option></select></label>
+        <label>Embedding Model <input id='embeddingModel' readonly></label>
         <label>Worker URL <input id='vectorWorkerUrl'></label>
         <div class='grid2'>
-          <label>Search candidates <input id='vectorSearchTopK' type='number' min='8' max='256'></label>
-          <label>Semantic score weight <input id='vectorScoreWeight' type='number' min='0' max='100'></label>
-          <label>Vector query timeout ms <input id='vectorQueryTimeoutMs' type='number' min='8000' max='30000'></label>
-          <label>Index batch size <input id='embeddingBatchSize' type='number' min='1' max='128'></label>
+          <label>Search Candidates <input id='vectorSearchTopK' type='number' min='8' max='256'></label>
+          <label>Semantic Score Weight <input id='vectorScoreWeight' type='number' min='0' max='100'></label>
+          <label>Vector Query Timeout (ms) <input id='vectorQueryTimeoutMs' type='number' min='8000' max='30000'></label>
+          <label>Index Batch Size <input id='embeddingBatchSize' type='number' min='1' max='128'></label>
         </div>
         <label>Qdrant URL <input id='qdrantUrl' placeholder='Optional, for example http://127.0.0.1:6333'></label>
-        <label>Qdrant API key <input id='qdrantApiKey' type='password' autocomplete='off'></label>
+        <label>Qdrant API Key <input id='qdrantApiKey' type='password' autocomplete='off'></label>
         <div class='actions'><button onclick='loadEmbeddingStatus()'>Refresh Status</button><button onclick='reindexSemanticMemory()'>Reindex Campaign</button><button onclick='retryFailedEmbeddings()'>Retry Failed</button><button class='danger' onclick="clearKey('qdrantApiKey')">Clear Qdrant Key</button></div>
         <pre id='embeddingStatusOutput'>Semantic-memory status has not been loaded.</pre>
         </details>
         <details class='moreSettings'>
         <summary>Conversation Summaries</summary>
-        <label><input id='enableMemoryConsolidation' type='checkbox'> Summarize finished conversations</label>
-        <label><input id='useMemoryLlmForConsolidation' type='checkbox'> Use the Memory model to write summaries</label>
+        <label><input id='enableMemoryConsolidation' type='checkbox'> Summarize Finished Conversations</label>
+        <label><input id='useMemoryLlmForConsolidation' type='checkbox'> Use The Memory Model To Write Summaries</label>
         <label>Minimum Memories Per Summary <input id='memoryConsolidationMinItems' type='number' min='2' max='20'></label>
         <label>Group Memories Within (Minutes) <input id='memoryConsolidationWindowMinutes' type='number' min='5' max='240'></label>
         <label>Maximum Summaries At Once <input id='memoryConsolidationMaxGroups' type='number' min='1' max='10'></label>
@@ -805,6 +825,7 @@
 
     <section id='characters' class='page'>
       <div class='pageHead'><h2>Characters</h2><p>Pick a character to read or edit everything Reign knows about them.</p></div>
+      <div id='characterEditorStatus' class='editorStatus' role='status' aria-live='polite'></div>
       <div class='characterEditorShell'>
         <aside class='characterRoster'>
           <button type='button' id='backToCharacters' onclick='showCharacterRoster()'>All Characters</button>
@@ -814,31 +835,31 @@
             <label>Type <select id='characterTypeFilter' onchange='renderCharacterRoster()'><option value=''>All</option><option value='lord'>Lords</option><option value='wanderer'>Companions</option><option value='notable'>Notables</option></select></label>
             <label>Status <select id='characterLifeFilter' onchange='renderCharacterRoster()'><option value=''>All</option><option value='alive'>Alive</option><option value='dead'>Dead</option><option value='pending'>Pending Edits</option></select></label>
           </div>
-          <div class='actions'><button onclick='loadCharacterRoster()'>Refresh</button><button onclick='diagnoseCharacters(false)'>Diagnose</button></div>
+          <div class='actions'><button onclick='loadCharacterRoster()'>Refresh</button></div>
           <div id='characterRosterList' class='characterRosterList'></div>
         </aside>
         <div class='editorMain'>
           <div id='characterEditorEmpty'></div>
           <div id='characterEditorWorkspace' style='display:none'>
             <div class='editorHeader'>
-              <img id='characterEditorPortrait' class='editorPortrait' alt='Character portrait'>
+              <div class='editorPortrait'><span id='characterEditorInitials' aria-hidden='true'></span><img id='characterEditorPortrait' alt='Character portrait' onload="this.style.visibility=''" onerror="this.style.visibility='hidden'"></div>
               <div>
                 <h2 id='characterEditorName'>Character</h2>
                 <div id='characterEditorMeta' class='hint'></div>
-                <div id='characterEditorPending' class='pill'>No pending native changes</div>
+                <div id='characterEditorPending' class='pill'>No changes waiting for the game</div>
                 <div class='actions'><button id='characterEditorSaveSection' onclick='saveCharacterSection()'>Save Section</button><button onclick='saveAllCharacterSections()'>Save All</button><button onclick='revertCharacterDraft()'>Revert Draft</button></div>
-                <div id='characterEditorStatus' class='editorStatus'></div>
               </div>
             </div>
             <nav id='characterEditorTabs' class='editorSectionTabs'></nav>
             <div id='characterEditorPanel' class='editorPanel'></div>
           </div>
-          <details class='card' style='margin-top:12px'><summary>Diagnostics And Repair Tools</summary><div class='actions'><button onclick='loadCharacterSchema()'>Load Schema</button><button onclick='diagnoseCharacters(true)'>Diagnose Selected Character</button></div><pre id='characterOutput'>Diagnostics have not been run.</pre></details>
+          <details class='card' style='margin-top:12px'><summary>Diagnostics And Repair Tools</summary><div class='actions'><button onclick='loadCharacterSchema()'>Load Schema</button><button onclick='diagnoseCharacters(false)'>Diagnose All Characters</button><button onclick='diagnoseCharacters(true)'>Diagnose Selected Character</button></div><pre id='characterOutput'>Diagnostics have not been run.</pre></details>
         </div>
       </div>
     </section>
 
     <section id='prompting' class='page'>
+      <div class='pageHead'><h2>Prompts</h2><p>Edit the instructions Reign sends to the AI.</p></div>
       <div class='card'>
         <h2>Prompt Library</h2>
         <p class='hint'>Editable prompts live under server/app/data/prompts. Hidden schemas are kept out of this editor to avoid accidental contract breakage.</p>
@@ -856,7 +877,7 @@
       <div class='card'>
         <h2>Context Pull Prompts</h2>
         <p class='hint'>These selector-readable headers tell the context selector when to pull specific game facts before an LLM response.</p>
-        <label>Context pull <select id='contextPromptSelect' onchange='selectPrompt("context")'></select></label>
+        <label>Context Pull <select id='contextPromptSelect' onchange='selectPrompt("context")'></select></label>
         <div id='contextPromptDescription' class='promptDescription'>Context pull prompts not loaded yet.</div>
         <textarea id='contextPromptEditor' class='promptEditor'></textarea>
         <div class='actions'>
@@ -870,7 +891,7 @@
       <div class='card'>
         <h2>Action Prompts</h2>
         <p class='hint'>These action-specific headers tell the LLM when an executable world command is appropriate and which IDs must already be known.</p>
-        <label>Action prompt <select id='actionPromptSelect' onchange='selectPrompt("action")'></select></label>
+        <label>Action Prompt <select id='actionPromptSelect' onchange='selectPrompt("action")'></select></label>
         <div id='actionPromptDescription' class='promptDescription'>Action prompts not loaded yet.</div>
         <textarea id='actionPromptEditor' class='promptEditor'></textarea>
         <div class='actions'>
@@ -884,7 +905,7 @@
       <div class='card'>
         <h2>Relationship Prompts</h2>
         <p class='hint'>Directional NPC-to-NPC behavior used in party chat and multi-character events. Player relationships are not injected here.</p>
-        <label>Relationship prompt <select id='relationshipPromptSelect' onchange='selectPrompt("relationship")'></select></label>
+        <label>Relationship Prompt <select id='relationshipPromptSelect' onchange='selectPrompt("relationship")'></select></label>
         <div id='relationshipPromptDescription' class='promptDescription'>Relationship prompts not loaded yet.</div>
         <textarea id='relationshipPromptEditor' class='promptEditor'></textarea>
         <div class='actions'>
@@ -917,18 +938,18 @@
       <div class='card'>
         <h2>Logging</h2>
         <p class='hint'>Structured logs are written under server/app/data. Keep these enabled while testing.</p>
-        <label>Live log viewer <input id='enableLiveLog' type='checkbox'></label>
-        <label>Request logging <input id='enableRequestLogging' type='checkbox'></label>
-        <label>LLM logging <input id='enableLlmLogging' type='checkbox'></label>
-        <label>Pretty JSON logs <input id='prettyJsonLogs' type='checkbox'></label>
-        <label>OpenTelemetry OTLP endpoint <input id='openTelemetryOtlpEndpoint' placeholder='blank = local trace file only'></label>
-        <label>Provider maximum concurrency <input id='providerMaxConcurrency' type='number' min='1' max='16'></label>
-        <label>Provider queue timeout ms <input id='providerQueueTimeoutMs' type='number' min='1000' max='120000'></label>
-        <label>Provider response timeout ms <input id='providerRequestTimeoutMs' type='number' min='15000' max='600000'></label>
-        <label>Circuit-breaker failure threshold <input id='providerCircuitFailureThreshold' type='number' min='2' max='20'></label>
-        <label>Circuit open seconds <input id='providerCircuitBreakSeconds' type='number' min='5' max='600'></label>
-        <label>Automatically capture production turns into replay corpus <input id='autoCaptureReplayCorpus' type='checkbox'></label>
-        <label>Campaign data folder <select id='logCampaignId'></select></label>
+        <label><input id='enableLiveLog' type='checkbox'> Live Log Viewer</label>
+        <label><input id='enableRequestLogging' type='checkbox'> Request Logging</label>
+        <label><input id='enableLlmLogging' type='checkbox'> LLM Logging</label>
+        <label><input id='prettyJsonLogs' type='checkbox'> Pretty JSON Logs</label>
+        <label>OpenTelemetry OTLP Endpoint <input id='openTelemetryOtlpEndpoint' placeholder='blank = local trace file only'></label>
+        <label>Provider Maximum Concurrency <input id='providerMaxConcurrency' type='number' min='1' max='16'></label>
+        <label>Provider Queue Timeout (ms) <input id='providerQueueTimeoutMs' type='number' min='1000' max='120000'></label>
+        <label>Provider Response Timeout (ms) <input id='providerRequestTimeoutMs' type='number' min='15000' max='600000'></label>
+        <label>Circuit-Breaker Failure Threshold <input id='providerCircuitFailureThreshold' type='number' min='2' max='20'></label>
+        <label>Circuit Open Seconds <input id='providerCircuitBreakSeconds' type='number' min='5' max='600'></label>
+        <label><input id='autoCaptureReplayCorpus' type='checkbox'> Automatically Capture Production Turns Into Replay Corpus</label>
+        <label>Campaign Data Folder <select id='logCampaignId'></select></label>
       </div>
     </section>
 
@@ -1408,7 +1429,7 @@
 
   <dialog id='supportBundleDialog' class='supportDialog' aria-labelledby='supportBundleTitle'>
     <form id='supportBundleForm'>
-      <h2 id='supportBundleTitle'>Download diagnostic logs</h2>
+      <h2 id='supportBundleTitle'>Download Diagnostic Logs</h2>
       <p class='hint'>Describe what went wrong. The ZIP includes the selected campaign's retained logs, server and web-proxy logs, client logs, available Bannerlord native logs, and an inventory of anything missing or shortened. It stays on your computer until you choose to share it. Review gameplay text before sharing.</p>
       <label>Issue description <textarea name='description' required minlength='10' maxlength='4000' placeholder='What happened, and what were you doing?'></textarea></label>
       <label>Campaign ID <input name='campaignId' maxlength='120' placeholder='Latest campaign if blank'></label>
@@ -1544,7 +1565,9 @@
       const prefix = imageProfiles.includes(profile) ? profile : 'portrait';
       const preset = document.getElementById(prefix + 'AtlasWanNegativePromptPreset')?.value || '';
       const editor = document.getElementById(prefix + 'AtlasWanNegativePrompt');
-      if (editor && wanNegativePromptPresets[preset]) editor.value = wanNegativePromptPresets[preset];
+      if (!editor || !wanNegativePromptPresets[preset]) return;
+      editor.value = wanNegativePromptPresets[preset];
+      markUnsaved([editor.id]);
     }
 
     function markWanNegativePromptCustom(profile) {
@@ -1592,7 +1615,7 @@
         button.setAttribute('aria-pressed', String(selected));
       });
       if (diagnostic) lastDiagnosticTab = target;
-      setPagesMenuOpen(false);
+      if (pagesMenuButton.getAttribute('aria-expanded') === 'true') { setPagesMenuOpen(false); pagesMenuButton.focus(); }
       loadControlCenterPage(target);
     }
     [...mainTabs, ...diagnosticTabs].forEach(button => {
@@ -1610,8 +1633,11 @@
     // Tracks edits that Save Changes would write, so the Save bar can say when something is unsaved.
     const unsavedFields = new Set();
     function showUnsavedState() {
-      document.getElementById('unsavedIndicator').hidden = !unsavedFields.size;
-      document.querySelector('.saveBar').classList.toggle('dirty', unsavedFields.size > 0);
+      const prompts = typeof promptState !== 'undefined' && Object.keys(promptState.drafts).length > 0;
+      const dirty = unsavedFields.size > 0 || prompts, status = document.getElementById('status');
+      document.getElementById('unsavedIndicator').hidden = !dirty;
+      document.querySelector('.saveBar').classList.toggle('dirty', dirty);
+      if (dirty && status?.textContent === 'Changes saved.') status.textContent = '';
     }
     function markUnsaved(fieldIds) { fieldIds.forEach(id => unsavedFields.add(id)); showUnsavedState(); }
     function clearUnsaved(fieldIds = [...unsavedFields]) {
@@ -1621,15 +1647,15 @@
     ['input','change'].forEach(type => document.addEventListener(type, event => {
       const id = event.target.id;
       if (!id || id === 'saveSyncEnabled') return;
-      if (ids.includes(id) || event.target.closest('#options, #codexPerformanceExperiments')) markUnsaved([id]);
+      if (ids.includes(id) || event.target.closest('#options, #npclivesdiagnostics div.xpOptions, #codexPerformanceControls, #codexLookupSettings')) markUnsaved([id]);
     }));
     // Reset buttons change fields without input events.
-    document.getElementById('options')?.addEventListener('click', event => {
+    ['options','npclivesdiagnostics'].forEach(page => document.getElementById(page)?.addEventListener('click', event => {
       const button = event.target.closest('button[onclick^="reset"]');
       if (!button) return;
       const fields = (button.closest('.xpRow') || button.closest('.xpOptions')).querySelectorAll('input[id], select[id], textarea[id]');
       markUnsaved([...fields].map(field => field.id));
-    });
+    }));
     // Section buttons save only part of a page, so clear just the fields the server accepted.
     const controlCenterFetch = window.fetch;
     window.fetch = async (url, options) => {
@@ -1668,7 +1694,7 @@
       try {
         const r = await fetch('/health');
         const j = await r.json();
-        document.getElementById('status').textContent = j.ok ? 'Running' : 'Problem';
+        document.getElementById('status').textContent = j.ok ? '' : 'Problem';
         document.getElementById('healthText').textContent = j.ok
           ? 'Reign ' + (j.serverVersion || '') + ' is running.' + (j.databaseSchemaUpToDate === false ? ' The database needs an update.' : '')
           : 'Reign reported a problem. See Technical Details.';
@@ -1676,6 +1702,7 @@
       } catch (e) {
         document.getElementById('status').textContent = 'Offline';
         document.getElementById('healthText').textContent = e.message;
+        document.getElementById('healthDetails').textContent = e.message;
       }
     }
 
@@ -2028,7 +2055,7 @@
       if (!row.dataset.rendered) {
         row.dataset.rendered = 'true';
         row.className = 'actions';
-        row.innerHTML = `<strong></strong><span class='hint' data-key-source></span><select aria-label='Global key'></select><button type='button' data-use>Use key</button><button type='button' class='danger' data-unbind>Use automatic</button><a target='_blank' rel='noopener noreferrer'>Manage keys in DwemerDistro</a><span role='status' aria-live='polite' class='hint'></span>`;
+        row.innerHTML = `<strong></strong><span class='hint' data-key-source></span><select aria-label='Global key'></select><button type='button' data-use>Use Key</button><button type='button' class='danger' data-unbind>Use Automatic</button><a target='_blank' rel='noopener noreferrer'>Manage keys in DwemerDistro</a><span role='status' aria-live='polite' class='hint'></span>`;
         row.querySelector('strong').textContent = row.dataset.keySlot || slot.name || slot.slot;
         row.querySelector('a').href = globalKeysSettingsUrl;
         row.querySelector('[data-use]').addEventListener('click', () => useGlobalKey(slot.slot));
@@ -2207,26 +2234,34 @@
     function editorClone(value) { return value == null ? value : JSON.parse(JSON.stringify(value)); }
     function editorEscape(value) { const d=document.createElement('div'); d.textContent=value == null ? '' : String(value); return d.innerHTML; }
     function editorLabel(key) { return String(key||'').replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,x=>x.toUpperCase()); }
-    function editorCampaign() { return document.getElementById('charCampaignId')?.value || characterEditorState.data?.campaignId || ''; }
+    // An open character keeps the campaign it was loaded from, whatever the picker shows.
+    function editorCampaign() { return characterEditorState.data?.campaignId || document.getElementById('charCampaignId')?.value || ''; }
     function editorStatus(text, kind='') { const el=document.getElementById('characterEditorStatus'); if(el){el.textContent=text||'';el.className='editorStatus '+kind;} }
 
+    // Only the newest roster or character request may change the page.
+    let characterRosterRequest=0, characterLoadRequest=0;
+    // Returns false when a newer request replaced this one.
     async function loadCharacterRoster() {
-      const campaignId=document.getElementById('charCampaignId')?.value || '';
+      const campaignId=document.getElementById('charCampaignId')?.value || '', request=++characterRosterRequest;
       editorStatus('Loading characters...');
       if(!characterEditorState.roster.length)document.getElementById('characterRosterList').textContent='Loading characters...';
       const j=await (await fetch('/character-editor/list',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId})})).json();
+      if(request!==characterRosterRequest)return false;
       characterEditorState.roster=j.characters||[]; renderCharacterRoster(); editorStatus('');
+      return true;
     }
 
 	async function onCharacterCampaignChanged() {
-	  if(characterEditorState.dirty.size&&!confirm('Discard unsaved character changes?'))return;
+	  if(characterEditorState.dirty.size&&!confirm('Discard unsaved character changes?')){
+		document.getElementById('charCampaignId').value=characterEditorState.data?.campaignId||'';return;
+	  }
+	  ++characterLoadRequest;
 	  const selectedHero=characterEditorState.heroId;
 	  characterEditorState.heroId='';characterEditorState.data=null;characterEditorState.original=null;characterEditorState.dirty.clear();
 	  document.getElementById('characterEditorEmpty').style.display='block';
 	  document.getElementById('characterEditorWorkspace').style.display='none';
 	  document.querySelector('.characterEditorShell').classList.remove('editing');
-	  await loadCharacterRoster();
-	  if(selectedHero&&characterEditorState.roster.some(x=>x.heroStringId===selectedHero))
+	  if(await loadCharacterRoster()&&selectedHero&&characterEditorState.roster.some(x=>x.heroStringId===selectedHero))
 		await loadCharacterEditor(selectedHero,true);
 	}
 
@@ -2235,16 +2270,21 @@
     // Closes the open character and returns to the full roster.
     function showCharacterRoster() {
       if(characterEditorState.dirty.size&&!confirm('Discard unsaved character changes?'))return;
+      ++characterLoadRequest;
       characterEditorState.heroId='';characterEditorState.data=null;characterEditorState.original=null;characterEditorState.dirty.clear();
       document.getElementById('characterEditorWorkspace').style.display='none';
       document.querySelector('.characterEditorShell').classList.remove('editing');
       renderCharacterRoster(characterRosterShown);editorStatus('');
+      document.getElementById('characterSearch').focus();
     }
     // Turns ids such as clan_empire_north_1 into readable text; the roster has no clan or kingdom names.
     function characterGroupName(id, prefix) { return String(id||'').replace(prefix,'').replace(/_/g,' ').replace(/\b[a-z]/g,x=>x.toUpperCase()); }
 
-    // Draws the first page of matches; Show More passes a larger count.
-    function renderCharacterRoster(shown=characterRosterPage) {
+    // Shown behind a portrait, so a missing one still identifies the character.
+    function characterInitials(name) { const words=String(name||'').match(/\p{L}+/gu)||['?'];return (words[0][0]+(words.length>1?words[words.length-1][0]:'')).toUpperCase(); }
+
+    // Draws the first page of matches; Show More passes a larger count and the first new row to focus.
+    function renderCharacterRoster(shown=characterRosterPage,focusRow=-1) {
       characterRosterShown=shown;
       const search=(document.getElementById('characterSearch')?.value||'').toLowerCase(); const type=document.getElementById('characterTypeFilter')?.value||''; const life=document.getElementById('characterLifeFilter')?.value||'';
       const rows=characterEditorState.roster.filter(x=>{
@@ -2253,32 +2293,34 @@
         if(life==='alive'&&!x.isAlive)return false;if(life==='dead'&&x.isAlive)return false;if(life==='pending'&&!(x.pendingNativeChanges>0))return false;return true;
       });
       const portrait=x=>`/character-editor/portrait?campaignId=${encodeURIComponent(editorCampaign())}&heroStringId=${encodeURIComponent(x.heroStringId)}&variant=active`;
-      document.getElementById('characterRosterList').innerHTML=(rows.slice(0,shown).map(x=>`<button class='characterRosterItem ${x.heroStringId===characterEditorState.heroId?'active':''}' onclick='loadCharacterEditor("${editorEscape(x.heroStringId)}")'><span class='characterThumb'><img loading='lazy' alt='' src="${editorEscape(portrait(x))}" onerror='this.remove()'></span><span><span class='characterRosterName'>${editorEscape(x.name)}</span><span class='characterRosterMeta'>${editorEscape(x.title||x.occupation||'')}</span><span class='characterRosterMeta'>${editorEscape([characterGroupName(x.clanId,/^clan_/),characterGroupName(x.kingdomId,/^kingdom_/)].filter(Boolean).join(' · ')||'No clan')}</span>${x.pendingNativeChanges?`<span class='characterRosterMeta'>${x.pendingNativeChanges} pending change(s)</span>`:''}</span></button>`).join('')||'<div class="hint">No matching characters.</div>')
-        +(rows.length>shown?`<button type='button' onclick='renderCharacterRoster(${shown+characterRosterPage})'>Show More (${(rows.length-shown).toLocaleString()} left)</button>`:'');
+      document.getElementById('characterRosterList').innerHTML=(rows.slice(0,shown).map(x=>`<button class='characterRosterItem ${x.heroStringId===characterEditorState.heroId?'active':''}' onclick='loadCharacterEditor("${editorEscape(x.heroStringId)}")'><span class='characterThumb'><span aria-hidden='true'>${editorEscape(characterInitials(x.name))}</span><img loading='lazy' alt='' src="${editorEscape(portrait(x))}" onerror='this.remove()'></span><span><span class='characterRosterName'>${editorEscape(x.name)}</span><span class='characterRosterMeta'>${editorEscape(editorLabel(x.title||x.occupation))}</span><span class='characterRosterMeta'>${editorEscape([characterGroupName(x.clanId,/^clan_/),characterGroupName(x.kingdomId,/^kingdom_/)].filter(Boolean).join(' · ')||'No clan')}</span>${x.pendingNativeChanges?`<span class='characterRosterMeta'>${x.pendingNativeChanges} pending change(s)</span>`:''}</span></button>`).join('')||'<div class="hint">No matching characters.</div>')
+        +(rows.length>shown?`<button type='button' onclick='renderCharacterRoster(${shown+characterRosterPage},${shown})'>Show More (${(rows.length-shown).toLocaleString()} left)</button>`:'');
+      document.querySelectorAll('.characterRosterItem')[focusRow]?.focus();
     }
 
     function characterEditorResultKind(result){return !result.ok||result.reconciliationStatus==='failed'||result.historyProjectionIssues?.length||result.recordEditIssues?.length?'error':'good';}
     async function loadCharacterEditor(heroId, force=false, saveResult=null) {
       if(characterEditorState.dirty.size&&!force&&!confirm('Discard unsaved character changes?'))return;
-      editorStatus('Loading complete character record...'); const campaignId=editorCampaign();
+      editorStatus('Loading complete character record...'); const campaignId=editorCampaign(), request=++characterLoadRequest;
       const j=await (await fetch('/character-editor/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId,heroStringId:heroId})})).json();
+      if(request!==characterLoadRequest)return;
       if(!j.ok){editorStatus(j.error||'Character load failed.','error');return;}characterEditorState.heroId=heroId;characterEditorState.data=j;characterEditorState.original=editorClone(j);characterEditorState.dirty.clear();
       document.getElementById('characterEditorEmpty').style.display='none';document.getElementById('characterEditorWorkspace').style.display='block';const shell=document.querySelector('.characterEditorShell');if(!shell.classList.contains('editing')){shell.classList.add('editing');scrollTo(0,0);}renderCharacterRoster(characterRosterShown);renderCharacterEditor();
       if(saveResult)editorStatus(saveResult.message,characterEditorResultKind(saveResult));
-      else editorStatus('Character loaded.');
+      else editorStatus('');
     }
 
     function renderCharacterEditor() {
-      const d=characterEditorState.data,p=d?.documents?.profile||{};document.getElementById('characterEditorName').textContent=p.name||characterEditorState.heroId;document.getElementById('characterEditorMeta').textContent=[p.title,p.occupation,p.clanId,p.kingdomId].filter(Boolean).join(' | ');
+      const d=characterEditorState.data,p=d?.documents?.profile||{};document.getElementById('characterEditorName').textContent=p.name||characterEditorState.heroId;document.getElementById('characterEditorMeta').textContent=[...new Set([editorLabel(p.title),editorLabel(p.occupation),characterGroupName(p.clanId,/^clan_/),characterGroupName(p.kingdomId,/^kingdom_/)])].filter(Boolean).join(' · ');document.getElementById('characterEditorInitials').textContent=characterInitials(p.name);
       document.getElementById('characterEditorPortrait').src=`/character-editor/portrait?campaignId=${encodeURIComponent(editorCampaign())}&heroStringId=${encodeURIComponent(characterEditorState.heroId)}&variant=active&v=${Date.now()}`;
       const commands=d.nativeCommands||[];
       const pending=commands.filter(x=>['pending','claimed','reconciling'].includes(x.status)).length;
       const review=commands.filter(x=>['failed','projection_conflict'].includes(x.status)).length;
       const queueStatus=[];
-      if(pending)queueStatus.push(`${pending} native change(s) pending`);
-      if(review)queueStatus.push(`${review} native change(s) need review`);
+      if(pending)queueStatus.push(`${pending} change(s) waiting for the game`);
+      if(review)queueStatus.push(`${review} change(s) need review`);
       if(d.nativeEditAdmission==='registered_load_required')queueStatus.push('Load a registered Save Sync save to edit native fields. Server-only edits are available.');
-      document.getElementById('characterEditorPending').textContent=queueStatus.join(' · ')||'No pending native changes';
+      document.getElementById('characterEditorPending').textContent=queueStatus.join(' · ')||'No changes waiting for the game';
       const sectionSave=document.getElementById('characterEditorSaveSection');if(sectionSave)sectionSave.disabled=['traits','relationships','dynamic'].includes(characterEditorState.section);
       document.getElementById('characterEditorTabs').innerHTML=characterEditorSections.map(([id,label])=>`<button class='${id===characterEditorState.section?'active':''}' onclick='selectCharacterEditorSection("${id}")'>${label}${characterEditorState.dirty.has(id)?' *':''}</button>`).join('');renderCharacterEditorPanel();
     }
@@ -2308,7 +2350,7 @@
         <div class='editorField wide'><label for='interestMeaning${i}'>Why it matters</label><textarea id='interestMeaning${i}' data-doc='narrative' data-path='items~${i}~personalMeaning' data-kind='text' onchange='editorInputChanged(this)'>${editorEscape(item.personalMeaning)}</textarea><small>${['fear','wound','jealousy','temptation','secret'].includes(item.category)?'Private: may affect behavior without being disclosed.':'Personal: other characters do not automatically know this.'}</small></div>
         <div class='editorField wide'><button type='button' onclick='removeNarrativeInterest(${i})'>Remove this interest</button></div></div></details>`).join('');
       const development=history.map(x=>{let e={};try{e=JSON.parse(x.payload_json||'{}').narrativeDevelopment||{};}catch{}const state=x.status==='superseded'?'Earlier version':e.decision==='pending'?'Awaiting more evidence':e.decision==='accepted'?'Accepted development':'Not accepted';return `<article class='editorRecord'><strong>${editorEscape(state)}</strong><p>${editorEscape(x.text)}</p><p>${editorEscape(e.personalMeaning||'')}</p><small>${editorEscape(editorLabel(e.reason||x.rejection_reason||''))} · day ${Number(e.worldDay||0)} · ${Number(e.influence||0)}/10</small></article>`;}).join('');
-      return `<section class='narrativeEditor'><h3>Hobbies & Interests</h3><p>Three strongest distinct concerns help define this person. Importance shapes choices when relevant; it does not override responsibilities or judgment.</p><p class='hint'>${dirty?'Unsaved changes: the defining selection updates when you save.':'The marked interests are the current defining three. Equal strengths retain a stable selection.'}</p><details class='editorRecord'><summary>Understanding personal importance</summary><ol>${levels.map(x=>`<li>${editorEscape(x)}</li>`).join('')}</ol></details><div class='narrativeList'>${cards}</div><div class='actions'><button type='button' onclick='addNarrativeInterest()'>Add an interest</button></div><h3>Personal development</h3>${development||'<p class="hint">No personal development has been recorded yet.</p>'}</section>`;
+      return `<section class='narrativeEditor'><h3>Hobbies & Interests</h3><p>Three strongest distinct concerns help define this person. Importance shapes choices when relevant; it does not override responsibilities or judgment.</p><p class='hint'>${dirty?'Unsaved changes: the defining selection updates when you save.':'The marked interests are the current defining three. Equal strengths retain a stable selection.'}</p><details class='editorRecord'><summary>Understanding personal importance</summary><ol>${levels.map(x=>`<li>${editorEscape(x)}</li>`).join('')}</ol></details><div class='narrativeList'>${cards}</div><div class='actions'><button type='button' onclick='addNarrativeInterest()'>Add an interest</button></div><h3>Personal Development</h3>${development||'<p class="hint">No personal development has been recorded yet.</p>'}</section>`;
     }
     function addNarrativeInterest(){const n=characterEditorState.data.documents.narrative;if(!n?.items)return;n.items.push({id:'editor_'+characterSocialIdempotency(),category:'hobby',family:'personal',title:'New interest',description:'',personalMeaning:'',meaningKey:'editor_'+characterSocialIdempotency(),influence:5,visibility:'personal',source:'character_editor'});markCharacterDirty('interests');}
     function removeNarrativeInterest(index){const n=characterEditorState.data.documents.narrative;if(!n?.items)return;n.items.splice(index,1);markCharacterDirty('interests');}
@@ -2316,7 +2358,7 @@
     function renderDocumentGroup(names){const docs=characterEditorState.data.documents||{};return names.map(name=>`<details class='editorRecord' open><summary>${editorLabel(name)}</summary><div class='editorFields'>${renderFriendlyObject(name,docs[name]||{})}</div></details>`).join('');}
 
     function characterProfileUsable(status){return ['canonical_ready','baseline_ready','enriched','ready','fallback_ready'].includes(String(status||'').toLowerCase());}
-    function renderProfileLibraryCard(){const d=characterEditorState.data||{},p=d.profileLibrary||{},e=d.enrichment||{},source=p.profileSource||'unassigned',pack=p.packVersion||'none';return `<div class='editorRecord'><strong>Profile Foundation</strong><div class='editorFields'><div class='editorField'><label>Source</label><div>${editorEscape(source)}</div></div><div class='editorField'><label>Pack Version</label><div>${editorEscape(pack)}</div></div><div class='editorField'><label>Construction</label><div>${editorEscape(d.documents?.constructed?.status||'not constructed')}</div></div><div class='editorField'><label>First-contact construction</label><div>${editorEscape(e.status||'not required')}</div></div></div><div class='actions'><button onclick='characterProfileAction("reapply_canonical")' ${pack==='none'?'disabled':''}>Reapply Canonical</button><button onclick='characterProfileAction("reroll_hooks")' ${pack==='none'?'disabled':''}>Reroll Campaign Hooks</button><button onclick='characterProfileAction("request_enrichment")' ${pack!=='none'?'disabled':''}>Generate Full Profile Now</button></div></div>`;}
+    function renderProfileLibraryCard(){const d=characterEditorState.data||{},p=d.profileLibrary||{},e=d.enrichment||{},source=p.profileSource||'unassigned',pack=p.packVersion||'none';return `<div class='editorRecord'><strong>Profile Foundation</strong><div class='editorFields'><div class='editorField'><label>Source</label><div>${editorEscape(source)}</div></div><div class='editorField'><label>Pack Version</label><div>${editorEscape(pack)}</div></div><div class='editorField'><label>Construction</label><div>${editorEscape(d.documents?.constructed?.status||'not constructed')}</div></div><div class='editorField'><label>First-Contact Construction</label><div>${editorEscape(e.status||'not required')}</div></div></div><div class='actions'><button onclick='characterProfileAction("reapply_canonical")' ${pack==='none'?'disabled':''}>Reapply Canonical</button><button onclick='characterProfileAction("reroll_hooks")' ${pack==='none'?'disabled':''}>Reroll Campaign Hooks</button><button onclick='characterProfileAction("request_enrichment")' ${pack!=='none'?'disabled':''}>Generate Full Profile Now</button></div></div>`;}
     function traitPercentageBand(value){value=Number(value);if(value<=-2)return [0,20];if(value===-1)return [21,40];if(value===0)return [41,60];if(value===1)return [61,80];return [81,100];}
     function remapTraitPercentage(percentage,oldValue,newValue){const oldBand=traitPercentageBand(oldValue),nextBand=traitPercentageBand(newValue),clamped=Math.max(oldBand[0],Math.min(oldBand[1],Number(percentage))),position=(clamped-oldBand[0])/(oldBand[1]-oldBand[0]);return Math.max(nextBand[0],Math.min(nextBand[1],Math.round(nextBand[0]+position*(nextBand[1]-nextBand[0]))));}
     function renderTraits(){
@@ -2382,12 +2424,12 @@
       const standing = characterEditorState.data?.socialStanding || {};
       if (standing.policy === 'witnessed') return renderWitnessCharacterProfile(standing);
       const rumors = standing.activeRumors || [], reputations = standing.activeReputations || [];
-      return `${renderPublicStandingTrait(standing.publicStanding)}<div class='card'><h2>Rumors &amp; Reputations</h2><p class='hint'>These are this character's current social marks. Rumors are temporary; Reputations are established and retain the event that made them known.</p><div class='socialStandingGrid'><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Active Rumors (${rumors.length})</h3><button class='socialAddButton' title='Add Rumor' onclick='openCharacterSocialDialog("rumor")'>+</button></div>${rumors.map(renderSocialRumorCard).join('')||'<div class="hint">No active Rumors.</div>'}</section><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Reputations (${reputations.length})</h3><button class='socialAddButton' title='Add Reputation' onclick='openCharacterSocialDialog("reputation")'>+</button></div>${reputations.map(renderSocialReputationCard).join('')||'<div class="hint">No active Reputations.</div>'}</section></div></div><dialog id='characterSocialDialog' class='socialDialog'><form onsubmit='submitCharacterSocialAddition(event)'><h3 id='characterSocialDialogTitle'>Add social standing</h3><p id='characterSocialDialogHint' class='hint'></p><label>Rumor or Reputation<select id='characterSocialChoice' required></select></label><label>Incident description<textarea id='characterSocialIncident' minlength='10' maxlength='500' required placeholder='Describe the specific event that caused this social standing.'></textarea></label><div class='actions'><button type='submit'>Add</button><button type='button' onclick='document.getElementById("characterSocialDialog").close()'>Cancel</button></div></form></dialog>`;}
+      return `${renderPublicStandingTrait(standing.publicStanding)}<div class='card'><h2>Rumors &amp; Reputations</h2><p class='hint'>These are this character's current social marks. Rumors are temporary; Reputations are established and retain the event that made them known.</p><div class='socialStandingGrid'><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Active Rumors (${rumors.length})</h3><button class='socialAddButton' title='Add Rumor' onclick='openCharacterSocialDialog("rumor")'>+</button></div>${rumors.map(renderSocialRumorCard).join('')||'<div class="hint">No active Rumors.</div>'}</section><section class='socialStandingColumn'><div class='socialStandingHeader'><h3>Reputations (${reputations.length})</h3><button class='socialAddButton' title='Add Reputation' onclick='openCharacterSocialDialog("reputation")'>+</button></div>${reputations.map(renderSocialReputationCard).join('')||'<div class="hint">No active Reputations.</div>'}</section></div></div><dialog id='characterSocialDialog' class='socialDialog'><form onsubmit='submitCharacterSocialAddition(event)'><h3 id='characterSocialDialogTitle'>Add Social Standing</h3><p id='characterSocialDialogHint' class='hint'></p><label>Rumor or Reputation<select id='characterSocialChoice' required></select></label><label>Incident description<textarea id='characterSocialIncident' minlength='10' maxlength='500' required placeholder='Describe the specific event that caused this social standing.'></textarea></label><div class='actions'><button type='submit'>Add</button><button type='button' onclick='document.getElementById("characterSocialDialog").close()'>Cancel</button></div></form></dialog>`;}
     function openCharacterSocialDialog(kind){const dialog=document.getElementById('characterSocialDialog'),standing=characterEditorState.data?.socialStanding||{},choices=standing.catalogChoices?.[kind==='rumor'?'rumors':'reputations']||[];dialog.dataset.kind=kind;document.getElementById('characterSocialDialogTitle').textContent=kind==='rumor'?'Add Rumor':'Add Reputation';document.getElementById('characterSocialDialogHint').textContent=kind==='rumor'?'This bypasses exposure, lasts normally, and counts toward promotion.':'This establishes the Reputation immediately and queues its reason story.';document.getElementById('characterSocialChoice').innerHTML=choices.map((item,index)=>`<option value='${index}'>${editorEscape(item.label||'Unnamed')} — ${editorEscape(item.description||'')}</option>`).join('');document.getElementById('characterSocialIncident').value='';if(!choices.length){editorStatus('No eligible catalog entries are available.','error');return;}dialog.showModal();}
     function characterSocialIdempotency(){return globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(16).slice(2)}`;}
     async function submitCharacterSocialAddition(event){event.preventDefault();const dialog=document.getElementById('characterSocialDialog'),kind=dialog.dataset.kind||'rumor',standing=characterEditorState.data?.socialStanding||{},choices=standing.catalogChoices?.[kind==='rumor'?'rumors':'reputations']||[],choice=choices[Number(document.getElementById('characterSocialChoice').value)],incident=document.getElementById('characterSocialIncident').value.trim();if(!choice)return;editorStatus(`Adding ${kind}...`);const payload={campaignId:editorCampaign(),timelineId:standing.timelineId||'main',heroStringId:characterEditorState.heroId,incidentDescription:incident,idempotencyKey:characterSocialIdempotency()};if(kind==='rumor'){payload.archetypeId=choice.archetypeId;payload.role=choice.role;}else payload.tagId=choice.tagId;const response=await fetch(kind==='rumor'?'/character-editor/social/rumor/add':'/character-editor/social/reputation/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!data.ok){editorStatus(data.error||`Could not add ${kind}.`,'error');return;}characterEditorState.data.socialStanding=data.socialStanding||characterEditorState.data.socialStanding;dialog.close();renderCharacterEditorPanel();editorStatus(`${editorLabel(kind)} added.`,'good');}
     function renderSharedRelationshipHistoryRow(row){return `<details class='editorRecord' open><summary>${editorEscape(row.otherHeroName||row.otherHeroId||'Shared relationship')} <span class='pill'>Chapter ${editorEscape(row.chapter_ordinal??'')}</span></summary><div class='editorFields'><div class='editorField wide'><label>Objective shared history</label><span>${editorEscape(row.objective_summary||'')}</span></div><div class='editorField wide'><label>This character's private interpretation</label><span>${editorEscape(row.thisCharacterInterpretation||'')}</span></div><div class='editorField wide'><label>The other character's private interpretation</label><span>${editorEscape(row.otherPrivateInterpretation||'')}</span></div><div class='editorField'><label>Canon</label><span>${editorEscape(editorLabel(row.canon_status||'soft_relational_canon'))}</span></div><div class='editorField'><label>Generation</label><span>${editorEscape(editorLabel(row.generation_status||'generated'))}</span></div><div class='editorField'><label>World day</label><span>${editorEscape(row.created_world_day??'')}</span></div><div class='editorField'><label>Pair</label><span>${editorEscape(row.pair_key||'')}</span></div></div></details>`;}
-    function renderRelationshipNetwork(){const d=characterEditorState.data||{},rows=d.records?.relationshipNetwork||[],sharedHistory=d.records?.sharedRelationshipHistory||[],incidents=d.records?.relationshipIncidents||[],receipts=d.records?.conversationRelationshipReceipts||[],benefits=d.records?.conversationBenefits||[];return `<div class='card'><h3>Relationship Profile</h3><div class='editorFields'><div class='editorField'><label>MBTI</label><strong>${editorEscape(d.mbtiType||'XXXX')}</strong></div><div class='editorField'><label>Model</label><span>Directional MBTI affinity + averaged native personal relation</span></div></div><p class='hint'>Daily compatibility rolls retain only the current two directional affinities and tags. Shared Relationship History is created lazily when a pair becomes relevant to conversation; one objective soft-canon chapter is linked to both characters, while each character keeps a private interpretation.</p></div><div class='editorRecordList'>${rows.map(row=>`<article class='editorRecord'><div class='editorFields'><div class='editorField wide'><label>Character</label><strong>${editorEscape(row.otherHeroName||row.otherHeroId||'Unknown')}</strong><small>${editorEscape(row.otherHeroId||'')}</small></div><div class='editorField'><label>This character's view</label><strong>${editorEscape(row.directionalAffinity??0)}</strong></div><div class='editorField'><label>Their view back</label><strong>${editorEscape(row.reverseAffinity===''?'Player governed':row.reverseAffinity??0)}</strong></div><div class='editorField'><label>Native relation</label><strong>${editorEscape(row.nativeRelation??0)}</strong></div><div class='editorField'><label>Types</label><span>${editorEscape(row.observerMbti||d.mbtiType||'XXXX')} / ${editorEscape(row.otherMbti||'Player')}</span></div><div class='editorField'><label>Compatibility</label><span>${editorEscape(row.compatibilityChance===''?'Player governed':(row.compatibilityChance??0)+'%')}</span></div><div class='editorField wide'><label>Tags</label><span>${editorEscape((row.tags||[]).join(', ')||row.perceptionTag||'none')}</span></div></div></article>`).join('')||'<div class="hint">This character has not formed any tracked relationships yet.</div>'}</div><h3>Shared Relationship History</h3><p class='hint'>The objective account is visible from both profiles. The two private interpretations may disagree and only the current speaker's interpretation enters that speaker's prompt.</p><div class='editorRecordList'>${sharedHistory.map(renderSharedRelationshipHistoryRow).join('')||'<div class="hint">No relationship history has been needed by a conversation yet.</div>'}</div><h3>Conversation consequences</h3>${renderRecordCollection('conversationRelationshipReceipts',receipts)}<h3>Gift, rescue, and benefit lineage</h3>${renderRecordCollection('conversationBenefits',benefits)}<h3>Relationship incidents</h3>${renderRecordCollection('relationshipIncidents',incidents)}`;}
+    function renderRelationshipNetwork(){const d=characterEditorState.data||{},rows=d.records?.relationshipNetwork||[],sharedHistory=d.records?.sharedRelationshipHistory||[],incidents=d.records?.relationshipIncidents||[],receipts=d.records?.conversationRelationshipReceipts||[],benefits=d.records?.conversationBenefits||[];return `<div class='card'><h3>Relationship Profile</h3><div class='editorFields'><div class='editorField'><label>MBTI</label><strong>${editorEscape(d.mbtiType||'XXXX')}</strong></div><div class='editorField'><label>Model</label><span>Directional MBTI affinity + averaged native personal relation</span></div></div><p class='hint'>Daily compatibility rolls retain only the current two directional affinities and tags. Shared Relationship History is created lazily when a pair becomes relevant to conversation; one objective soft-canon chapter is linked to both characters, while each character keeps a private interpretation.</p></div><div class='editorRecordList'>${rows.map(row=>`<article class='editorRecord'><div class='editorFields'><div class='editorField wide'><label>Character</label><strong>${editorEscape(row.otherHeroName||row.otherHeroId||'Unknown')}</strong><small>${editorEscape(row.otherHeroId||'')}</small></div><div class='editorField'><label>This character's view</label><strong>${editorEscape(row.directionalAffinity??0)}</strong></div><div class='editorField'><label>Their view back</label><strong>${editorEscape(row.reverseAffinity===''?'Player governed':row.reverseAffinity??0)}</strong></div><div class='editorField'><label>Native relation</label><strong>${editorEscape(row.nativeRelation??0)}</strong></div><div class='editorField'><label>Types</label><span>${editorEscape(row.observerMbti||d.mbtiType||'XXXX')} / ${editorEscape(row.otherMbti||'Player')}</span></div><div class='editorField'><label>Compatibility</label><span>${editorEscape(row.compatibilityChance===''?'Player governed':(row.compatibilityChance??0)+'%')}</span></div><div class='editorField wide'><label>Tags</label><span>${editorEscape((row.tags||[]).join(', ')||row.perceptionTag||'none')}</span></div></div></article>`).join('')||'<div class="hint">This character has not formed any tracked relationships yet.</div>'}</div><h3>Shared Relationship History</h3><p class='hint'>The objective account is visible from both profiles. The two private interpretations may disagree and only the current speaker's interpretation enters that speaker's prompt.</p><div class='editorRecordList'>${sharedHistory.map(renderSharedRelationshipHistoryRow).join('')||'<div class="hint">No relationship history has been needed by a conversation yet.</div>'}</div><h3>Conversation Consequences</h3>${renderRecordCollection('conversationRelationshipReceipts',receipts)}<h3>Gift, Rescue, And Benefit Lineage</h3>${renderRecordCollection('conversationBenefits',benefits)}<h3>Relationship Incidents</h3>${renderRecordCollection('relationshipIncidents',incidents)}`;}
     function renderCharacterEditorPanel(){const section=characterEditorState.section,d=characterEditorState.data;if(!d)return;let html='';if(section==='overview')html=renderOverview();else if(section==='personality')html=renderTraits();else if(section==='traits')html=renderCourtVirtues();else if(section==='story')html=d.documents.narrative?.status==='ready'?renderNarrativeStory():renderDocumentGroup(['background','voice','motivations','template']);else if(section==='interests')html=renderNarrativeInterests();else if(section==='dynamic')html=renderDynamicCharacteristics();else if(section==='hidden')html=renderDocumentGroup(['save_quirks','hidden_history','secrets','pressure','state']);else if(section==='family')html=renderRecordCollection('conceptions',d.records.conceptions||[])+renderRecordCollection('parentage',d.records.parentage||[])+`<div class='dangerZone'><strong>Dangerous native family changes</strong><p>Spouse, parents, children, pregnancy, legitimacy, and life state changes are validated and queued for the next savegame load.</p></div>`;else if(section==='relationships')html=renderRelationshipNetwork();else if(section==='social')html=renderCharacterSocialStanding();else if(section==='known')html=renderKnownPeople();else if(section==='knowledge'){const groups=['memories','summaries','beliefs','comprehension','obligations','letters'];html=`<div class='actions'><button onclick='setKnowledgeGroups(true)'>Expand All</button><button onclick='setKnowledgeGroups(false)'>Collapse All</button></div><div class='knowledgeScroll'>${groups.map((k,i)=>renderKnowledgeCollection(k,d.records[k]||[],i===0)).join('')}</div>`;}else if(section==='history')html=renderHistory();else if(section==='portraits')html=renderPortraits();else if(section==='revisions')html=renderRevisions();document.getElementById('characterEditorPanel').innerHTML=html;}
     async function constructCharacterPersonality(){if(!characterEditorState.data)return;editorStatus('Generating the complete character personality...');const j=await (await fetch('/character-editor/construct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,useLlm:true})})).json();if(!j.ok){editorStatus(j.diagnostic||j.error||'Character construction failed.','error');await loadCharacterEditor(characterEditorState.heroId,true);return;}editorStatus('Character personality generated.','good');await loadCharacterEditor(characterEditorState.heroId,true);}
     async function characterProfileAction(action){if(!characterEditorState.data)return;if(action==='reapply_canonical'&&!confirm('Replace automatic personality files with the shipped canonical profile? Character Editor revisions remain available for rollback.'))return;if(action==='reroll_hooks'&&!confirm('Select a new campaign-stable set of private hooks for this character?'))return;editorStatus('Updating the character foundation...');const j=await (await fetch('/characters/profile-library/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:editorCampaign(),heroStringId:characterEditorState.heroId,action})})).json();editorStatus(j.ok?'Character foundation updated.':(j.error||'Profile update failed.'),j.ok?'good':'error');if(j.ok)await loadCharacterEditor(characterEditorState.heroId,true);}
@@ -2608,7 +2650,7 @@
           select.add(new Option(model.displayName || model.id, model.id));
         if (![...select.options].some(x => x.value === saved)) select.add(new Option(saved + ' (saved; refresh catalog)', saved));
         select.value = saved;
-        if (status) status.textContent = provider === 'NanoGPT' ? catalog.models.length + ' subscription vision models available. Requests use the subscription endpoint.' : 'Image-capable Codex models; refresh in API Settings.';
+        if (status) status.textContent = provider === 'NanoGPT' ? catalog.models.length + ' subscription vision models available. Requests use the subscription endpoint.' : 'Image-capable Codex models; refresh in Provider.';
       } catch (e) {
         if (document.getElementById('portraitVisionProvider').value === provider && status) status.textContent = 'Catalog unavailable; saved model retained. ' + e.message;
       }
@@ -2712,6 +2754,7 @@
           .some(value => String(value || '').toLowerCase().includes(query));
       });
       select.innerHTML = '';
+      select.closest('label').style.display = filtered.length ? '' : 'none';
       filtered.forEach(character => {
         const option = document.createElement('option');
         option.value = character.cacheKey || '';
@@ -2734,7 +2777,7 @@
       const output = document.getElementById('sharedPortraitSelection');
       if (!output) return;
       if (!character) {
-        output.textContent = 'No character matches the current filter.';
+        output.textContent = sharedPortraitCharacters.length ? 'No character matches the current filter.' : 'No characters loaded. Choose Scan / Refresh.';
         return;
       }
       output.textContent = [
@@ -2998,8 +3041,10 @@
       if (!name || !editor) return;
       const draft = promptState.drafts[name];
       const original = draft ? draft.original : (promptState.files[name] || '');
-      if (editor.value === original) delete promptState.drafts[name];
+      // Text boxes always use LF, so a CRLF prompt file must not count as edited.
+      if (editor.value === original.replace(/\r\n?/g, '\n')) delete promptState.drafts[name];
       else promptState.drafts[name] = {text:editor.value, original};
+      showUnsavedState();
     }
 
     function capturePromptDrafts() { promptCategories.forEach(capturePromptDraft); }
@@ -3090,6 +3135,7 @@
       const meta = promptState.catalog.find(x => x.name === name) || {};
       editor.value = name ? (promptState.drafts[name]?.text ?? promptState.files[name] ?? '') : '';
       if (description) description.textContent = name ? `${name} - ${meta.description || 'No description.'}` : 'No prompt available in this category.';
+      showUnsavedState();
     }
 
     async function saveSelectedPrompt(category) {
@@ -3147,6 +3193,7 @@
         delete promptState.drafts[name];
         promptState.files[name] = j.files[name];
         if (document.getElementById(ids.select).value === name) selectPrompt(category, false);
+        showUnsavedState();
         document.getElementById(ids.status).textContent = `Reloaded saved ${name}.`;
       } catch (e) { document.getElementById(ids.status).textContent = 'Reload failed: ' + e.message; }
     }

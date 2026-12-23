@@ -39,7 +39,7 @@ namespace ReignServer
           </div>
           <div id='@PROFILE@OpenRouterProfileSettings' style='display:none'>
             <label>OpenRouter image model <select id='@PROFILE@OpenRouterImageModel'>@OPENROUTER@</select></label>
-            <p class='hint'>Uses your saved OpenRouter key from API Settings. Character portraits follow the selected generation method; image edits retain their reference.</p>
+            <p class='hint'>Uses your saved OpenRouter key from Provider. Character portraits follow the selected generation method; image edits retain their reference.</p>
           </div>
           <div id='@PROFILE@NanoGptProfileSettings'>
             <label>NanoGPT image model
@@ -73,7 +73,7 @@ namespace ReignServer
 "
                 .Replace("@CODEX@", prefix.StartsWith("adult") ? "" : @"<div id='@PROFILE@CodexProfileSettings' style='display:none'>
             <label>Codex image model <select id='@PROFILE@CodexImageModel' disabled><option value='runtime-default'>Runtime default</option></select></label>
-            <p class='hint'>Uses your signed-in Codex subscription. Connect Codex in API Settings. Normal images only; one generation at a time.</p>
+            <p class='hint'>Uses your signed-in Codex subscription. Connect Codex in Provider. Normal images only; one generation at a time.</p>
           </div>")
                 .Replace("@PROFILE@", prefix).Replace("@TITLE@", title).Replace("@HINT@", hint)
                 .Replace("@PROVIDERS@", ImageProfileOptions(new[] { "NanoGPT", "AtlasCloud", "OpenRouter" })

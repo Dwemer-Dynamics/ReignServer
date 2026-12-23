@@ -4,7 +4,7 @@ namespace ReignServer
     {
         internal static string ChatProviderKeysHtml() => @"
         <p id='chatProviderHint' class='hint'></p>
-        <h3>Provider keys</h3>
+        <h3>Provider Keys</h3>
         <p class='hint'>Reign uses the provider keys saved in DwemerDistro Global API Keys. OpenRouter chat and image profiles share one key.</p>
         <div id='nanoGptApiKey' data-key-slot='NanoGPT chat key'></div>
         <div id='openRouterApiKey' data-key-slot='OpenRouter key'></div>

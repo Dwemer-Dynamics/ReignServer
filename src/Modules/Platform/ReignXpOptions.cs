@@ -88,11 +88,13 @@ namespace ReignServer
       </style>
       <div class='optionsGroup current' data-options-group='options'>
         <div class='pageHead'><h2>Conversations</h2><p>How characters talk to you and to each other.</p></div>
-" + SpeechOptionsHtml() + PlayerApproachOptionsHtml() + BanterOptionsHtml() + CorrespondenceOptionsHtml() + LocalSightingOptionsHtml() + @"
+<div class='optionsColumn'>" + SpeechOptionsHtml() + CorrespondenceOptionsHtml() + @"</div>
+<div class='optionsColumn'>" + PlayerApproachOptionsHtml() + BanterOptionsHtml() + LocalSightingOptionsHtml() + @"</div>
       </div>
       <div class='optionsGroup' data-options-group='options-lives'>
         <div class='pageHead'><h2>NPC Lives</h2><p>What characters do and share on their own.</p></div>
-" + NpcLivesOptionsHtml() + PersonalGossipOptionsHtml() + AnnouncementOptionsHtml() + @"
+<div class='optionsColumn'>" + NpcLivesOptionsHtml() + @"</div>
+<div class='optionsColumn'>" + PersonalGossipOptionsHtml() + AnnouncementOptionsHtml() + @"</div>
       </div>
       <div class='optionsGroup' data-options-group='options-rulers'>
         <div class='pageHead'><h2>Rulers &amp; War</h2><p>Rulers, captives and the cost of war.</p></div>

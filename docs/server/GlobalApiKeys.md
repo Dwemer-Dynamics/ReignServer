@@ -1,7 +1,7 @@
 # Global API Keys
 
 Reign takes every provider key from DwemerDistro's Global API Keys store. It has no keys of its own: settings,
-the installed vault, the settings save and the API Settings page never hold a key value. Add and edit keys in
+the installed vault, the settings save and the Provider page never hold a key value. Add and edit keys in
 DwemerDistro (Dashboard **Global API Keys**, http://localhost:8081/Dwemer-Dashboard/#home-api-keys, or the
 Launcher **API Keys** tab). For each slot Reign stores at most a reference (`globalKeyBindings: {slot: {keyId,
 provider, origin}}`) and reads the key's current value at each outbound request. It never caches, logs or returns
@@ -89,12 +89,12 @@ listening peer is root. Writes and replies are bounded.
 
 ## UI and routes
 
-Each provider key row in API Settings shows the key in use (`Using global key <label>`, `Using global key <label>
+Each provider key row in Provider shows the key in use (`Using global key <label>`, `Using global key <label>
 automatically`, `<n> matching global keys: choose one`, `No key: add one for <provider> in DwemerDistro Global API
 Keys`, or why Global API Keys is unavailable) and a **Manage keys in DwemerDistro** link. When several keys match, or
-a key is already chosen, the row shows the matching keys, **Use key** and, for a chosen key, **Use automatic**. A
+a key is already chosen, the row shows the matching keys, **Use Key** and, for a chosen key, **Use Automatic**. A
 choice refreshes only its own row, so other unsaved settings stay. For the custom endpoint a key is chosen only for the
-saved API URL shown: with an unsaved URL, **Use key** sends nothing and asks for **Save Changes** first.
+saved API URL shown: with an unsaved URL, **Use Key** sends nothing and asks for **Save Changes** first.
 
 `GET /api/global-keys` returns masked rows (optionally `?slot=`). Each row carries `source` (`global_bound`,
 `global_auto` or `none`), `autoCandidates` (matching configured global keys) and, for `global_auto`, `autoKey` with
@@ -116,4 +116,4 @@ custom endpoint, the URL shown (`expectedApiUrl`, refused with `endpoint_changed
 
 The dedicated ReignServer launcher and tester shortcut check the key database only for an installation already connected to DwemerAI4Skyrim3. If the registered PostgreSQL 17 dwemer cluster is down, configured for automatic startup and its socket is free, the launcher starts that cluster and checks readiness. Manual and disabled clusters stay untouched.
 
-After Reign becomes healthy the launcher checks the existing enrollment and verifies the saved key selection using local metadata. A warning leaves Reign running. Check DwemerDistro and API Settings before sending dialogue. This check does not send a provider request or choose a replacement key.
+After Reign becomes healthy the launcher checks the existing enrollment and verifies the saved key selection using local metadata. A warning leaves Reign running. Check DwemerDistro and the Provider page before sending dialogue. This check does not send a provider request or choose a replacement key.

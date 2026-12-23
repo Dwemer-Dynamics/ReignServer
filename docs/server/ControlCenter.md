@@ -12,7 +12,8 @@ The header has three menus. Each one opens on the page last used in it.
 
 - Below 800 pixels, one **Pages** button lists every page.
 - The four Gameplay pages share the `options` section. Each `.optionsGroup` holds one page's cards.
-- The Save bar stays at the bottom of every page. It says when a setting has changed but has not been saved, and Save Changes turns gold.
+- The Save bar stays at the bottom of the page. It says when a setting or prompt has changed but has not been saved, and Save Changes turns gold.
+- Characters, Backups and Castle Chat save with their own buttons. The Save bar appears there only when a change on another page is unsaved.
 - Rarely changed fields sit under **More Settings** or a similarly named disclosure. Closed fields are still saved.
 - Characters lists 48 people at a time. **Show More** adds the next 48, and search covers everyone.
 
@@ -20,7 +21,7 @@ The header has three menus. Each one opens on the page last used in it.
 
 **Quick Setup** is under **Settings → AI**. On a fresh install it opens automatically: `quickInstallCompleted` is not set and the selected chat provider (NanoGPT, OpenRouter, Ollama Cloud or Ploofy) has no usable key. A custom endpoint or Codex never triggers it. `DefaultSettings()` is unchanged.
 
-The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Save**. Save sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to Server. After that the Control Center opens on Server. **Test Connection** on Server sends one 24-token request through `/api/diagnostics/test-llm`.
+The page reads `/api/global-keys` (masked metadata only) and shows which DwemerDistro Global API Keys exist. With none, it links to the launcher **API Keys** tab and the Dwemer Dashboard. The player selects a preset (and a key when several match), then presses **Use This Setup**. It sets the chat provider, every chat model slot, the image settings and `quickInstallCompleted: true` in one `/api/settings` save, using the same validation as Save Changes. It binds the chosen key through `/api/global-keys/save` (`mode: bind`) for each slot the preset uses, then returns to Server. After that the Control Center opens on Server. **Test Connection** on Server sends one 24-token request through `/api/diagnostics/test-llm`.
 
 | Preset | Main models | Fast, planner, router | Images |
 |---|---|---|---|

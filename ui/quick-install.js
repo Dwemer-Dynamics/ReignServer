@@ -40,7 +40,7 @@
     }
 
     // True when the selected chat provider can send requests without further setup. A custom endpoint or Codex is the
-    // player's explicit choice and never reopens Quick Install.
+    // player's explicit choice and never reopens Quick Setup.
     function quickInstallProviderUsable(settings, keys) {
       const provider = settings?.llmProvider || '';
       const preset = quickInstallPresets.find(p => p.provider === provider);
@@ -90,7 +90,7 @@
         const picker = choice.choose && choice.keys.length > 1
           ? `<label>Key <select id='quickInstallKey_${preset.id}'>${choice.keys.map(k => `<option value='${quickInstallEscape(k.keyId)}'>${quickInstallEscape((k.label + ' ' + (k.preview || '')).trim())}</option>`).join('')}</select></label>` : '';
         return `<article class='card quickInstallPreset${preset.recommended ? ' recommended' : ''}'>
-          <div class='quickInstallPresetHead'><h3>${quickInstallEscape(preset.name)}</h3>${preset.recommended ? `<span class='pill'>Recommended</span>` : ''}${current === preset.provider ? `<span class='pill'>Current provider</span>` : ''}</div>
+          <div class='quickInstallPresetHead'><h3>${quickInstallEscape(preset.name)}</h3>${preset.recommended ? `<span class='pill'>Recommended</span>` : ''}${current === preset.provider ? `<span class='pill'>Current Provider</span>` : ''}</div>
           <dl>
             <dt>Conversations, diplomacy, events, memory, characters, letters</dt><dd>${quickInstallEscape(preset.mainName)} <code>${quickInstallEscape(preset.main)}</code></dd>
             <dt>Fast tasks, action planner and router</dt><dd>${quickInstallEscape(preset.fastName)} <code>${quickInstallEscape(preset.fast)}</code></dd>

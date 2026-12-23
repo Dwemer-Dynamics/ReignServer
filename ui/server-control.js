@@ -9,7 +9,7 @@ function renderServerPower(state, message = '') {
   button.setAttribute('aria-checked', String(on));
   button.textContent = ({on:'Turn Server Off', off:'Turn Server On', starting:'Starting Server...', stopping:'Stopping Server...', unknown:'Server Unavailable'})[state];
   button.disabled = serverPower.busy || !['on','off'].includes(state);
-  document.getElementById('serverPowerStatus').textContent = message || ({on:'Server on',off:'Server off',starting:'Starting...',stopping:'Stopping...',unknown:'Cannot determine server state.'})[state];
+  document.getElementById('serverPowerStatus').textContent = message || ({on:'',off:'Server off',starting:'Starting...',stopping:'Stopping...',unknown:'Cannot determine server state.'})[state];
 }
 
 async function serverControlRequest(path, options = {}) {

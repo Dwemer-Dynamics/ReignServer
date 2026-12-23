@@ -57,7 +57,7 @@ namespace ReignServer
         {
             var html = new StringBuilder(@"<div class='xpOptions' id='warEconomyOptions'><h3>War economy</h3>
 <p class='xpHelp'>Tune future costs and output across campaigns. Saved values are retained when a section is switched off. Changes refresh in the game within five seconds; the last valid settings remain available offline. Existing soldiers, damage, payments and agreements are not reset.</p>
-<style>#warEconomyOptions{box-sizing:border-box;width:100%}#warEconomyOptions details{border-top:1px solid #352C20;padding:14px 0}#warEconomyOptions summary{color:#A88A54;cursor:pointer;padding:6px 0}#warEconomyOptions .economyFields{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}#warEconomyOptions .economyNumber{display:flex;flex-direction:column;gap:6px}#warEconomyOptions input[type=number]{box-sizing:border-box;width:100%;background:#0B0B0B;color:#C5BDAF;border:1px solid #7E6A4D;padding:8px}#warEconomyOptions fieldset:disabled{color:#4A4945}#warEconomyOptions .economyPreview{white-space:normal;line-height:1.6}#warEconomyOptionsStatus{min-height:1.5em;margin-top:12px}@media(max-width:600px){#warEconomyOptions .economyFields{grid-template-columns:1fr}}</style>");
+<style>#warEconomyOptions{box-sizing:border-box;width:100%}#warEconomyOptions details{border-top:1px solid #352C20;padding:14px 0}#warEconomyOptions summary{color:#A88A54;cursor:pointer;padding:6px 0}#warEconomyOptions .economyFields{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}#warEconomyOptions .economyNumber{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:6px;text-transform:capitalize}#warEconomyOptions input[type=number]{box-sizing:border-box;width:100%;background:#0B0B0B;color:#C5BDAF;border:1px solid #7E6A4D;padding:8px}#warEconomyOptions fieldset:disabled{color:#4A4945}#warEconomyOptions .economyPreview{white-space:normal;line-height:1.6}#warEconomyOptionsStatus{min-height:1.5em;margin-top:12px}@media(max-width:600px){#warEconomyOptions .economyFields{grid-template-columns:1fr}}</style>");
             void Toggle(string key)
             {
                 html.Append("<label class='xpRow'><input type='checkbox' id='").Append(key).Append("'");
@@ -177,10 +177,12 @@ function warEconomySettingsForSave(){
   return patch;
 }
 function warEconomyPatchForSave(){const all=warEconomySettingsForSave(),patch={expectedSettingsRevision:warEconomyRevision};Object.keys(all).forEach(k=>{if(all[k]!==warEconomyBaseline[k])patch[k]=all[k];});return patch;}
+// Only changed fields are sent, so the page's unsaved marker is cleared here for the rest.
+function clearWarEconomyUnsaved(){if(typeof clearUnsaved==='function')clearUnsaved(Object.keys(economyDefaults));}
 async function saveWarEconomyOptions(){
   if(!beginWarEconomySave())return;
   const status=document.getElementById('warEconomyOptionsStatus');status.className='';status.textContent='Saving…';
-  try{const patch=warEconomyPatchForSave();if(Object.keys(patch).length===1){status.textContent='No changes to save.';return;}const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}),result=await response.json();if(!response.ok||result.ok===false)throw Error(result.error||'Could not save economy options.');loadWarEconomyOptions(result);status.textContent='Saved. The game refreshes within five seconds. Existing commitments retain their terms.';}
+  try{const patch=warEconomyPatchForSave();if(Object.keys(patch).length===1){clearWarEconomyUnsaved();status.textContent='No changes to save.';return;}const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}),result=await response.json();if(!response.ok||result.ok===false)throw Error(result.error||'Could not save economy options.');loadWarEconomyOptions(result);clearWarEconomyUnsaved();status.textContent='Saved. The game refreshes within five seconds. Existing commitments retain their terms.';}
   catch(error){status.className='xpError';status.textContent=error.message;}finally{endWarEconomySave();}
 }
 fetch('/api/settings').then(r=>{if(!r.ok)throw Error('load');return r.json();}).then(loadWarEconomyOptions).catch(()=>{document.getElementById('warEconomyOptionsStatus').textContent='Could not load economy options. Refresh before saving.';});";

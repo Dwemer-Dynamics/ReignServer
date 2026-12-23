@@ -1,6 +1,6 @@
 # Reign Save Sync
 
-Save Sync aligns the server-owned Reign campaign state with the exact Reign snapshot registered while Bannerlord wrote a native save. It is enabled by default and can be disabled from **Campaign Backups** in the Control Center.
+Save Sync aligns the server-owned Reign campaign state with the exact Reign snapshot registered while Bannerlord wrote a native save. It is enabled by default and can be disabled from **Backups** in the Control Center.
 
 ## Save-point identity
 
@@ -39,7 +39,7 @@ Startup recovers interrupted filesystem staging before serving campaign requests
 
 Ordinary HTTP campaign work shares a reader/writer gate with Save Sync. The campaign database is captured in a PostgreSQL snapshot schema. A durable active-generation marker makes loading the already-active save point an immediate no-op. Before a divergent install the server creates a raw recovery snapshot under the compact `data/ss/<campaign-key>/r/` store; two recovery snapshots are retained. Full campaign and save-point IDs remain in the ledger, while optimized content-addressed directories allow multiple point identities to share identical data. Short SHA-256-derived directory keys keep deep Bannerlord paths below Windows legacy path limits. Hash-key mismatches are rejected. The target is prepared in staging, the active directory and stage are swapped on the same volume, and any exception restores the original directory. Failed synchronization never opens the client request barrier.
 
-The external ledger at `data/ss/<campaign-key>/ledger.json` records registered points, last loaded point, last result, duration, changed files, per-subsystem record deltas, recovery backup ID, and errors; adjacent `audit.jsonl` preserves technical history. The Campaign Backups UI exposes those fields and supports a non-mutating preview.
+The external ledger at `data/ss/<campaign-key>/ledger.json` records registered points, last loaded point, last result, duration, changed files, per-subsystem record deltas, recovery backup ID, and errors; adjacent `audit.jsonl` preserves technical history. The Backups page exposes those fields and supports a non-mutating preview.
 
 ## Compatibility and migration
 
