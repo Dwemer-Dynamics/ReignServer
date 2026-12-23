@@ -134,7 +134,7 @@ namespace ReignServer
             Fields(caravans, k => k == "economyNpcTradeCaravanPrice" || k == "economyNpcTradeCaravanLimit");
             Toggle(convoys);
             Fields(convoys, k => k == "economyNpcTradeConvoyPrice" || k == "economyNpcTradeConvoyLimit");
-            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. A landed clan can field up to three caravans and convoys combined, subject to its limits below. Disabling launches or lowering a limit leaves current merchants on their routes.");
+            Help("The fee must be below the chosen share of clan cash and leave the military reserve. Each eligible clan gets one roll per day. A landed clan can field up to three caravans and convoys combined, subject to the limits above. Disabling launches or lowering a limit leaves current merchants on their routes.");
             Fields(caravans + " " + convoys, k => k == "economyNpcTradeCashPercent" || k == "economyNpcTradeDailyChance");
             Toggle(EconomyOptions.QuietTradeEnabledKey);
             Help("Favor underserved markets for NPC clan merchants. Buying and selling are measured independently. Caravans earn a distance-based rebate when they sell goods they brought from another town. Town tariffs contribute up to the configured limit and a campaign subsidy covers the rest. The route comparison includes the expected rebate and travel costs.");
@@ -142,7 +142,7 @@ namespace ReignServer
             Help("Wartime bonuses require a non-hostile destination free of siege and fighting. Enemy lords can still attack these merchants. Set either long-haul rate to 0 to disable that part.");
             Fields(EconomyOptions.QuietTradeEnabledKey, EconomyOptions.IsQuietTradeOption);
             html.Append("</details>");
-            return html.Append("<p id='warEconomyPreview' class='economyPreview xpHelp' aria-live='polite'></p><button type='button' onclick='resetWarEconomyOptions()'>Reset economy defaults</button> <button type='button' id='saveWarEconomyOptions' disabled onclick='saveWarEconomyOptions()'>Save economy options</button><div id='warEconomyOptionsStatus' role='status' aria-live='polite'></div></div>").ToString();
+            return html.Append("<p id='warEconomyPreview' class='economyPreview xpHelp' aria-live='polite'></p><div class='actions'><button type='button' onclick='resetWarEconomyOptions()'>Reset economy defaults</button> <button type='button' id='saveWarEconomyOptions' disabled onclick='saveWarEconomyOptions()'>Save economy options</button></div><div id='warEconomyOptionsStatus' role='status' aria-live='polite'></div></div>").ToString();
         }
         private static string WarEconomyOptionsScript() => "const economyDefaults=" + Json.Serialize(EconomyOptions.DefaultValues())
             + ";const economySwitches=" + Json.Serialize(EconomyOptions.Switches.Keys.ToArray())
@@ -152,6 +152,7 @@ function economySaveButtons(){const economy=document.getElementById('saveWarEcon
 function beginWarEconomySave(){if(warEconomySaving)return false;warEconomySaving=true;economySaveButtons();return true;}
 function endWarEconomySave(){warEconomySaving=false;economySaveButtons();}
 function renderWarEconomyOptions(){
+  document.getElementById('economyNpcTradeQuietWartimeEnabled').disabled=!document.getElementById('economyNpcTradeQuietEnabled').checked;
   document.querySelectorAll('#warEconomyOptions fieldset').forEach(f=>f.disabled=Boolean(f.dataset.economyToggle)&&!f.dataset.economyToggle.split(' ').some(key=>document.getElementById(key).checked));
   document.getElementById('economyVillageOutputScaleValue').textContent=document.getElementById('economyVillageOutputScale').value+'×';
   const wages=Array.from({length:8},(_,i)=>document.getElementById('economyTroopWageTier'+i).value);

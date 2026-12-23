@@ -134,7 +134,7 @@ namespace ReignServer
             var conversations = filtered.GroupBy(x => ReadString(x, "conversationKey", "")).Select(g => {
                 var last = g.OrderBy(x => ReadString(x, "startedUtc", ""), StringComparer.Ordinal).Last();
                 return new Dictionary<string, object> { ["conversationKey"] = g.Key, ["campaignId"] = ReadString(last, "campaignId", ""),
-                    ["title"] = FirstNonEmpty(ReadString(last, "heroName", ""), ReadString(last, "heroId", ""), "Other LLM activity"),
+                    ["title"] = FirstNonEmpty(ReadString(last, "heroName", ""), ReadString(last, "heroId", ""), "Other LLM Activity"),
                     ["mode"] = ReadString(last, "mode", ""), ["lastUtc"] = ReadString(last, "startedUtc", ""), ["responseCount"] = g.Count(),
                     ["preview"] = DialogueService.LimitText(FirstNonEmpty(ReadString(last, "reply", ""), ReadString(last, "playerText", "")), 160) };
             }).OrderByDescending(x => ReadString(x, "lastUtc", ""), StringComparer.Ordinal).ToList();

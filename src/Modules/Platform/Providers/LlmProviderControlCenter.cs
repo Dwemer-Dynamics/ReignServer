@@ -6,11 +6,11 @@ namespace ReignServer
         <p id='chatProviderHint' class='hint'></p>
         <h3>Provider Keys</h3>
         <p class='hint'>Reign uses the provider keys saved in DwemerDistro Global API Keys. OpenRouter chat and image profiles share one key.</p>
-        <div id='nanoGptApiKey' data-key-slot='NanoGPT chat key'></div>
-        <div id='openRouterApiKey' data-key-slot='OpenRouter key'></div>
-        <div id='ploofyApiKey' data-key-slot='Ploofy key'></div>
+        <div id='nanoGptApiKey' data-key-slot='NanoGPT Chat Key'></div>
+        <div id='openRouterApiKey' data-key-slot='OpenRouter Key'></div>
+        <div id='ploofyApiKey' data-key-slot='Ploofy Key'></div>
         <p id='ploofyLinks' class='hint' hidden><a href='https://ploofy.ai/portal?join=1' target='_blank' rel='noopener noreferrer'>Get a Ploofy key</a> · <a href='https://ploofy.ai/guides/api/' target='_blank' rel='noopener noreferrer'>Ploofy setup and limits</a></p>
-        <div id='ollamaCloudApiKey' data-key-slot='Ollama Cloud key'></div>
+        <div id='ollamaCloudApiKey' data-key-slot='Ollama Cloud Key'></div>
         <p id='ollamaCloudLinks' class='hint' hidden><a href='https://ollama.com/settings/keys' target='_blank' rel='noopener noreferrer'>Create an Ollama API key</a> · <a href='https://ollama.com/search?c=cloud' target='_blank' rel='noopener noreferrer'>Browse cloud models</a></p>";
 
         internal static string ChatProviderScript() => @"

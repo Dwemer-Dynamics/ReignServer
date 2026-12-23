@@ -55,7 +55,7 @@ namespace ReignServer
                     .Append("Value' for='").Append(key).Append("'>Standard</output></div>");
             }
             return html.Append(@"<p class='xpHelp'>These options apply across campaigns on this server after saving, without restarting. Each new decision keeps its settings and saved roll. Existing decisions and queued messages keep their results and travel times. Family, friendship, motive, privacy classification and location requirements still apply. A completely honest NPC never fabricates an event. Turning gossip off pauses pending gossip; turning it on resumes it subject to normal expiry.</p>
-<button type='button' id='resetPersonalGossipOptions' onclick='resetPersonalGossipOptions()'>Reset to standard chances</button> <button type='button' id='savePersonalGossipOptions' disabled onclick='savePersonalGossipOptions()'>Save gossip options</button>
+<div class='actions'><button type='button' id='resetPersonalGossipOptions' onclick='resetPersonalGossipOptions()'>Reset to standard chances</button> <button type='button' id='savePersonalGossipOptions' disabled onclick='savePersonalGossipOptions()'>Save gossip options</button></div>
 <div id='personalGossipOptionsStatus' role='status' aria-live='polite'></div></div>").ToString();
         }
         internal static string PersonalGossipOptionsScript() => "const personalGossipChanceIds=" + Json.Serialize(PersonalGossipChanceLabels.Keys.Select(GossipAdjustmentKey).ToArray()) + @";

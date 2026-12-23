@@ -43,15 +43,20 @@
     select.value = previous;
   }
   async function captureStatus() {
-    const j = await api('/capture'); el('cdCapture').checked = !!j.enabled;
+    let j;
+    try { j = await api('/capture'); }
+    catch {
+      el('cdCapture').disabled = true; setText(el('cdCaptureStatus'), 'Capture status unavailable.');
+      el('cdCaptureStatus').classList.add('cdProblem'); return;
+    }
+    el('cdCapture').disabled = false; el('cdCapture').checked = !!j.enabled;
     setText(el('cdCaptureStatus'), `${j.enabled ? 'Full capture ON' : 'Full capture OFF'} · ${((j.storageBytes || 0) / 1048576).toFixed(1)} MiB retained · ${j.activeCaptures || 0} active captures${j.error ? ' · Capture problem: ' + j.error : ''}`);
     el('cdCaptureStatus').classList.toggle('cdProblem', !!j.error);
   }
   window.setConversationCapture = async enabled => {
     const control = el('cdCapture'); control.disabled = true;
     try { await api('/capture', {}, { enabled }); await captureStatus(); }
-    catch (e) { control.checked = !enabled; el('cdStatusText').textContent = e.message; }
-    finally { control.disabled = false; }
+    catch (e) { control.checked = !enabled; control.disabled = false; el('cdStatusText').textContent = e.message; }
   };
   function details(title, className) {
     const d = make('details', undefined, className); d.append(make('summary', title)); return d;
@@ -132,9 +137,9 @@
           const rest = { ...parsed }; ['received','extracted','result','cleaned'].forEach(k => delete rest[k]); renderValue(host, rest, 0);
         } else renderValue(host, parsed, 0);
       } else host.append(make('div', text, 'cdProse'));
-      const raw = details('Raw captured payload', 'cdRaw'); raw.append(make('pre', text));
+      const raw = details('Raw Captured Payload', 'cdRaw'); raw.append(make('pre', text));
       const actions = make('div', undefined, 'actions');
-      const download = make('button', 'Download payload'); download.onclick = () => {
+      const download = make('button', 'Download Payload'); download.onclick = () => {
         const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); const a = make('a'); a.href = url; a.download = evidence.payloadId + '.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       }; actions.append(download); raw.append(actions); host.append(raw);
     } catch (e) { host.replaceChildren(make('p', e.message, 'cdProblem')); }
@@ -258,7 +263,7 @@
         j.conversations.push(...(page.conversations || []));
       }
       if (generation !== state.generation) return;
-      options('cdCampaign', j.campaigns || [], 'All captured campaigns'); options('cdMode', (j.modes || []).filter(x => x !== 'other'), 'All types', [['other','Other LLM activity']]);
+      options('cdCampaign', j.campaigns || [], 'All Captured Campaigns'); options('cdMode', (j.modes || []).filter(x => x !== 'other'), 'All Types', [['other','Other LLM Activity']]);
       const host = el('cdConversations'), previous = new Map([...host.children].map(x => [x.dataset.conversationKey, x])), buttons = [];
       for (const c of j.conversations || []) {
         let b = previous.get(c.conversationKey);
@@ -268,13 +273,13 @@
           b.onclick = () => { state.key = c.conversationKey; state.generation++; state.responseLimit = 40; clearResponseSelection(); el('cdConversationTitle').textContent = b.firstChild.textContent; loadConversationDiagnostics(); };
         }
         b.setAttribute('aria-pressed', String(c.conversationKey === state.key));
-        [c.title, `${label(c.mode)} · ${c.responseCount} ${c.responseCount === 1 ? 'response' : 'responses'}`, c.lastUtc ? new Date(c.lastUtc).toLocaleString() : 'Time not recorded', c.preview || ''].forEach((text, i) => setText(b.children[i], text));
+        [c.title, `${label(c.mode).replace(/^./, x => x.toUpperCase())} · ${c.responseCount} ${c.responseCount === 1 ? 'response' : 'responses'}`, c.lastUtc ? new Date(c.lastUtc).toLocaleString() : 'Time not recorded', c.preview || ''].forEach((text, i) => setText(b.children[i], text));
         buttons.push(b);
       }
       reconcileChildren(host, buttons);
-      if (!(j.conversations || []).length) host.append(make('p', 'No captures yet. Select a campaign to inspect retained historical audits, or start a new conversation.', 'hint'));
+      if (!(j.conversations || []).length) host.append(make('p', 'No conversations captured yet.', 'hint'));
       el('cdMoreConversations').hidden = (j.conversations || []).length >= (j.conversationCount || 0);
-      setText(el('cdStatusText'), j.error ? 'Capture problem: ' + j.error : `${j.conversationCount || 0} conversations match. Select a response to inspect its steps.`);
+      setText(el('cdStatusText'), j.error ? 'Capture problem: ' + j.error : `${j.conversationCount || 0} ${j.conversationCount === 1 ? 'conversation matches' : 'conversations match'}. Select a response to inspect its steps.`);
       await responses(true);
     } catch (e) { el('cdStatusText').textContent = e.message; }
     finally {
@@ -283,7 +288,7 @@
       state.timer = setTimeout(() => { if (el('conversationdiagnostics')?.classList.contains('active') && el('cdLive')?.checked) loadConversationDiagnostics(); }, 5000);
     }
   };
-  window.resetConversationDiagnostics = () => { state.key = ''; state.generation++; state.responseLimit = 40; state.conversationLimit = 40; clearResponseSelection(); el('cdConversationTitle').textContent = 'Select a conversation'; loadConversationDiagnostics(); };
+  window.resetConversationDiagnostics = () => { state.key = ''; state.generation++; state.responseLimit = 40; state.conversationLimit = 40; clearResponseSelection(); el('cdConversationTitle').textContent = 'Select A Conversation'; loadConversationDiagnostics(); };
   window.scheduleConversationSearch = () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(resetConversationDiagnostics, 300); };
   window.moreDiagnosticConversations = () => { state.conversationLimit += 40; loadConversationDiagnostics(); };
   window.moreDiagnosticResponses = () => { state.responseLimit += 40; responses(); };

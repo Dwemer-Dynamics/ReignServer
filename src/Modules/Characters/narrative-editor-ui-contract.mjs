@@ -50,7 +50,7 @@ try {
         defining: document.querySelectorAll('.narrativeInterest .pill').length,
         inputs: [...document.querySelectorAll('.narrativeInterest input')].map(x => ({ min: x.min, max: x.max, step: x.step }))
       }));
-      if (layout.overflow || layout.cards.some(x => x.overflow || x.border !== 'rgb(126, 106, 77)')
+      if (layout.overflow || layout.cards.some(x => x.overflow || x.border !== 'rgb(53, 44, 32)')
         || layout.defining !== 3 || layout.inputs.some(x => x.min !== '1' || x.max !== '10' || x.step !== '1'))
         throw new Error('Narrative layout contract failed: ' + JSON.stringify({ width, state, layout }));
       await page.evaluate(() => scrollTo(0, 0));
@@ -114,10 +114,10 @@ try {
       }, state);
       const expected = state === 'missing' ? 0 : 43;
       if (observed.cards !== expected || observed.percentages !== expected || observed.overflow
-        || (state !== 'missing' && observed.text.includes('Personality not generated'))
+        || (state !== 'missing' && observed.text.includes('Personality Not Generated'))
         || (state === 'canonical' && !observed.text.includes('Pregenerated character profile'))
         || (state === 'first-contact-pending' && !observed.text.includes('Derived from personality traits'))
-        || (state === 'missing' && !observed.text.includes('Personality not generated')))
+        || (state === 'missing' && !observed.text.includes('Personality Not Generated')))
         throw new Error('Trait readiness contract failed: ' + JSON.stringify({ width, state, observed }));
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: path.join(outputDirectory, `${width}-traits-${state}.png`) });

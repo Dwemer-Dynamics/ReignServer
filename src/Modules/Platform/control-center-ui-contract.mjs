@@ -28,7 +28,7 @@ async function verifyMarketObservations(page) {
       return {text:section.innerText,fields:pairs(section,'dt','dd'),
         counts:Object.fromEntries(Array.from(section.querySelectorAll('.worldTestMetric'),e=>[e.querySelector('span').textContent,e.querySelector('b').textContent])),
         fits:section.clientWidth>0 && section.scrollWidth<=section.clientWidth+1,markup:!!section.querySelector('seller'),
-        otherSections:document.getElementById('worldTestWarEconomyCard').innerText.includes('Recruitment by source')};
+        otherSections:document.getElementById('worldTestWarEconomyCard').textContent.includes('Recruitment by source')};
     },{market,stamp});
   }
   try {
@@ -144,7 +144,7 @@ async function verifyRumorPolicies(page, width) {
       await loadWorldTestCampaigns();
     });
     await page.locator('#worldTestWitnessCard').getByText('Current witness account', { exact: false }).waitFor();
-    assert.match(await page.locator('#worldTestWitnessCard').innerText(), /Weekly ruler rolls/);
+    assert.match(await page.locator('#worldTestWitnessCard').innerText(), /Weekly ruler rolls/i);
     await page.locator('#worldTestWitnessCard').getByRole('button', { name: 'Weekly rolls' }).click();
     await page.locator('#worldTestDetails').getByText('beliefs').waitFor();
     const weekly = await page.locator('#worldTestDetails').innerText();
@@ -437,8 +437,8 @@ try {
     const panel = page.locator('#characterEditorPanel');
     const columns = panel.locator('.socialStandingColumn');
     assert.equal(await columns.count(), 2);
-    assert.match(await columns.first().innerText(), /Accounts this character knows[\s\S]*#23[\s\S]*The gate held <at dawn>\./);
-    assert.match(await columns.last().innerText(), /What you have heard about them[\s\S]*#31[\s\S]*Heard report/);
+    assert.match(await columns.first().innerText(), /Accounts This Character Knows[\s\S]*#23[\s\S]*The gate held <at dawn>\./);
+    assert.match(await columns.last().innerText(), /What You Have Heard About Them[\s\S]*#31[\s\S]*Heard report/);
     assert.doesNotMatch(await columns.first().innerText(), /#31/);
     assert.doesNotMatch(await columns.last().innerText(), /#23/);
     assert.equal(await panel.locator('.socialAddButton, at').count(), 0);

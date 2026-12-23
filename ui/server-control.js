@@ -2,6 +2,7 @@
 const serverPower = {state:'unknown', busy:false, reading:false, revision:0};
 
 function renderServerPower(state, message = '') {
+  const before = serverPower.state;
   serverPower.state = state;
   const button = document.getElementById('serverPowerButton');
   if (!button) return;
@@ -9,7 +10,12 @@ function renderServerPower(state, message = '') {
   button.setAttribute('aria-checked', String(on));
   button.textContent = ({on:'Turn Server Off', off:'Turn Server On', starting:'Starting Server...', stopping:'Stopping Server...', unknown:'Server Unavailable'})[state];
   button.disabled = serverPower.busy || !['on','off'].includes(state);
-  document.getElementById('serverPowerStatus').textContent = message || ({on:'',off:'Server off',starting:'Starting...',stopping:'Stopping...',unknown:'Cannot determine server state.'})[state];
+  document.getElementById('serverPowerStatus').textContent = message || (state === 'unknown' ? 'Cannot determine server state.' : '');
+  // The Server page shows the same state. The offline page has no health card.
+  const health = document.getElementById('healthText');
+  if (!health || before === state) return;
+  if (state === 'on' && before !== 'unknown') checkHealth();
+  else if (state !== 'on' && state !== 'unknown') health.textContent = ({off:'Reign is off.', starting:'Reign is starting.', stopping:'Reign is stopping.'})[state];
 }
 
 async function serverControlRequest(path, options = {}) {
@@ -17,6 +23,7 @@ async function serverControlRequest(path, options = {}) {
   let result;
   try { result = await response.json(); }
   catch { throw new Error('Server control is unavailable. Open the Control Center through the ReignServer launcher.'); }
+  if (response.status === 404) throw new Error('Server control is unavailable. Open the Control Center through the ReignServer launcher.');
   if (!response.ok || result.ok !== true) throw new Error(result.error || `Server control failed (HTTP ${response.status}).`);
   if (!['on','off','starting','stopping'].includes(result.state)) throw new Error('The managed server state could not be verified.');
   return result;

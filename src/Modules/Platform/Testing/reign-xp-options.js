@@ -87,7 +87,7 @@ async function main() {
         if (request.method() === 'GET' && url.pathname === '/') {
           const html = prefix + "<section id='general' class='page active'></section><section id='diagnostics' class='page'></section>" + markup
             + fixture.diagnosticsMarkup + '</main><script>' + fieldsBeforeOptions + '\n' + script + '\n' + fixture.diagnosticsScript + '\n' + fieldsAfterOptions + '\n' + navigation + '\nfunction loadControlCenterPage(){}\n' + settingsStubs + '\n' + globalSave
-            + '\nloadReignXpOptions(' + JSON.stringify(saved) + ');</script></body></html>';
+            + '\nsettingsLoaded=true;loadReignXpOptions(' + JSON.stringify(saved) + ');</script></body></html>';
           return route.fulfill({ contentType: 'text/html', body: html });
         }
         if (request.method() === 'POST' && url.pathname === '/api/settings') {
